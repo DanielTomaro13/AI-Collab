@@ -1,25 +1,32 @@
 import { useState } from 'react';
 import { getLoginCommand } from '../../shared/errors.js';
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
-import { AGENT_META, isLoginExpired } from '../lib/format.js';
+import { agentName } from '../../shared/wording.js';
+import { AIS_COMMAND, hasNoCredit, needsOwner } from '../lib/linked.js';
 
 interface ProviderReconnectProps {
   providers: ProviderHealth[];
   onReconnect: (provider: ProviderId) => Promise<void>;
 }
 
-/** For each provider whose login expired: what to run on the Mac, and a way back in. */
+/** For each provider whose login expired, and each company without credit: what to do, and a way back in. */
 export function ProviderReconnect({ providers, onReconnect }: ProviderReconnectProps) {
   const [pending, setPending] = useState<ProviderId | null>(null);
 
-  return providers.filter(isLoginExpired).map((h) => (
+  return providers.filter(needsOwner).map((h) => (
     <div key={h.provider} className="settings-row provider-reconnect">
       <span className="option-card-desc">
-        {h.transport === 'api' ? (
-          <>{AGENT_META[h.provider].name}: its API key was refused. Check it in .env on your Mac.</>
+        {hasNoCredit(h) ? (
+          <>{agentName(h.provider)}: top up your account there.</>
+        ) : h.linked ? (
+          <>
+            {agentName(h.provider)}: enter a new key with <code>{AIS_COMMAND}</code> on your Mac.
+          </>
+        ) : h.transport === 'api' ? (
+          <>{agentName(h.provider)}: its API key was refused. Check it in .env on your Mac.</>
         ) : (
           <>
-            {AGENT_META[h.provider].name}: run <code>{getLoginCommand(h.provider)}</code> on your Mac.
+            {agentName(h.provider)}: run <code>{getLoginCommand(h.provider)}</code> on your Mac.
           </>
         )}
       </span>
@@ -32,7 +39,7 @@ export function ProviderReconnect({ providers, onReconnect }: ProviderReconnectP
           void onReconnect(h.provider).finally(() => setPending(null));
         }}
       >
-        {h.transport === 'api' ? 'Try again' : "I've logged in, try again"}
+        {h.linked || h.transport === 'api' ? 'Try again' : "I've logged in, try again"}
       </button>
     </div>
   ));

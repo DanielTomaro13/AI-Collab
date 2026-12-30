@@ -11,6 +11,7 @@ import type { ProviderCircuitRecord, Repository } from '../src/server/db/repo.js
 import { TurnBill } from '../src/server/orchestrator/spend.js';
 import { TurnRecorder, withSources } from '../src/server/orchestrator/turn-sources.js';
 import type { AdapterTurnRequest } from '../src/shared/types.js';
+import { noLinked } from './linked-harness.js';
 
 describe('a turn that goes to the paid API because the subscription is used up', () => {
   it('gets no tools and is told so', async () => {
@@ -173,6 +174,7 @@ describe('asking for plan limits', () => {
     let now = Date.now();
     let asked = 0;
     const adapters = {
+      ...noLinked(),
       getAllHealth: async () => [{ provider: 'grok', enabled: true, authStatus: 'ok' }],
       getConfiguredTransport: () => 'cli-oneshot',
       canAskUsage: () => true,

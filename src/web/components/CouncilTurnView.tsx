@@ -7,8 +7,8 @@ import type {
   RunRecord,
   RunRoundRecord,
 } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import {
-  AGENT_META,
   CONSENSUS_WORDS,
   formatClock,
   isRunActive,
@@ -22,6 +22,7 @@ import { collectCitations } from '../lib/access.js';
 import { readPeers } from '../lib/council.js';
 import type { DecisionProblem } from '../lib/decisions.js';
 import { useNow } from '../lib/hooks.js';
+import { sayOfButton, sayPlaceAndMoney } from '../lib/linked.js';
 import { describeMissing } from '../lib/missing.js';
 import { visibleText } from '../lib/readable.js';
 import { isGivenUp } from '../lib/team.js';
@@ -100,7 +101,7 @@ export function CouncilTurnView({
   }, [messages]);
 
   const describeCritique = (msg: MessageRecord) => {
-    const names = Object.values(readPeers(msg, messages, rounds)).map((id) => AGENT_META[id].name);
+    const names = Object.values(readPeers(msg, messages, rounds)).map((id) => agentName(id));
     return names.length > 0 ? `Checks ${joinNames(names, 'and')}` : 'Critique';
   };
 
@@ -108,6 +109,12 @@ export function CouncilTurnView({
     () => parseSynthesisVerdict(synthesisMessage?.parsedVerdictJson),
     [synthesisMessage?.parsedVerdictJson]
   );
+
+  // One more round asks everybody again, and a new final answer only its writer.
+  const writer = synthesisMessage?.agentId ? [synthesisMessage.agentId] : [];
+  const asksCompanies = sayPlaceAndMoney(writer, providers)
+    ? sayPlaceAndMoney([...new Set([...run.selectedAgents, ...writer])], providers)
+    : sayOfButton('One more round', run.selectedAgents, providers);
 
   const r1CompletedCount = r1Messages.filter((m) => m.status === 'completed').length;
   const r1StreamingCount = r1Messages.filter((m) => m.status === 'streaming').length;
@@ -134,7 +141,7 @@ export function CouncilTurnView({
         const v = parseCritiqueVerdict(m.parsedVerdictJson);
         return v && (v.stance === 'revised' || v.stance === 'merged');
       })
-      .map((m) => (m.agentId ? AGENT_META[m.agentId].name : 'An agent'));
+      .map((m) => (m.agentId ? agentName(m.agentId) : 'An agent'));
     if (revisers.length > 0) {
       parts.push(`${joinNames([...new Set(revisers)])} changed their view`);
     }
@@ -155,9 +162,9 @@ export function CouncilTurnView({
       : list.filter((m) => m.agentId === selectedAgentTab);
 
   const moderatorLabel = synthesisMessage?.agentId
-    ? AGENT_META[synthesisMessage.agentId].name
+    ? agentName(synthesisMessage.agentId)
     : run.moderatorAgent
-      ? AGENT_META[run.moderatorAgent].name
+      ? agentName(run.moderatorAgent)
       : 'Moderator';
 
   // Asked for one more round, the answer so far stays above it.
@@ -229,7 +236,7 @@ export function CouncilTurnView({
                 label: (
                   <>
                     <AgentMark agentId={id} size={20} />
-                    <span>{AGENT_META[id].name}</span>
+                    <span>{agentName(id)}</span>
                   </>
                 ),
               })),
@@ -401,6 +408,7 @@ export function CouncilTurnView({
           >
             Write the final answer again
           </button>
+          {asksCompanies && <span className="option-card-desc asking-costs">{asksCompanies}</span>}
         </div>
       )}
     </div>

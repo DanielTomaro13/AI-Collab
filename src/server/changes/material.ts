@@ -1,5 +1,5 @@
 import type { FileReason, FileRef } from '../../shared/changes.js';
-import { PROVIDER_DISPLAY_NAMES } from '../orchestrator/prompts.js';
+import { agentName } from '../../shared/wording.js';
 import { newMark, parseBlocks } from './blocks.js';
 import type { Block, BuildFollowUp, BuildMaterial, ChangedSoFar } from './types.js';
 
@@ -61,7 +61,7 @@ class Pack {
 const readable = (text: string): string => text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
 const linesOf = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 const namesOf = (by: ChangedSoFar['by']): string =>
-  [...new Set(by.map(({ agent }) => PROVIDER_DISPLAY_NAMES[agent]))].join(', ');
+  [...new Set(by.map(({ agent }) => agentName(agent)))].join(', ');
 
 /** Adds lines `from` to `to` (exclusive), or as many of them as there is room for. */
 function addLines(pack: Pack, path: string, lines: readonly string[], from: number, to: number): boolean {
@@ -147,7 +147,7 @@ function addFindings(pack: Pack, changed: readonly ChangedSoFar[]): void {
       .flatMap(({ path, findings }) =>
         findings
           .filter((f) => (f.earlier ?? false) === earlier)
-          .map((f) => `- ${path}: ${f.problem.replace(/\s+/g, ' ').trim()} (${PROVIDER_DISPLAY_NAMES[f.agent]})`),
+          .map((f) => `- ${path}: ${f.problem.replace(/\s+/g, ' ').trim()} (${agentName(f.agent)})`),
       )
       .join('\n');
   const open = found(false);
@@ -190,7 +190,13 @@ const NO_ADVICE = 'agents cannot change this file. Leave it out.';
 export const canTryAgain = (failed: ReadonlyArray<{ why: FileReason }>): boolean =>
   failed.some(({ why }) => ADVICE[why] !== undefined);
 
-export const buildFollowUp: BuildFollowUp = ({ mark, asText, answer, failed, opens, read, maxChars }) => {
+export const buildFollowUp: BuildFollowUp = (o) => ({
+  projectText: textOfFollowUp(o),
+  shorterText: (maxChars) => textOfFollowUp({ ...o, maxChars: Math.min(maxChars, o.maxChars) }),
+  prompt: whatToDo(o.failed.length > 0, o.opens.length > 0, o.asText),
+});
+
+function textOfFollowUp({ mark, answer, failed, opens, read, maxChars }: Parameters<BuildFollowUp>[0]): string {
   const pack = new Pack(maxChars);
   if (failed.length > 0) {
     const why = failed.map((f) => `- ${f.path || 'a block without a path'}: ${ADVICE[f.why] ?? NO_ADVICE}`);
@@ -219,8 +225,8 @@ export const buildFollowUp: BuildFollowUp = ({ mark, asText, answer, failed, ope
     else send(path, (lines) => [[from - 1, Math.min(to, lines.length)]], from > 1);
   }
   if (refused.length > 0) pack.add('files that you cannot get', refused.join('\n').slice(0, 2000));
-  return { projectText: pack.text, prompt: whatToDo(failed.length > 0, opens.length > 0, asText) };
-};
+  return pack.text;
+}
 
 function whatToDo(failed: boolean, opened: boolean, asText: boolean): string {
   const redo =

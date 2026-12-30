@@ -9,8 +9,14 @@ on:
       - ".github/workflows/real-clis.yml"
       - "src/server/adapters/**"
       - "src/server/sandbox/**"
-      - "tests/real-*.test.ts"
+      - "src/server/connections/**"
+      - "!src/server/connections/mac-page*"
+      - "tests/real-*.ts"
       - "tests/stand-in-*.ts"
+      - "tests/connected-engine.ts"
+      - "tests/connections-harness.ts"
+      - "tests/e2e/connected.ts"
+      - "tests/e2e/whole-way.spec.ts"
   workflow_dispatch:
 
 permissions:
@@ -24,7 +30,7 @@ jobs:
   mac:
     name: Claude, Grok, ChatGPT and Antigravity on a Mac
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,6 +51,7 @@ jobs:
 
       # A program that is missing would only skip its tests, so each step looks for it first. Grok
       # exists in two generations, both named grok, so it is started by its full path.
+      # One test file after the other, because Antigravity keeps its settings in the home folder.
       - name: Run Claude, Grok 1 and Codex against a stand-in for their models
         run: |
           grok="$(npm prefix --global)/bin/grok"
@@ -53,23 +60,37 @@ jobs:
           AI_COLLAB_REAL_CLAUDE="$(command -v claude)" \
           AI_COLLAB_REAL_GROK="$grok" \
           AI_COLLAB_REAL_CODEX="$(command -v codex)" \
-          npx vitest run tests/real-clis.test.ts
+          npx vitest run --no-file-parallelism tests/real-clis.test.ts tests/real-gateway.test.ts
 
       - name: Run Grok 2 against the same stand-in
         if: ${{ !cancelled() }}
         run: |
           grok="$(brew --prefix)/bin/grok"
           "$grok" --version | grep '^grok 2\.'
-          AI_COLLAB_REAL_GROK="$grok" npx vitest run tests/real-clis.test.ts
+          AI_COLLAB_REAL_GROK="$grok" npx vitest run --no-file-parallelism tests/real-clis.test.ts tests/real-gateway.test.ts
 
       - name: Run Antigravity against a stand-in for its model
         if: ${{ !cancelled() }}
         run: |
           command -v agy
-          AI_COLLAB_REAL_AGY="$(command -v agy)" npx vitest run tests/real-agy.test.ts
+          AI_COLLAB_REAL_AGY="$(command -v agy)" npx vitest run --no-file-parallelism tests/real-agy.test.ts tests/real-gateway.test.ts
 
       - name: Run Antigravity in the Mac sandbox as well
         if: ${{ !cancelled() }}
         run: |
           command -v agy
-          AI_COLLAB_REAL_AGY="$(command -v agy)" AI_COLLAB_REAL_AGY_SANDBOX=strict npx vitest run tests/real-agy.test.ts
+          AI_COLLAB_REAL_AGY="$(command -v agy)" AI_COLLAB_REAL_AGY_SANDBOX=strict npx vitest run --no-file-parallelism tests/real-agy.test.ts tests/real-gateway.test.ts
+
+      # From the screen of a phone to a service and back, in every way of working.
+      - name: Ask all four together from the app
+        if: ${{ !cancelled() }}
+        run: |
+          for program in claude codex agy "$(brew --prefix)/bin/grok"; do command -v "$program"; done
+          npm run build:web
+          AI_COLLAB_REAL_CLAUDE="$(command -v claude)" \
+          AI_COLLAB_REAL_GROK="$(brew --prefix)/bin/grok" \
+          AI_COLLAB_REAL_CODEX="$(command -v codex)" \
+          AI_COLLAB_REAL_AGY="$(command -v agy)" \
+          AI_COLLAB_REAL_AGY_SANDBOX=strict \
+          PLAYWRIGHT_CHANNEL=chrome \
+          npx playwright test whole-way --project="iPhone 15"

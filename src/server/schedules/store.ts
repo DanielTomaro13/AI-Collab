@@ -193,6 +193,31 @@ export class ScheduleStore {
     return row && toLine(row);
   }
 
+  /** How many steps in connections were not done, because they needed the owner's yes. */
+  leftOut({ threadId, workflowRunId }: Line): number {
+    if (!threadId || !workflowRunId) return 0;
+    const row = this.db.get<{ calls: number }>(
+      `SELECT COUNT(*) AS calls FROM tool_calls c JOIN runs r ON r.id = c.run_id
+        WHERE c.thread_id = ? AND c.reason = 'unattended' AND json_extract(r.config_snapshot, '$.extras.partOf.workflow') = ?`,
+      threadId,
+      workflowRunId,
+    );
+    return row?.calls ?? 0;
+  }
+
+  /** Steps in connections of this time, with every try of it, of which nobody knows whether they were done. */
+  unsure({ taskId, dueAt }: Line): number {
+    const row = this.db.get<{ calls: number }>(
+      `SELECT COUNT(*) AS calls FROM tool_calls c JOIN runs r ON r.id = c.run_id
+        WHERE c.state = 'unknown' AND c.cleared_at IS NULL
+          AND json_extract(r.config_snapshot, '$.extras.partOf.task.id') = ?
+          AND json_extract(r.config_snapshot, '$.extras.partOf.task.dueAt') = ?`,
+      taskId,
+      dueAt,
+    );
+    return row?.calls ?? 0;
+  }
+
   running(): Line[] {
     return this.db.all<Row>(`SELECT * FROM scheduled_runs WHERE state = 'running'`).map(toLine);
   }

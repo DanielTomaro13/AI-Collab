@@ -1,13 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ERROR_CODES } from '../../shared/errors.js';
-import type { AdapterTurnRequest, ProviderHealth, ProviderId, TransportMode } from '../../shared/types.js';
+import { linkedOnes } from '../../shared/linked.js';
+import {
+  isBuiltIn,
+  type AdapterTurnRequest,
+  type AgentMap,
+  type BuiltInId,
+  type LinkedId,
+  type ProviderHealth,
+  type ProviderId,
+  type TransportMode,
+} from '../../shared/types.js';
 import type { ProviderUsage, UsageOverview } from '../../shared/usage.js';
+import { agentName } from '../../shared/wording.js';
 import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import type { Logger } from '../logger.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
-import { PROVIDER_DISPLAY_NAMES } from '../orchestrator/prompts.js';
 import { ensureExternalSandboxDir, ensureIsolatedProviderDir, wrapWithSeatbelt } from '../sandbox/seatbelt.js';
 import { agyCliEnv } from './antigravity.js';
 import { ensureIsolatedGrokHome } from './grok.js';
@@ -53,7 +63,7 @@ interface CommandResult {
 }
 
 interface CommandOptions {
-  provider: ProviderId;
+  provider: BuiltInId;
   args: string[];
   /** The provider's own isolated folder. */
   homeDir: string;
@@ -129,7 +139,7 @@ async function runCommand(deps: AskPlanDeps, opts: CommandOptions): Promise<Comm
 }
 
 function whyNoFigures(provider: ProviderId, result: CommandResult): string {
-  const name = PROVIDER_DISPLAY_NAMES[provider];
+  const name = agentName(provider);
   if (result.timedOut) return `${name} did not answer in time. Try again in a few minutes.`;
   if (SIGNED_OUT_RE.test(`${result.stderr}\n${result.stdout}`)) {
     return `${name} is signed out. Sign in on your Mac, then try again.`;
@@ -211,7 +221,7 @@ async function askCodex(deps: AskPlanDeps): Promise<UsageAnswer> {
 }
 
 /** Claude has no such command; its CLI reports its limits with every answer. */
-const ASK: Partial<Record<ProviderId, (deps: AskPlanDeps) => Promise<UsageAnswer>>> = {
+const ASK: AgentMap<(deps: AskPlanDeps) => Promise<UsageAnswer>> = {
   antigravity: askAntigravity,
   grok: askGrok,
   codex: askCodex,
@@ -232,7 +242,7 @@ export async function askPlan(provider: ProviderId, deps: AskPlanDeps): Promise<
       error: err instanceof Error ? err.message : String(err),
     });
   }
-  return { note: `${PROVIDER_DISPLAY_NAMES[provider]} could not show its limits.` };
+  return { note: `${agentName(provider)} could not show its limits.` };
 }
 
 // =============================================================================
@@ -307,13 +317,22 @@ export class UsageService {
       });
       await this.refreshing;
     }
-    const totals = this.deps.repo.getProviderTotals(this.now() - WEEK_MS);
+    const since = this.now() - WEEK_MS;
+    const totals = this.deps.repo.getProviderTotals(since);
+    const totalsOf = (provider: ProviderId) => totals[provider] ?? { messages: 0, inputTokens: 0, outputTokens: 0 };
+    const linked = linkedOnes(this.deps.adapters.ids());
     return {
-      providers: providers.map((provider) => ({
-        ...this.describe(provider),
-        last7Days: totals[provider] ?? { messages: 0, inputTokens: 0, outputTokens: 0 },
-      })),
+      providers: providers.map((provider) => ({ ...this.describe(provider), last7Days: totalsOf(provider) })),
+      ...(linked.length > 0
+        ? { linked: linked.map((id) => ({ ...this.describe(id), last7Days: { ...totalsOf(id), costUsd: this.spentOn(id, since) } })) }
+        : {}),
     };
+  }
+
+  /** What a linked AI has cost in dollars. Answers that were stopped or broke off cost money as well. */
+  private spentOn(id: LinkedId, since: number): number {
+    const sql = `SELECT SUM(estimated_cost_usd) AS usd FROM messages WHERE role = 'assistant' AND agent_id = ? AND created_at >= ?`;
+    return this.deps.repo.db.get<{ usd: number | null }>(sql, id, since)?.usd ?? 0;
   }
 
   private describe(provider: ProviderId): Omit<ProviderUsage, 'last7Days'> {
@@ -331,8 +350,9 @@ export class UsageService {
   }
 
   private whyEmpty(provider: ProviderId, canRefresh: boolean): string {
-    const name = PROVIDER_DISPLAY_NAMES[provider];
-    if (this.deps.adapters.getConfiguredTransport(provider) === 'api') {
+    const name = agentName(provider);
+    if (!isBuiltIn(provider)) return `${name} has no limits to show.`;
+    if (this.deps.adapters.costsMoney(provider)) {
       return `${name} runs on a paid API key here, so there is no plan limit to show.`;
     }
     return canRefresh

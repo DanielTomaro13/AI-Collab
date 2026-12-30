@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { loadConfig, parseEnvFile } from '../src/server/config.js';
 import { AppError } from '../src/shared/errors.js';
 import { bootEngine, closeAll } from './engine-harness.js';
+import { GARAGE, STUDY } from './linked-harness.js';
 import { NO_ENV_FILE } from './no-env-file.js';
 
 const TSX = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
@@ -109,6 +110,38 @@ describe('ai-collab in the terminal', () => {
     await new Promise((r) => setTimeout(r, 5));
     await cli(e, ['ask', '--thread', thread.id, 'both of you']).ended;
     expect(lastRun(e)).toMatchObject({ selectedAgents: ['claude', 'grok'], quality: 'deep' });
+  });
+
+  it('asks a linked AI by what @ calls it, and shows that name', async () => {
+    const e = await bootEngine({ linked: [STUDY, GARAGE] });
+    e.h.script = () => 'Hello from here.';
+    const { out, ended } = cli(e, ['ask', '-a', '@study,claude', 'Hello']);
+    expect(await ended).toBe(0);
+    expect(lastRun(e)).toMatchObject({ selectedAgents: [STUDY.id, 'claude'] });
+    expect(out.text).toContain('[study]\nHello from here.');
+    expect(out.text).not.toContain('own:');
+
+    const wrong = cli(e, ['ask', '-a', 'kitchen', 'Hello']);
+    expect(await wrong.ended).toBe(1);
+    expect(wrong.out.err).toContain('Unknown agent "kitchen". Valid agents: antigravity, claude, grok, codex, study, garage');
+    for (const name of ['constructor', '__proto__']) expect(await cli(e, ['ask', '-a', name, 'Hello']).ended).toBe(1);
+  }, 30_000);
+
+  it('asks linked AIs without being told only when none of the four can answer', async () => {
+    const usual = await bootEngine({ linked: [STUDY] });
+    await cli(usual, ['ask', 'Hello']).ended;
+    expect(lastRun(usual)).toMatchObject({ selectedAgents: ['antigravity', 'claude', 'grok'] });
+    const alone = await bootEngine({ linked: [STUDY, GARAGE], onlyLinked: true });
+    await cli(alone, ['ask', 'Hello']).ended;
+    expect(lastRun(alone)).toMatchObject({ selectedAgents: [STUDY.id] });
+  }, 30_000);
+
+  it('says that the app is not running', async () => {
+    const e = await bootEngine();
+    await e.close();
+    const { out, ended } = cli(e, ['ask', 'Hello']);
+    expect(await ended).toBe(1);
+    expect(out.err).toBe('ai-collab error: AI-Collab does not answer on this Mac. In its folder, npm run doctor says whether it is running.\n');
   });
 
   it('ends the run on Ctrl+C with --cancel-on-exit, and says so when it could not', async () => {

@@ -1,4 +1,4 @@
-import type { ProviderId } from '../../shared/types.js';
+import type { AgentMap, BuiltInId, ProviderId } from '../../shared/types.js';
 
 /**
  * What a CLI needs to reach the internet behind a company proxy: where the proxy is, and which
@@ -20,7 +20,7 @@ const NETWORK_KEYS = [
 ] as const;
 
 /** Each provider's own sign-in and certificate settings. No other provider's CLI may see them. */
-const OWN_KEYS: Partial<Record<ProviderId, readonly string[]>> = {
+const OWN_KEYS: AgentMap<readonly string[]> = {
   claude: [
     'CLAUDE_CODE_OAUTH_TOKEN',
     'CLAUDE_CODE_CLIENT_CERT',
@@ -29,7 +29,7 @@ const OWN_KEYS: Partial<Record<ProviderId, readonly string[]>> = {
   ],
 };
 
-export type CliEnv = Readonly<Record<ProviderId, Readonly<Record<string, string>>>>;
+export type CliEnv = Readonly<Record<BuiltInId, Readonly<Record<string, string>>>>;
 
 /**
  * Picks what each CLI gets besides PATH, HOME and the like. `env` includes the `.env` file, because

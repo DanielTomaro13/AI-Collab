@@ -8,6 +8,7 @@ import {
   QualityTierSchema,
   RelayStepConfigSchema,
   RunModeSchema,
+  type AgentMap,
   type ProviderId,
   type RelayStepConfig,
   type RunRecord,
@@ -17,7 +18,7 @@ export const MAX_SAVED_TEAMS = 30;
 export const MAX_TEAM_NAME_CHARS = 40;
 
 /** What an agent does in a team, in the owner's own words. */
-export type TeamJobs = Partial<Record<ProviderId, string>>;
+export type TeamJobs = AgentMap<string>;
 
 /** Why a team cannot be saved like this, or null. The editor and the server say the same. */
 export function teamProblem(team: {

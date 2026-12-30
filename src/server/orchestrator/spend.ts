@@ -1,4 +1,5 @@
-import type { AdapterEvent, ProviderId, TokenUsage } from '../../shared/types.js';
+import { getUtcDayString, type Repository } from '../db/repo.js';
+import { isBuiltIn, type AdapterEvent, type BuiltInId, type ProviderId, type TokenUsage } from '../../shared/types.js';
 
 /**
  * US dollars per million tokens [input, output], December 2026, from LiteLLM's public price list and,
@@ -7,7 +8,7 @@ import type { AdapterEvent, ProviderId, TokenUsage } from '../../shared/types.js
  * counts at the `other` price, which is high on purpose: a cap should trip early rather than late.
  */
 const API_PRICES: Partial<
-  Record<ProviderId, { models: ReadonlyArray<readonly [RegExp, number, number]>; other: readonly [number, number] }>
+  Record<BuiltInId, { models: ReadonlyArray<readonly [RegExp, number, number]>; other: readonly [number, number] }>
 > = {
   claude: {
     models: [
@@ -30,7 +31,7 @@ const API_PRICES: Partial<
 
 function apiCostUsd(provider: ProviderId, model: string, usage: TokenUsage): number {
   if (usage.costUsd !== undefined) return usage.costUsd;
-  const prices = API_PRICES[provider];
+  const prices = isBuiltIn(provider) ? API_PRICES[provider] : undefined;
   if (!prices) return 0;
   const listed = prices.models.find(([name]) => name.test(model.toLowerCase()));
   const [input, output] = listed ? [listed[1], listed[2]] : prices.other;
@@ -44,7 +45,7 @@ function apiCostUsd(provider: ProviderId, model: string, usage: TokenUsage): num
  * while a turn is running, so only the events say which one answered.
  */
 export class TurnBill {
-  /** The API model that is answering now, or null while a subscription answers. */
+  /** The model of a paid API or of a linked AI that is answering now, or null while a subscription answers. */
   private model: string | null = null;
   private usage: TokenUsage = {};
   /** Paid attempts of this turn that have ended. */
@@ -55,16 +56,54 @@ export class TurnBill {
   add(event: AdapterEvent): void {
     if (event.type === 'init') {
       this.earlierUsd = this.paidUsd;
-      this.model = event.transport === 'api' ? event.model : null;
+      this.model = event.transport === 'api' || event.transport === 'linked' ? event.model : null;
       this.usage = {};
     } else if (event.type === 'usage' || event.type === 'done') {
       this.usage = { ...this.usage, ...event.usage };
     }
   }
 
-  /** Null when only a subscription was used. */
+  /** Null when only a subscription was used. An own computer says no price, so it comes to 0. */
   get paidUsd(): number | null {
     if (this.model === null) return this.earlierUsd;
     return (this.earlierUsd ?? 0) + apiCostUsd(this.provider, this.model, this.usage);
+  }
+}
+
+/** So often the cost of an answer that is being written is counted, in milliseconds. */
+const COUNT_EVERY_MS = 10_000;
+
+/**
+ * Counts what a linked company costs already while it writes, because after a crash nobody would. `close` corrects it by
+ * what the whole answer costs. All of it belongs to the day on which it began to cost something.
+ */
+export class SpendSoFar {
+  private countedUsd = 0;
+  private countedAt = -Infinity;
+  private day = '';
+
+  constructor(private readonly repo: Pick<Repository, 'addSpend' | 'takeBackSpend' | 'db'>) {}
+
+  /** `paidUsd`: all of it up to now, and not only what is new. */
+  add(paidUsd: number | null): void {
+    if (Date.now() - this.countedAt < COUNT_EVERY_MS || this.repo.db.isClosed) return;
+    this.countedAt = Date.now();
+    try {
+      this.count(paidUsd ?? 0);
+    } catch {
+      // It must not cost the answer. The next time counts this as well.
+    }
+  }
+
+  close(paidUsd: number | null): void {
+    this.count(paidUsd ?? 0);
+  }
+
+  private count(allUsd: number): void {
+    if (!Number.isFinite(allUsd) || allUsd < 0 || allUsd === this.countedUsd) return;
+    this.day ||= getUtcDayString();
+    if (allUsd > this.countedUsd) this.repo.addSpend(allUsd - this.countedUsd, this.day);
+    else this.repo.takeBackSpend(this.countedUsd - allUsd, this.day);
+    this.countedUsd = allUsd;
   }
 }

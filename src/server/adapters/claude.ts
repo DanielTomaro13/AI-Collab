@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ActivityKind, TurnAccess } from '../../shared/access.js';
+import type { TurnGateway } from '../../shared/connections.js';
 import { ERROR_CODES } from '../../shared/errors.js';
 import {
   SafeModelIdSchema,
@@ -46,6 +47,14 @@ import {
   type ToolCall,
   type ToolStep,
 } from './tool-use.js';
+import {
+  GATEWAY_KEY_ENV,
+  GATEWAY_NAME,
+  gatewayUrl,
+  LONGEST_CALL_SECONDS,
+  reachesThisMac,
+  runsWithTools,
+} from './turn-gateway.js';
 import type { ProcessLifecycleCallbacks } from './types.js';
 import { claudeRateLimitWindows } from './usage-readings.js';
 
@@ -421,20 +430,32 @@ const FILE_TOOLS = ['Read', 'Grep', 'Glob'];
 /** Named as well as left out of `--tools`, so a CLI that adds tools of its own still refuses them. */
 const NEVER_ALLOWED = ['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'Task', 'Agent', 'Skill'];
 
+/** All tools of the gateway. The gateway offers only those of this turn. */
+const GATEWAY_RULE = `mcp__${GATEWAY_NAME}`;
+
 /**
  * The arguments that decide what Claude may use. Without access it gets no tools at all.
  * With a folder it runs in `dontAsk` mode, which refuses every path outside that folder.
+ * `connected`: it may also use the tools that `gatewayArgs` below connects.
  */
 export function buildClaudeAccessArgs(
   access: TurnAccess | undefined,
   sandboxDir: string,
+  connected = false,
 ): string[] {
   const folder = access?.projectDir ?? null;
   const tools = [...(folder ? FILE_TOOLS : []), ...(access?.web ? ['WebSearch'] : [])];
   // Without a folder no file is open to it, also not one that the text names with an `@`.
   const noFiles = 'Read(//**)';
   if (tools.length === 0) {
-    return ['--tools', '', '--settings', JSON.stringify({ permissions: { deny: [noFiles] } })];
+    const permissions = { deny: [noFiles], ...(connected ? { allow: [GATEWAY_RULE] } : {}) };
+    return [
+      '--tools',
+      '',
+      ...(connected ? ['--permission-mode', 'dontAsk'] : []),
+      '--settings',
+      JSON.stringify({ permissions }),
+    ];
   }
   // `//` starts an absolute path in Claude's rules. The working folder is closed too, because other
   // turns keep their prompt files there. Secret files are closed everywhere, so the name of the
@@ -452,7 +473,9 @@ export function buildClaudeAccessArgs(
     '--permission-mode',
     'dontAsk',
     '--settings',
-    JSON.stringify({ permissions: { allow: access?.web ? ['WebSearch'] : [], deny } }),
+    JSON.stringify({
+      permissions: { allow: [...(access?.web ? ['WebSearch'] : []), ...(connected ? [GATEWAY_RULE] : [])], deny },
+    }),
     ...(folder ? ['--add-dir', folder] : []),
   ];
 }
@@ -467,6 +490,29 @@ export const CLAUDE_ENV = {
   CLAUDE_CODE_TMPDIR: os.tmpdir(),
 };
 
+/** Connects the gateway. Claude fills in the key from its environment, because other programs can see arguments. */
+function gatewayArgs(gateway: Pick<TurnGateway, 'port'>): string[] {
+  const server = {
+    type: 'http',
+    url: gatewayUrl(gateway),
+    headers: { Authorization: `Bearer \${${GATEWAY_KEY_ENV}}` },
+    timeout: LONGEST_CALL_SECONDS * 1000,
+    // Otherwise Claude would first have to search for its tools.
+    alwaysLoad: true,
+  };
+  return ['--mcp-config', JSON.stringify({ mcpServers: { [GATEWAY_NAME]: server } })];
+}
+
+function gatewayEnv(gateway: TurnGateway, env: Readonly<Record<string, string>>): Record<string, string> {
+  return {
+    ...reachesThisMac(env),
+    [GATEWAY_KEY_ENV]: gateway.key,
+    // A call that takes long would go on in the background, and the answer would be written without its result.
+    CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '0',
+    CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: '0',
+  };
+}
+
 const TOOL_KINDS: Record<string, ActivityKind> = {
   Read: 'read_file',
   Grep: 'search_files',
@@ -480,6 +526,8 @@ const SEARCH_LINKS_RE = /^Links: (\[.*\])$/m;
 /** Reads tool calls and their results from Claude's event stream. */
 export class ClaudeToolReader {
   private readonly open = new Map<string, Pick<ToolCall, 'kind' | 'name' | 'path' | 'query' | 'harmless'>>();
+
+  constructor(private readonly connected = false) {}
 
   read(line: string): ToolStep[] {
     const obj = parseJsonRecord(line);
@@ -508,8 +556,8 @@ export class ClaudeToolReader {
       kind: TOOL_KINDS[name] ?? 'other',
       path: asText(input.file_path) ?? asText(input.path),
       query: asText(input.query) ?? asText(input.pattern),
-      // How the CLI hands back an answer that has to match a JSON schema.
-      harmless: name === 'StructuredOutput',
+      // The first is how the CLI hands back an answer that has to match a JSON schema.
+      harmless: name === 'StructuredOutput' || (this.connected && name.startsWith(`${GATEWAY_RULE}__`)),
     });
     return [{ type: 'started' }];
   }
@@ -553,6 +601,7 @@ export interface ClaudeCliArgsOptions {
   fallbackModel: string;
   effort: 'high' | 'low';
   jsonSchema?: Record<string, unknown>;
+  gateway?: Pick<TurnGateway, 'port'>;
 }
 
 /** Never contains `--bare`, which would switch from the subscription to an API key. */
@@ -569,7 +618,7 @@ export function buildClaudeCliArgs(opts: ClaudeCliArgsOptions): string[] {
     '--strict-mcp-config',
     '--setting-sources',
     '',
-    ...buildClaudeAccessArgs(opts.access, opts.sandboxDir),
+    ...buildClaudeAccessArgs(opts.access, opts.sandboxDir, opts.gateway !== undefined),
     '--system-prompt-file',
     opts.systemPromptPath,
     '--model',
@@ -579,6 +628,8 @@ export function buildClaudeCliArgs(opts: ClaudeCliArgsOptions): string[] {
     // Claude CLI rejects a fallback that is the same as the model in use.
     ...(opts.fallbackModel !== opts.model ? ['--fallback-model', opts.fallbackModel] : []),
     ...(opts.jsonSchema ? ['--json-schema', JSON.stringify(opts.jsonSchema)] : []),
+    // Last, because it takes every argument after it for a further file with settings.
+    ...(opts.gateway ? gatewayArgs(opts.gateway) : []),
   ];
 }
 
@@ -708,6 +759,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       fallbackModel,
       effort: claudeEffort(req),
       jsonSchema: req.jsonSchema,
+      gateway: req.gateway,
     });
 
     let wrapped;
@@ -752,8 +804,11 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     let limitedResetsAtMs: number | undefined;
     const unread = new UnreadEventTally();
     let sawRateLimited = false;
-    const reader = new ClaudeToolReader();
-    const tools = new ToolLog('Claude', req.access, { structured: Boolean(req.jsonSchema) });
+    const reader = new ClaudeToolReader(req.gateway !== undefined);
+    const tools = new ToolLog('Claude', req.access, {
+      structured: Boolean(req.jsonSchema),
+      connected: req.gateway !== undefined,
+    });
     const answer = (text: string): AdapterEvent[] => {
       if (!text) return [];
       if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
@@ -763,6 +818,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
 
     const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
     const stallTimeoutMs = req.stallTimeoutMs ?? this.config.stallTimeoutMs;
+    const extraEnv = { ...this.config.cliEnv.claude, ...CLAUDE_ENV };
 
     try {
     for await (const ev of runNdjsonProcess({
@@ -774,12 +830,13 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       messageId: runtimeOpts?.messageId,
       provider: 'claude',
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
-      extraEnv: { ...this.config.cliEnv.claude, ...CLAUDE_ENV },
+      extraEnv: { ...extraEnv, ...(req.gateway ? gatewayEnv(req.gateway, extraEnv) : {}) },
       wallTimeoutMs,
       stallTimeoutMs,
       signal: req.signal,
       lifecycle: runtimeOpts?.lifecycle,
       ...(req.access ? { maxStdoutBytes: TOOL_TURN_MAX_STDOUT_BYTES } : {}),
+      ...runsWithTools(req.gateway),
     })) {
       if (ev.type === 'line') {
         const steps = reader.read(ev.line);

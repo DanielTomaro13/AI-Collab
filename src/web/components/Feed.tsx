@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   AttachmentInfo,
   DecisionOption,
@@ -14,19 +14,22 @@ import type { AccessOverview } from '../../shared/access.js';
 import { readRunTeam, type SavedTeam } from '../../shared/saved-teams.js';
 import { endedEarly } from '../../shared/again.js';
 import type { LibraryEntry } from '../../shared/library.js';
+import { readRunLinked, type RunLinked } from '../../shared/linked.js';
 import { readExtras } from '../../shared/run-extras.js';
 import type { ScheduleNews, ScheduleView } from '../../shared/schedules.js';
+import { agentName } from '../../shared/wording.js';
 import type { WorkflowView } from '../../shared/workflows.js';
 import type { ChangeSet } from '../../shared/changes.js';
+import type { ToolCallView } from '../../shared/connections.js';
 import { isTextFile } from '../../shared/text-files.js';
 import type { TeamQuestion } from '../../shared/workload.js';
-import { readRunAccess } from '../lib/access.js';
+import { connectionsOfRun, readRunAccess } from '../lib/access.js';
 import type { OtherAgents } from '../lib/again.js';
+import { pickerWords, type AnswerNotes } from '../lib/linked.js';
 import type { WorkflowAct } from '../lib/api-workflows.js';
 import { isWaiting } from '../lib/changes.js';
 import type { DecisionProblem } from '../lib/decisions.js';
 import {
-  AGENT_META,
   MODE_LABELS,
   getProviderChipBadge,
   groupThreadTurns,
@@ -40,8 +43,10 @@ import {
 } from '../lib/format.js';
 import { describeWriter, type FoundMessage } from '../lib/find.js';
 import { useFoundMessage } from '../lib/found-message.js';
+import { useQuestionPlace } from '../lib/use-question-place.js';
 import { useStableCallbacks } from '../lib/hooks.js';
 import { visibleText } from '../lib/readable.js';
+import type { AnswerCall } from '../lib/use-tool-calls.js';
 import { formatCount } from '../lib/work.js';
 import { addUnbegun } from '../lib/workflows.js';
 import { ChangesCard, type ChangeCardActions } from './ChangesCard.js';
@@ -49,7 +54,8 @@ import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';
 import { BrokenConversation, BrokenTurn, ErrorBoundary } from './ErrorBoundary.js';
 import type { FullscreenContent } from './MarkdownView.js';
-import { MessageCard, RoleOfRun } from './MessageCard.js';
+import { LinkedPill } from './LinkedPill.js';
+import { LinkedOfTurn, MessageCard, NotesOfAnswers, RoleOfRun } from './MessageCard.js';
 import { MyTeams } from './MyTeams.js';
 import { OwnMessageMenu } from './OwnMessageMenu.js';
 import { ParallelTurnView } from './ParallelTurnView.js';
@@ -60,6 +66,8 @@ import { SentPictures } from './SentPictures.js';
 import { StandInLine } from './StandInLine.js';
 import { TryAgain } from './TryAgain.js';
 import { UnsentAnswers } from './UnsentAnswers.js';
+import { QuestionCard } from './connections/QuestionCard.js';
+import { ToolCallsHere } from './connections/UsedCalls.js';
 import { ReadyCards } from './library/ReadyCards.js';
 import { NewsCard } from './schedules/NewsCard.js';
 import { NextTime } from './schedules/NextTime.js';
@@ -86,8 +94,8 @@ interface TurnActions extends ChangeCardActions {
   onChangeMessage: (message: MessageRecord, run: RunRecord | null) => void;
   onAskOther: (runId: string, agentId: ProviderId, how: OtherAgents['how']) => void;
   /** Makes a scheduled task of a message. Only its words come along. */
-  /** `chosen`: the names of what was chosen from the library for this question. */
-  onRepeat?: (message: MessageRecord, hasFiles: boolean, chosen: string[]) => void;
+  /** `chosen`: the names of what was chosen from the library for this question. `connections`: ids of those that were on. */
+  onRepeat?: (message: MessageRecord, hasFiles: boolean, chosen: string[], connections: string[]) => void;
   /** Something should be different in the next results of a task. `said`: what the owner wrote below the last one. */
   onDifferent: (said?: string) => void;
   onWorkflowAct: (id: string, what: WorkflowAct) => Promise<void>;
@@ -96,6 +104,9 @@ interface TurnActions extends ChangeCardActions {
   onToggleStar: (messageId: string, starred: boolean) => void;
   onResolveDecision: (messageId: string, option: DecisionOption) => Promise<DecisionProblem | null>;
   onApplyBrief: (briefPatch: string) => void;
+  onAnswerCall: AnswerCall;
+  /** Opens the place where this device is set up to say yes. */
+  onSetUpYes?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -111,6 +122,8 @@ interface FeedProps extends TurnActions {
   teamQuestions?: TeamQuestion[];
   /** Changes to files that agents suggest in this conversation. */
   changeSets?: ChangeSet[];
+  /** Steps of the agents in connections, the oldest first. */
+  toolCalls?: ToolCallView[];
   /** False while nothing can be loaded or decided. */
   changesOnline?: boolean;
   providers: ProviderHealth[];
@@ -176,6 +189,8 @@ interface TurnBlockProps extends TurnActions {
   teamQuestions?: TeamQuestion[];
   /** The changes of this run. */
   changeSets?: ChangeSet[];
+  /** Its steps in connections. */
+  toolCalls?: ToolCallView[];
   workflow: WorkflowView | null;
   task: ScheduleView | null;
   changesOnline: boolean;
@@ -192,6 +207,15 @@ interface TurnBlockProps extends TurnActions {
 
 const roleOf = (run: RunRecord | null | undefined): string | null =>
   readExtras(run)?.texts?.find((text) => text.kind === 'role')?.name ?? null;
+
+/** Tells the answers of a turn which linked AIs were asked in it. The parts of a workflow can have different ones. */
+function WithLinked({ turn: { run, workflow }, children }: { turn: TurnGroup; children: ReactNode }) {
+  const linked = useMemo<RunLinked>(
+    () => Object.assign({}, ...(workflow?.runs ?? [run]).map(readRunLinked)),
+    [run, workflow]
+  );
+  return <LinkedOfTurn.Provider value={linked}>{children}</LinkedOfTurn.Provider>;
+}
 
 /** The skills that went along with a question. A role stands at the head of each answer, a skill nowhere else. */
 const skillsOf = (run: RunRecord): string[] =>
@@ -210,6 +234,7 @@ const TurnBlock = memo(function TurnBlock({
   workItems,
   teamQuestions,
   changeSets,
+  toolCalls,
   workflow,
   task,
   changesOnline,
@@ -248,6 +273,8 @@ const TurnBlock = memo(function TurnBlock({
   onOpenChanges,
   onUndoChanges,
   onRecoverChanges,
+  onAnswerCall,
+  onSetUpYes,
   onToast,
 }: TurnBlockProps) {
   const sentPictures = pictures?.filter((sent) => !isTextFile(sent)) ?? [];
@@ -277,7 +304,7 @@ const TurnBlock = memo(function TurnBlock({
             busy={busy}
             onChange={(message) => onChangeMessage(message, turn.run)}
             onAsk={onAskOther}
-            onRepeat={onRepeat && ((message) => onRepeat(message, Boolean(pictures?.length), chosenFor(turn.run)))}
+            onRepeat={onRepeat && ((message) => onRepeat(message, Boolean(pictures?.length), chosenFor(turn.run), connectionsOfRun(turn.run)))}
             onToast={onToast}
           />
           <div className="user-bubble" data-message-id={turn.promptMessage.id}>
@@ -308,7 +335,7 @@ const TurnBlock = memo(function TurnBlock({
                 <span>·</span>
                 <span>
                   {(singleRun.selectedAgents ?? [])
-                    .map((a) => AGENT_META[a]?.name ?? a)
+                    .map(agentName)
                     .join(', ')}
                 </span>
                 {readRunAccess(singleRun) && (
@@ -430,6 +457,12 @@ const TurnBlock = memo(function TurnBlock({
         ))
       )}
 
+      {toolCalls && (
+        <ErrorBoundary fallback={null} drawn={toolCalls}>
+          <QuestionCard calls={toolCalls} online={changesOnline} onAnswer={onAnswerCall} onSetUp={onSetUpYes} />
+        </ErrorBoundary>
+      )}
+
       {changeSets?.map((set) => (
         <ErrorBoundary key={set.id} fallback={null} drawn={set}>
           <ChangesCard
@@ -492,6 +525,8 @@ function useTurns(
 }
 
 const NO_TEAMS: SavedTeam[] = [];
+const NO_CALLS: ToolCallView[] = [];
+const NO_NOTES: AnswerNotes = {};
 /** Closer to the end than this counts as being there. */
 const NEAR_END_PX = 72;
 
@@ -505,6 +540,7 @@ const FeedView = memo(function FeedView({
   workItems,
   teamQuestions,
   changeSets,
+  toolCalls,
   changesOnline = false,
   providers,
   escalatingRunId,
@@ -559,6 +595,13 @@ const FeedView = memo(function FeedView({
 
   const turns = useTurns(runs, rounds, messages, workflows);
   const newestTurn = turns.at(-1);
+  const { asksOwner, holdQuestion, keepQuestion, clearRoom } = useQuestionPlace(
+    scrollRef,
+    contentRef,
+    pinnedRef,
+    lastTopRef,
+    toolCalls ?? NO_CALLS,
+  );
   const picturesOf = useMemo(() => {
     const byMessage = new Map<string, AttachmentInfo[]>();
     for (const picture of pictures) {
@@ -580,6 +623,16 @@ const FeedView = memo(function FeedView({
     }
     return byTurn;
   }, [changeSets, runs]);
+
+  const callsOf = useMemo(() => {
+    const byTurn = new Map<string, ToolCallView[]>();
+    const turnOf = new Map(runs.map((run) => [run.id, turnKeyOf(run)]));
+    for (const call of toolCalls ?? []) {
+      const key = turnOf.get(call.runId) ?? call.runId;
+      byTurn.set(key, [...(byTurn.get(key) ?? []), call]);
+    }
+    return byTurn;
+  }, [toolCalls, runs]);
 
   const healthMap = useMemo(
     () => new Map(providers.map((p) => [p.provider, p])),
@@ -684,7 +737,7 @@ const FeedView = memo(function FeedView({
     if (holdAnswerRef.current && showAnswerTop()) return;
     readPosition();
     const el = scrollRef.current;
-    if (!el || !pinnedRef.current) return;
+    if (!el || !pinnedRef.current || asksOwner) return;
     if (planWaits) {
       // Once is enough: from there the owner goes through it at their own pace.
       if (shownPlanRef.current === latestRunId || !showPlanTop()) return;
@@ -700,10 +753,11 @@ const FeedView = memo(function FeedView({
     }
     if (target > el.scrollTop) el.scrollTop = target;
     lastTopRef.current = el.scrollTop;
-  }, [readPosition, showAnswerTop, showPlanTop, needsOwner, planWaits, latestRunId, keepFound]);
+  }, [readPosition, showAnswerTop, showPlanTop, needsOwner, planWaits, latestRunId, keepFound, asksOwner]);
 
   const handleScroll = () => {
     readPosition();
+    holdQuestion();
     const el = scrollRef.current;
     if (!el || !hasUnseenBelow) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_END_PX) setHasUnseenBelow(false);
@@ -769,6 +823,7 @@ const FeedView = memo(function FeedView({
       toTheEndRef.current = false;
       shownPlanRef.current = null;
       setHasUnseenBelow(false);
+      clearRoom();
       el.scrollTop = 0;
       lastTopRef.current = 0;
     }
@@ -783,7 +838,7 @@ const FeedView = memo(function FeedView({
       ? shownPlanRef.current !== latestRunId
       : working || (!pinnedRef.current && !placed);
     if (news && below > NEAR_END_PX) setHasUnseenBelow(true);
-  }, [contentSignature, empty, lastTurnKey, latestRunId, working, planWaits, follow, keepFound, found]);
+  }, [contentSignature, empty, lastTurnKey, latestRunId, working, planWaits, follow, keepFound, found, clearRoom]);
 
   // The prompt box grows with its text and with the keyboard; the newest text stays in view.
   useEffect(() => {
@@ -792,14 +847,19 @@ const FeedView = memo(function FeedView({
     const observer = new ResizeObserver(follow);
     observer.observe(el);
     const content = new ResizeObserver(() => {
-      if (!keepFound() && holdAnswerRef.current) showAnswerTop();
+      if (keepFound()) return;
+      if (holdAnswerRef.current) return void showAnswerTop();
+      keepQuestion();
+      // A line with a clock in it can need one line more, without any new text. More than that was opened by the owner.
+      const below = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (working && toTheEndRef.current && below <= NEAR_END_PX) follow();
     });
     if (contentRef.current) content.observe(contentRef.current);
     return () => {
       observer.disconnect();
       content.disconnect();
     };
-  }, [empty, follow, showAnswerTop, keepFound]);
+  }, [empty, working, follow, showAnswerTop, keepFound, keepQuestion]);
 
   // The card with changed files comes after everything else in an answer, where it is easy to miss.
   const filesToLookAt = working || !changesOnline
@@ -880,10 +940,12 @@ const FeedView = memo(function FeedView({
               {agents.map((id) => {
                 const h = healthMap.get(id);
                 const badge = getProviderChipBadge(h);
+                const linked = pickerWords(id, providers);
+                if (linked) return <LinkedPill key={id} id={id} line={linked.line} />;
                 return (
                   <span key={id} className="readiness-pill">
                     <span className={`chip-status-dot ${badge.statusClass}`} />
-                    <span>{AGENT_META[id].name}</span>
+                    <span>{agentName(id)}</span>
                     {badge.badgeText && <span className="role-pill">{badge.badgeText}</span>}
                   </span>
                 );
@@ -933,27 +995,30 @@ const FeedView = memo(function FeedView({
               fallback={<BrokenTurn question={turn.promptMessage?.content} />}
               drawn={turn}
             >
-              <RoleOfRun.Provider value={roleOf(turn.run)}>
-                <TurnBlock
-                  turn={turn}
-                  pictures={picturesOf.get(turn.promptMessage?.id ?? '')}
-                  workItems={workItems}
-                  teamQuestions={teamQuestions}
-                  changeSets={changesOf.get(turn.key)}
-                  workflow={workflows.find(({ id }) => id === turn.workflow?.id) ?? null}
-                  task={task}
-                  changesOnline={changesOnline}
-                  providers={providers}
-                  access={access}
-                  planWait={planWait && planWait.runId === turn.run?.id ? planWait : null}
-                  briefMd={briefMd}
-                  escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}
-                  escalateAvailable={!hasActiveRun && turn.run?.id === latestRunId}
-                  busy={hasActiveRun}
-                  isNewest={turn === newestTurn}
-                  {...actions}
-                />
-              </RoleOfRun.Provider>
+              <WithLinked turn={turn}>
+                <RoleOfRun.Provider value={roleOf(turn.run)}>
+                  <TurnBlock
+                    turn={turn}
+                    pictures={picturesOf.get(turn.promptMessage?.id ?? '')}
+                    workItems={workItems}
+                    teamQuestions={teamQuestions}
+                    changeSets={changesOf.get(turn.key)}
+                    toolCalls={callsOf.get(turn.key)}
+                    workflow={workflows.find(({ id }) => id === turn.workflow?.id) ?? null}
+                    task={task}
+                    changesOnline={changesOnline}
+                    providers={providers}
+                    access={access}
+                    planWait={planWait && planWait.runId === turn.run?.id ? planWait : null}
+                    briefMd={briefMd}
+                    escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}
+                    escalateAvailable={!hasActiveRun && turn.run?.id === latestRunId}
+                    busy={hasActiveRun}
+                    isNewest={turn === newestTurn}
+                    {...actions}
+                  />
+                </RoleOfRun.Provider>
+              </WithLinked>
             </ErrorBoundary>
           ))
         )}
@@ -963,7 +1028,7 @@ const FeedView = memo(function FeedView({
         <button type="button" className="live-updates-pill" onClick={() => scrollToBottom(true)}>
           ↓ {formatCount(filesToLookAt, 'file')} to look at
         </button>
-      ) : hasUnseenBelow && (
+      ) : hasUnseenBelow && !asksOwner && (
         <button
           type="button"
           className="live-updates-pill"
@@ -977,10 +1042,14 @@ const FeedView = memo(function FeedView({
 });
 
 /** Typing a message changes the page around the conversation, but not the conversation itself. */
-export function Feed(props: FeedProps) {
+export function Feed({ answerNotes = NO_NOTES, ...props }: FeedProps & { answerNotes?: AnswerNotes }) {
   return (
     <ErrorBoundary fallback={<BrokenConversation />} drawn={props.messages}>
-      <FeedView {...useStableCallbacks(props)} />
+      <NotesOfAnswers.Provider value={answerNotes}>
+        <ToolCallsHere.Provider value={props.toolCalls ?? NO_CALLS}>
+          <FeedView {...useStableCallbacks(props)} />
+        </ToolCallsHere.Provider>
+      </NotesOfAnswers.Provider>
     </ErrorBoundary>
   );
 }

@@ -1,9 +1,10 @@
 import { LIBRARY_LIMITS, type LibraryEntry, type LibraryItem, type LibraryKind, type Wish } from '../../shared/library.js';
 import type { AccessOverview } from '../../shared/access.js';
 import { sayProblem } from '../../shared/library-words.js';
-import type { ProviderId } from '../../shared/types.js';
+import { isBuiltIn, type ProviderId } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import { tooFewAgents, workflowProblem, type Cast, type Who, type WorkflowStep } from '../../shared/workflows.js';
-import { AGENT_META, joinNames } from './format.js';
+import { joinNames } from './format.js';
 import { shorten } from './saved-teams.js';
 
 export const KIND_NAMES: Record<LibraryKind, string> = {
@@ -105,17 +106,17 @@ export function countQuestions(steps: readonly WorkflowStep[], ready: number): n
 export const describeAmount = (steps: readonly WorkflowStep[], { seats }: Cast): string =>
   likeQuestions(seats.length || countQuestions(steps, 0));
 
-/** Who would do which step now, as a sentence, or why nobody can. */
-export function describeWho(item: LibraryItem, cast: Cast, ready: readonly ProviderId[]): string {
+/** Who would do which step now, as a sentence, or why nobody can. `problem`: what is known about that already. */
+export function describeWho(item: LibraryItem, cast: Cast, ready: readonly ProviderId[], problem?: string | null): string {
   const { kind, steps, prefer } = item;
-  if (steps) return tooFewAgents(item, ready) ?? `${capital(describeCast(steps, cast))}.`;
-  const best = prefer.length > 0 ? ` Best with ${joinNames(prefer.map((id) => AGENT_META[id].name), 'or')}.` : '';
+  if (steps) return problem ?? tooFewAgents(item, ready) ?? `${capital(describeCast(steps, cast))}.`;
+  const best = prefer.length > 0 ? ` Best with ${joinNames(prefer.map((id) => agentName(id)), 'or')}.` : '';
   return `${kind === 'schedule' ? 'Whoever has room.' : 'Whoever answers here.'}${best}`;
 }
 
 /** Who does a step, by name and each once. */
 function namesFor(step: number, { seats }: Cast): string {
-  const agents = seats.filter((seat) => seat.step === step).map(({ agent }) => AGENT_META[agent].name);
+  const agents = seats.filter((seat) => seat.step === step).map(({ agent }) => agentName(agent));
   return joinNames([...new Set(agents)]);
 }
 
@@ -126,7 +127,9 @@ export function describeCast(steps: readonly WorkflowStep[], cast: Cast): string
   const [first, ...others] = agentsOf(cast);
   if (!first) return '';
   if (others.length === 0 && cast.seats.length > 1) {
-    return `only ${AGENT_META[first].name} is ready, so it does every step, each time fresh`;
+    const all = 'does every step, each time fresh';
+    // Others that were linked may be ready too, and only for the owner to choose.
+    return isBuiltIn(first) ? `only ${agentName(first)} is ready, so it ${all}` : `${agentName(first)} ${all}`;
   }
   return steps.map(({ title }, i) => `${title}: ${namesFor(i + 1, cast)}`).join(' · ');
 }

@@ -1,14 +1,15 @@
 import { createContext, useContext } from 'react';
-import type { MessageRecord, ProviderHealth, ProviderId } from '../../shared/types.js';
-import { ERROR_CODES, getActionHint } from '../../shared/errors.js';
+import { readRunLinked, type RunLinked } from '../../shared/linked.js';
+import { isBuiltIn, type MessageRecord, type ProviderHealth, type ProviderId } from '../../shared/types.js';
+import { ERROR_CODES } from '../../shared/errors.js';
 import type { Citation } from '../../shared/access.js';
 import { AGREEMENT_HEADING, splitFinalAnswer } from '../../shared/final-answer.js';
 import { gotPlace } from '../../shared/workload.js';
 import { describeLatestActivity } from '../lib/access.js';
 import {
-  AGENT_META,
   STANCE_WORDS,
-  WAITS_FOR_PLACE,
+  waitsFor,
+  agentMeta,
   describeFailure,
   failureDetail,
   formatCostUsd,
@@ -17,19 +18,28 @@ import {
   getTransportLabel,
   parseCritiqueVerdict,
 } from '../lib/format.js';
+import { hasNoPrice, hintFor, sayMissed, stageWords, whereItWas, type AnswerNotes } from '../lib/linked.js';
 import { visibleText } from '../lib/readable.js';
 import { AgentMark } from './AgentMark.js';
 import { SourceList, UsedList } from './AnswerExtras.js';
 import { CopyIcon, ExpandIcon, RetryIcon, StarIcon, StopIcon } from './Icons.js';
 import { MarkdownView, type FullscreenContent } from './MarkdownView.js';
+import { WithCode } from './WithCode.js';
 
 /** The role from the library that the answers of this run were written in. */
 export const RoleOfRun = createContext<string | null>(null);
+
+/** The linked AIs that a question went to, as they were then. */
+export const LinkedOfTurn = createContext<RunLinked>(readRunLinked(null));
+/** What is known of the answers that are being written now. */
+export const NotesOfAnswers = createContext<AnswerNotes>({});
 
 interface MessageCardProps {
   message: MessageRecord;
   providerHealth?: ProviderHealth;
   roleOverride?: string;
+  /** Written for one of several steps of a workflow. */
+  isStep?: boolean;
   isSynthesis?: boolean;
   /** Replaces the agent's name in the header. */
   title?: string;
@@ -42,19 +52,11 @@ interface MessageCardProps {
   onToast: (msg: string) => void;
 }
 
-/** Commands stand between backticks. */
-function HintText({ text }: { text: string }) {
-  return (
-    <span className="error-box-hint">
-      {text.split('`').map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : part))}
-    </span>
-  );
-}
-
 export function MessageCard({
   message,
   providerHealth,
   roleOverride,
+  isStep,
   isSynthesis,
   title,
   citations,
@@ -65,15 +67,20 @@ export function MessageCard({
   onToast,
 }: MessageCardProps) {
   const role = useContext(RoleOfRun);
-  const agentMeta = message.agentId ? AGENT_META[message.agentId] : null;
+  const meta = message.agentId ? agentMeta(message.agentId) : null;
   const critique = message.kind === 'critique' ? parseCritiqueVerdict(message.parsedVerdictJson) : null;
   const text = visibleText(message);
   const { work, agreement } = isSynthesis ? splitFinalAnswer(text) : { work: text, agreement: '' };
   const activityNow = message.status === 'streaming' ? describeLatestActivity(message) : null;
-  const transportTag = getTransportLabel(message.transportMode);
+  const isLinked = message.agentId !== null && message.agentId !== undefined && !isBuiltIn(message.agentId);
+  const asked = useContext(LinkedOfTurn)[message.agentId ?? ''];
+  const { stage, missed = asked?.missed } = useContext(NotesOfAnswers)[message.id] ?? {};
+  const transportTag = isLinked ? whereItWas(asked, providerHealth) : getTransportLabel(message.transportMode);
+  const modelId = message.modelId || asked?.model;
   const latencyStr = formatDurationMs(message.latencyMs);
   const tokensStr = formatTokens(message.inputTokens, message.outputTokens);
-  const costStr = formatCostUsd(message.estimatedCostUsd);
+  const costStr =
+    formatCostUsd(message.estimatedCostUsd) || (hasNoPrice(message, asked) ? 'price not known' : '');
 
   const detail = failureDetail(message);
   const canRetryViaApi =
@@ -90,7 +97,7 @@ export function MessageCard({
 
   const cardClasses = [
     'message-card',
-    agentMeta ? agentMeta.colorClass : '',
+    meta ? meta.colorClass : '',
     isSynthesis ? 'synthesis-card' : '',
   ]
     .filter(Boolean)
@@ -105,7 +112,7 @@ export function MessageCard({
             {title ??
               (isSynthesis
                 ? 'Final answer'
-                : agentMeta?.name ?? 'Assistant')}
+                : meta?.name ?? 'Assistant')}
             {role && message.kind === 'reply' && !title && !isSynthesis && ` as ${role}`}
           </span>
           {(roleOverride || message.stepRoleLabel) && (
@@ -129,7 +136,7 @@ export function MessageCard({
               type="button"
               className="card-action-btn"
               onClick={() => onCancelAgent(message.runId!, message.agentId!)}
-              aria-label={`Stop ${agentMeta?.name ?? 'agent'}`}
+              aria-label={`Stop ${meta?.name ?? 'agent'}`}
             >
               <StopIcon size={13} />
               Stop
@@ -142,7 +149,7 @@ export function MessageCard({
               onClick={() =>
                 onExpand({
                   kind: 'markdown',
-                  title: `${agentMeta?.name ?? 'Assistant'}${
+                  title: `${meta?.name ?? 'Assistant'}${
                     roleOverride || message.stepRoleLabel
                       ? ` · ${roleOverride || message.stepRoleLabel}`
                       : ''
@@ -151,7 +158,7 @@ export function MessageCard({
                   messageId: message.id,
                 })
               }
-              aria-label={`Open ${agentMeta ? `${agentMeta.name}'s answer` : 'the answer'} full size`}
+              aria-label={`Open ${meta ? `${meta.name}'s answer` : 'the answer'} full size`}
               title="Open full size"
             >
               <ExpandIcon />
@@ -221,13 +228,18 @@ export function MessageCard({
 
         {message.status === 'streaming' && (
           <div className="streaming-indicator">
-            {gotPlace(message) ? (
+            {stage && !text && !message.thinking && !activityNow ? (
+              <>
+                <span className="streaming-dot" />
+                <span>{stageWords(stage, message.kind, isStep)}</span>
+              </>
+            ) : gotPlace(message) ? (
               <>
                 <span className="streaming-dot" />
                 <span>{activityNow ?? (text ? 'Writing…' : 'Thinking…')}</span>
               </>
             ) : (
-              <span>{WAITS_FOR_PLACE}</span>
+              <span>{waitsFor(message.agentId)}</span>
             )}
           </div>
         )}
@@ -235,16 +247,17 @@ export function MessageCard({
         {message.status === 'error' && (
           <div className="error-box" role="alert">
             <span className="error-box-title">
-              {describeFailure(message.errorCode, agentMeta?.name)}
+              {describeFailure(message.errorCode, meta?.name, isLinked)}
             </span>
             {detail && <span>{detail}</span>}
-            <HintText
-              text={getActionHint(
-                message.errorCode ?? 'INTERNAL_ERROR',
-                message.agentId ?? undefined,
-                providerHealth?.resetsAtMs ?? providerHealth?.cooldownUntilMs ?? undefined
-              )}
-            />
+            <span className="error-box-hint">
+              <WithCode
+                text={hintFor(
+                  message,
+                  providerHealth?.resetsAtMs ?? providerHealth?.cooldownUntilMs ?? undefined
+                )}
+              />
+            </span>
             {onRetry && (
               <div className="error-box-actions">
                 <button
@@ -269,14 +282,18 @@ export function MessageCard({
           </div>
         )}
 
-        <UsedList activity={message.activity} />
+        {meta && missed && message.status !== 'error' && (
+          <p className="answer-missed">{sayMissed(meta.name, missed)}</p>
+        )}
+
+        <UsedList messageId={message.id} activity={message.activity} />
         <SourceList citations={citations ?? message.citations} />
       </div>
 
-      {(transportTag || message.modelId || latencyStr || tokensStr || costStr) && (
+      {(transportTag || modelId || latencyStr || tokensStr || costStr) && (
         <footer className="message-card-footer">
           {transportTag && <span className="transport-tag">{transportTag}</span>}
-          {message.modelId && <span>{message.modelId}</span>}
+          {modelId && <span className="model-tag">{modelId}</span>}
           {latencyStr && <span>{latencyStr}</span>}
           {tokensStr && <span>{tokensStr}</span>}
           {costStr && <span>{costStr}</span>}

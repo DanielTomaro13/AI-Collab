@@ -103,7 +103,7 @@ export class Scheduler implements Schedules {
       this.lookAfterRunning(away);
       for (const stored of this.tasksOn()) {
         const gone = this.whatIsGone(stored);
-        if (gone) this.pause(stored, { why: gone });
+        if (gone) this.pause(stored, gone);
         else this.due(stored, now, away);
       }
       this.giveUpLate(now);
@@ -121,12 +121,12 @@ export class Scheduler implements Schedules {
   ofThread(threadId: string): ScheduleView | null {
     this.watch.deviceAsked(this.deps.clock.now());
     const stored = this.store.taskOfThread(threadId);
-    return stored ? viewOf(this.store, stored) : null;
+    return stored ? viewOf(this.store, stored, this.gate) : null;
   }
 
   overview(): SchedulesOverview {
     this.watch.deviceAsked(this.deps.clock.now());
-    return overviewOf(this.store, this.gate.usedToday());
+    return overviewOf(this.store, this.gate);
   }
 
   save(id: string, change: SaveSchedule, device: AskingDevice): ScheduleView {
@@ -137,7 +137,7 @@ export class Scheduler implements Schedules {
     this.act(id, () => this.owner.doNow(id, how, device));
     this.startNext();
     await this.settled();
-    return viewOf(this.store, this.owner.get(id));
+    return viewOf(this.store, this.owner.get(id), this.gate);
   }
 
   wish(id: string, change: WishChange, device: AskingDevice): ScheduleView {
@@ -159,7 +159,7 @@ export class Scheduler implements Schedules {
   remove(id: string): void {
     const running = this.store.lines(id).find(({ state }) => state === 'running');
     const threadId = this.store.task(id)?.threadId ?? null;
-    this.store.removeTask(id);
+    this.deps.repo.db.transaction(() => this.owner.remove(id));
     if (running?.workflowRunId) this.stopWorkflow(running.workflowRunId);
     this.tellDevices(threadId);
     this.keepTime();
@@ -172,16 +172,17 @@ export class Scheduler implements Schedules {
   signedInAgain(before: string, device: AskingDevice): void {
     this.tryTo(() => {
       if (this.stopTimer) this.check();
-      for (const { id, state, why, onSessionId } of this.store.tasks()) {
+      for (const { id, state, why, onSessionId, task } of this.store.tasks()) {
         const isPausedForIt = state === 'paused' && why === ('device_signed_out' satisfies LibraryCode);
-        if (onSessionId !== before || (state !== 'on' && !isPausedForIt)) continue;
+        // One that uses connections waits for a new yes of the owner.
+        if (onSessionId !== before || task.connections || (state !== 'on' && !isPausedForIt)) continue;
         // One that cannot go on stays paused, and says why once the owner switches it on.
         this.tryTo(() => this.act(id, () => this.owner.goOnFor(id, device)));
       }
     });
   }
 
-  /** The device is signed in, whatever is wrong with a task. */
+  /** Whatever goes wrong here does not end what is around it. */
   private tryTo(act: () => void): void {
     try {
       act();
@@ -196,7 +197,7 @@ export class Scheduler implements Schedules {
     const stored = this.deps.repo.db.transaction(change);
     this.tellDevices(stored.threadId);
     this.keepTime();
-    return viewOf(this.store, this.owner.get(id));
+    return viewOf(this.store, this.owner.get(id), this.gate);
   }
 
   private actOnAll(change: () => void): void {
@@ -350,7 +351,7 @@ export class Scheduler implements Schedules {
     this.deps.repo.db.transaction(() => {
       const stored = this.store.task(line.taskId)!;
       // Another device than the one that switched it on may have asked for this time.
-      const isOnlyThisTime = hold.why === 'device_signed_out' && !this.isSignedOut(stored.onSessionId);
+      const isOnlyThisTime = hold.why === 'device_signed_out' && !this.gate.isSignedOut(stored.onSessionId);
       if (stored.state === 'on' && !isOnlyThisTime) this.pause(stored, hold);
       const waits = this.store.line(line.taskId, line.dueAt);
       if (waits?.state === 'waiting') this.endLine(waits, { state: 'missed', why: hold.why, about: hold.about ?? null });
@@ -396,7 +397,7 @@ export class Scheduler implements Schedules {
     const old = repo.getThread(threadId!)!;
     if (this.store.timesIn(old.id, id) < SCHEDULE_LIMITS.resultsPerConversation) return old.id;
     return repo.db.transaction(() => {
-      const next = this.owner.createConversation(old);
+      const next = this.owner.createConversation(old, task, old);
       const chosen = readChosenTexts(repo.db, old.id);
       if (chosen) writeChosenTexts(repo.db, next.id, chosen);
       this.store.putTask({ ...this.store.task(id)!, threadId: next.id });
@@ -412,16 +413,17 @@ export class Scheduler implements Schedules {
   private ended(id: string, state: WorkflowState, why: LibraryCode | null, asked: number): void {
     const line = this.store.running().find((one) => one.workflowRunId === id);
     if (!line || this.ending.has(id)) return;
-    this.ending.add(id);
     // On waking, an answer that broke off is noticed before the clock is.
     const wasAsleep = this.slept.delete(id) || (this.stopTimer !== null && this.watch.isGap(this.deps.clock.now()));
     const counted = this.store.putLine({ ...line, questions: line.questions + asked });
+    this.ending.add(id);
+    // Where this fails the next look comes with the timer. At once it would fail again, and again.
     void this.settleEnd(counted, state, wasAsleep ? 'asleep' : why)
-      .catch(this.log)
-      .finally(() => {
-        this.ending.delete(id);
+      .finally(() => this.ending.delete(id))
+      .then(() => {
         if (this.isRunning) this.check();
-      });
+      })
+      .catch(this.log);
   }
 
   private async settleEnd(line: Line, state: WorkflowState, why: LibraryCode | null): Promise<void> {
@@ -477,7 +479,7 @@ export class Scheduler implements Schedules {
       else if (!workflow) this.again(line, 'cut_off');
       else {
         const asked = workflow.steps.flatMap(({ seats }) => seats).filter(({ runId }) => runId).length;
-        queueMicrotask(() => this.ended(workflow.id, workflow.state, workflow.problem?.code ?? null, asked));
+        queueMicrotask(() => this.tryTo(() => this.ended(workflow.id, workflow.state, workflow.problem?.code ?? null, asked)));
       }
     }
   }
@@ -526,15 +528,18 @@ export class Scheduler implements Schedules {
 
   // Pauses that nobody asked for
 
-  private whatIsGone({ threadId, onSessionId }: StoredTask): LibraryCode | null {
+  private whatIsGone({ task, threadId, onSessionId }: StoredTask): Hold | null {
     const thread = threadId ? this.deps.repo.getThread(threadId) : undefined;
-    if (!thread || thread.archived) return 'conversation_gone';
-    return this.isSignedOut(onSessionId) ? 'device_signed_out' : null;
+    if (!thread || thread.archived) return { why: 'conversation_gone' };
+    if (this.gate.isSignedOut(onSessionId)) return { why: 'device_signed_out' };
+    const agent = this.gate.whoIsGone(task);
+    return agent ? { why: 'nobody_ready', about: { agent } } : null;
   }
 
-  /** Whoever has asked for this time, or has switched the task on. */
-  private isForSignedOut({ onSessionId }: StoredTask, { byHand, askedBy }: Line): boolean {
-    return this.isSignedOut(byHand ? askedBy : onSessionId);
+  /** Whoever has asked for this time, or has switched the task on. The yes to connections ends with the latter in any case. */
+  private isForSignedOut({ onSessionId, task }: StoredTask, { byHand, askedBy }: Line): boolean {
+    const needsYes = task.connections !== undefined;
+    return (byHand && this.gate.isSignedOut(askedBy)) || ((!byHand || needsYes) && this.gate.isSignedOut(onSessionId));
   }
 
   /** What has begun for a device does not go on without it either. */
@@ -547,12 +552,6 @@ export class Scheduler implements Schedules {
 
   private whyStopped(line: Line): LibraryCode {
     return this.isForSignedOut(this.store.task(line.taskId)!, line) ? 'device_signed_out' : 'stopped';
-  }
-
-  private isSignedOut(sessionId: string | null): boolean {
-    if (!sessionId) return false;
-    const session = this.deps.repo.getSession(sessionId);
-    return !session || session.revokedAt !== null || session.expiresAt <= this.deps.clock.now();
   }
 
   private pause(stored: StoredTask, { why, about }: Hold): void {

@@ -35,6 +35,21 @@
   --work-on-fill: var(--work-on-codex);
 }
 
+[data-agent='own-1'] {
+  --work-fill: var(--own1);
+  --work-on-fill: #ffffff;
+}
+
+[data-agent='own-2'] {
+  --work-fill: var(--own2);
+  --work-on-fill: #ffffff;
+}
+
+[data-agent='own-3'] {
+  --work-fill: var(--own3);
+  --work-on-fill: #ffffff;
+}
+
 /* --------------------------------------------------------------------------
    A run: the time line, and beside it how much each did
    -------------------------------------------------------------------------- */
@@ -266,6 +281,11 @@
   padding: 4px;
   border-top: 1px solid var(--border-subtle);
   text-align: left;
+}
+
+/* The clock in it must not break the line anew every ten seconds. */
+.work-how-much-toggle .option-card-desc {
+  font-variant-numeric: tabular-nums;
 }
 
 .work-how-much-toggle .chevron {

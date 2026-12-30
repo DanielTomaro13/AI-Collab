@@ -1,7 +1,8 @@
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useContext, useMemo, useRef, useState } from 'react';
 import type { MessageRecord, RunRecord, WorkItemRecord } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import { gotPlace } from '../../shared/workload.js';
-import { AGENT_META, describeQueued, formatClock, isRunActive } from '../lib/format.js';
+import { describeQueued, formatClock, isRunActive } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
 import {
   agentsOfRun,
@@ -22,6 +23,7 @@ import {
 } from '../lib/work.js';
 import { ChevronIcon } from './Icons.js';
 import type { FullscreenContent } from './MarkdownView.js';
+import { NotesOfAnswers } from './MessageCard.js';
 import { MeasureChoice, WorkAmounts } from './WorkAmounts.js';
 import { WorkTimeline } from './WorkTimeline.js';
 
@@ -74,7 +76,7 @@ export function RunWorkView({ run, work, rows, compact, inline, onExpand }: RunW
           onOpen={(agentId, tapped) => {
             onExpand({
               kind: 'markdown',
-              title: AGENT_META[agentId].name,
+              title: agentName(agentId),
               step: { runId: run.id, agentId, messageId: tapped?.id ?? null },
             });
           }}
@@ -110,7 +112,7 @@ function summarize(amounts: readonly AgentAmount[], live: boolean): string {
   const active = amounts.filter((a) => a.workingMs > 0);
   if (active.length === 0) return live ? 'Nobody has started yet' : 'No time was measured';
   return active
-    .map((a) => `${AGENT_META[a.agentId].name} ${formatSpan(a.workingMs)}`)
+    .map((a) => `${agentName(a.agentId)} ${formatSpan(a.workingMs)}`)
     // Breaks between two agents only
     .map((text) => text.replaceAll(' ', '\u00a0'))
     .join(' · ');
@@ -147,7 +149,7 @@ function StepTable({
             {steps.map((step) => (
               <tr key={step.id}>
                 <td>
-                  {AGENT_META[step.agentId].name}
+                  {agentName(step.agentId)}
                   <span className="option-card-desc">
                     {step.state === 'working'
                       ? 'Working now'
@@ -187,6 +189,7 @@ interface RunPictureProps {
 /** The picture of a run that is over, for the places that tell how the answer came about. */
 export function RunWorkSection({ run, messages, workItems, onExpand }: RunPictureProps) {
   const work = useRunWork(run, messages, workItems);
+  const notes = useContext(NotesOfAnswers);
   if (work.steps.length === 0) return null;
   return (
     <section className="work-section" aria-label="Who did what">
@@ -194,7 +197,7 @@ export function RunWorkSection({ run, messages, workItems, onExpand }: RunPictur
       <RunWorkView
         run={run}
         work={work}
-        rows={describeRows(run, work.steps, work)}
+        rows={describeRows(run, work.steps, { ...work, notes })}
         onExpand={onExpand}
       />
     </section>
@@ -213,6 +216,7 @@ export function WorkStrip({ run, messages, onExpand }: WorkStripProps) {
 
 const Strip = memo(function Strip({ run, messages, onExpand }: WorkStripProps) {
   const work = useRunWork(run, messages);
+  const notes = useContext(NotesOfAnswers);
   const active = isRunActive(run.status);
   const [choice, setChoice] = useState<boolean | null>(null);
   if (work.steps.length < 2 && work.amounts.length < 2) return null;
@@ -236,7 +240,7 @@ const Strip = memo(function Strip({ run, messages, onExpand }: WorkStripProps) {
         <RunWorkView
           run={run}
           work={work}
-          rows={describeRows(run, work.steps, work)}
+          rows={describeRows(run, work.steps, { ...work, notes })}
           compact={active}
           inline
           onExpand={onExpand}

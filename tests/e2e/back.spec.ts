@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { onlyHere, openList, titleIn } from './list.js';
 
 /** Going back closes the panel on top and nothing else. */
 
@@ -61,14 +62,14 @@ for (const [name, open] of panels) {
 
 test('the list closes on its own, and choosing from it is one step', async ({ page }) => {
   const { first, second } = await openTwo(page);
-  await button(page, 'Open conversations').click();
-  await expect(list(page)).toBeVisible();
+  const title = onlyHere('Where do pears grow');
+  await page.request.patch(new URL(first).pathname.replace('/t/', '/api/threads/'), { data: { title } });
+  await openList(page);
   await page.goBack();
   await expect(list(page)).toHaveCount(0);
   expect(page.url()).toBe(second);
 
-  await button(page, 'Open conversations').click();
-  await page.locator('.thread-item:not(.active) .thread-item-title-btn').first().click();
+  await titleIn(await openList(page), title).click();
   await expect(page).toHaveURL(first);
   await expect(list(page)).toHaveCount(0);
   await page.goBack();

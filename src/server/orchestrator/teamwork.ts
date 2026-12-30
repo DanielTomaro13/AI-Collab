@@ -1,4 +1,5 @@
 import type { Citation, ToolActivity } from '../../shared/access.js';
+import { linkedOnes } from '../../shared/linked.js';
 import {
   MAX_AGENTS_PER_RUN,
   type PlanDecision,
@@ -8,19 +9,25 @@ import {
   type TeamReview,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import { agentName, promptName } from '../../shared/wording.js';
 import { truncateHeadTail } from './context-budget.js';
-import { PROVIDER_DISPLAY_NAMES } from './prompts.js';
 import type { TeamNotes } from './team-notes.js';
 
-/** No shared text is trimmed below this, even when the budget is tiny. */
+/** Usually no shared text is trimmed below this, even when the budget is tiny. */
 const MIN_SHARED_TEXT_CHARS = 1000;
 
 /**
  * Fits texts that share one prompt into `maxTotalChars`. Everything stays whole while it
  * fits; past that, only the longest texts are trimmed, all to the same length. The one at
- * the index `whole` is left alone as long as there is room for some of each other text.
+ * the index `whole` is left alone as long as there is room for some of each other text. `least`: no
+ * text is cut below that.
  */
-export function fitTexts(texts: readonly string[], maxTotalChars: number, whole = -1): string[] {
+export function fitTexts(
+  texts: readonly string[],
+  maxTotalChars: number,
+  whole = -1,
+  least = MIN_SHARED_TEXT_CHARS,
+): string[] {
   const total = texts.reduce((sum, t) => sum + t.length, 0);
   if (total <= maxTotalChars) return [...texts];
 
@@ -28,8 +35,8 @@ export function fitTexts(texts: readonly string[], maxTotalChars: number, whole 
   if (kept !== undefined) {
     const others = texts.filter((_, i) => i !== whole);
     const room = maxTotalChars - kept.length;
-    if (room >= others.reduce((sum, t) => sum + Math.min(t.length, MIN_SHARED_TEXT_CHARS), 0)) {
-      return fitTexts(others, room).toSpliced(whole, 0, kept);
+    if (room >= others.reduce((sum, t) => sum + Math.min(t.length, least), 0)) {
+      return fitTexts(others, room, -1, least).toSpliced(whole, 0, kept);
     }
   }
 
@@ -41,7 +48,7 @@ export function fitTexts(texts: readonly string[], maxTotalChars: number, whole 
     if (lengths[i]! > cap) break;
     left -= lengths[i]!;
   }
-  return texts.map((t) => truncateHeadTail(t, Math.max(cap, MIN_SHARED_TEXT_CHARS)));
+  return texts.map((t) => truncateHeadTail(t, Math.max(cap, least)));
 }
 
 // =============================================================================
@@ -51,6 +58,33 @@ export function fitTexts(texts: readonly string[], maxTotalChars: number, whole 
 /** A plan may have a part for everyone, and at least three so that a pair can split work finely. */
 export function maxTeamParts(participants: number): number {
   return Math.min(MAX_AGENTS_PER_RUN, Math.max(3, participants));
+}
+
+/** What each one is told to do in a team that nobody leads. */
+const WHOLE_ANSWER = 'Answer the whole request yourself. The others do the same, and one of you joins the answers.';
+
+/** Whether this part is an answer of its own and not a piece of one. */
+export const answersWhole = ({ instructions }: Pick<WorkItemRecord, 'instructions'>): boolean =>
+  instructions === WHOLE_ANSWER;
+
+/** The app's plan when nobody may divide the work: everybody answers, and the answers become one. */
+export function planWithoutLead(participants: readonly ProviderId[], prompt: string): TeamPlan {
+  const [only, another] = participants;
+  return {
+    goal: prompt.slice(0, 240) || 'One answer',
+    ...(another ? { execution: 'team' } : { execution: 'solo', soloAgent: only }),
+    needsRevisionRound: false,
+    successCriteria: ['One answer that takes what is right from each of them and says nothing twice'],
+    subtasks: participants.map((owner, i) => ({
+      id: `s${i + 1}`,
+      title: `Answer of ${agentName(owner)}`,
+      owner,
+      role: 'Answer',
+      instructions: WHOLE_ANSWER,
+      dependsOn: [],
+    })),
+    sharedArtifactOutline: [],
+  };
 }
 
 const MAX_TITLE_CHARS = 160;
@@ -317,17 +351,24 @@ export function unavailableInputs(
   return dependencies.unavailable[plan.subtasks.findIndex((s) => s.id === subtaskId)] ?? [];
 }
 
+/** While a job waits for the owner, the time that is left for it stays the same. */
+const MIN_LOOK_MS = 100;
+
 /**
  * Runs one job per index, each as soon as its inputs have settled, so independent jobs
  * overlap. A job stops waiting `waitLimitMs` after the call and then runs without whatever
- * is still missing; `run` decides how to cope with that.
+ * is still missing; `run` decides how to cope with that. `ownerMs` says how long a job has waited
+ * for the owner so far, and by that time whoever needs it waits longer.
  */
 export async function runInDependencyOrder<T>(opts: {
   inputs: readonly (readonly number[])[];
   waitLimitMs: number;
+  ownerMs?: (index: number) => number;
   run: (index: number) => Promise<T>;
 }): Promise<T[]> {
   const deadline = Date.now() + opts.waitLimitMs;
+  const heldUp = (index: number): number =>
+    Math.max(0, ...(opts.inputs[index] ?? []).map((input) => (opts.ownerMs?.(input) ?? 0) + heldUp(input)));
   const jobs = new Map<number, Promise<T>>();
 
   const start = (index: number): Promise<T> => {
@@ -338,7 +379,12 @@ export async function runInDependencyOrder<T>(opts: {
       if (waitsFor.length > 0) {
         let timer: NodeJS.Timeout | undefined;
         const limit = new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
+          const look = (soonest: number): void => {
+            const left = deadline + heldUp(index) - Date.now();
+            if (left <= 0) resolve();
+            else timer = setTimeout(() => look(MIN_LOOK_MS), Math.max(soonest, left));
+          };
+          look(0);
         });
         try {
           await Promise.race([Promise.all(waitsFor.map(start)), limit]);
@@ -407,7 +453,9 @@ export function sectionsNamedIn(text: string, items: readonly WorkItemRecord[]):
       mentions(text, item.title),
   );
   if (byName.length > 0) return byName;
-  return items.filter((item) => mentions(text, PROVIDER_DISPLAY_NAMES[item.owner]));
+  return items.filter(({ owner }) =>
+    [agentName(owner), ...linkedOnes([owner]).map(promptName)].some((name) => mentions(text, name)),
+  );
 }
 
 /** The one section a patch is meant for, or null when its name fits none or several. */
@@ -472,7 +520,7 @@ export function formatReview(
   withFiles = false,
 ): string {
   const { review } = entry;
-  const parts = [`Reviewer: ${PROVIDER_DISPLAY_NAMES[entry.agentId]}`];
+  const parts = [`Reviewer: ${agentName(entry.agentId)}`];
   if (review) {
     const gaps = about
       ? review.gaps.filter((gap) => {
@@ -503,7 +551,7 @@ export function formatReview(
 
 function patchHeading(section: TeamSection, withIds: boolean): string {
   const id = withIds ? ` [${section.item.subtaskId}]` : '';
-  return `${section.item.title} (${PROVIDER_DISPLAY_NAMES[section.item.owner]})${id}`;
+  return `${section.item.title} (${agentName(section.item.owner)})${id}`;
 }
 
 /**
@@ -532,7 +580,7 @@ export function assembleArtifact(
     groups.push(
       [
         `### ${patchHeading(section, forPrompt)}${conflict}`,
-        ...own.map((p) => `**${PROVIDER_DISPLAY_NAMES[p.reviewer]}:**\n\n${p.patch}`),
+        ...own.map((p) => `**${agentName(p.reviewer)}:**\n\n${p.patch}`),
       ].join('\n\n'),
     );
   }
@@ -542,7 +590,7 @@ export function assembleArtifact(
       [
         '### Patches that match no section',
         ...unmatched.map(
-          (p) => `**${PROVIDER_DISPLAY_NAMES[p.reviewer]}, for "${p.section}":**\n\n${p.patch}`,
+          (p) => `**${agentName(p.reviewer)}, for "${p.section}":**\n\n${p.patch}`,
         ),
       ].join('\n\n'),
     );

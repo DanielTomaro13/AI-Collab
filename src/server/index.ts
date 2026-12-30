@@ -9,7 +9,7 @@ import type { MockFaultOptions } from './adapters/mock.js';
 import { AdapterRegistry } from './adapters/registry.js';
 import { ProviderSemaphore } from './adapters/semaphore.js';
 import { createUsageRecorder } from './adapters/usage.js';
-import type { ProviderAdapter, ProviderId } from '../shared/types.js';
+import { PROVIDER_IDS, type AgentMap, type ProviderAdapter } from '../shared/types.js';
 import { removeUnreferencedAttachments } from './attachments.js';
 import {
   acquirePidLock,
@@ -22,6 +22,11 @@ import {
 import { FileChanges } from './changes/service.js';
 import { systemClock, type Clock } from './clock.js';
 import { loadConfig, type AppConfig, type LoadConfigOptions } from './config.js';
+import { openServiceWith } from './connections/client.js';
+import { createConnections, type Connections } from './connections/index.js';
+import { keysOf } from './connections/keys.js';
+import { openProgram, stopPrograms } from './connections/program.js';
+import { ConnectionStore } from './connections/store.js';
 import { DbClient, checkpointWal } from './db/client.js';
 import { Repository } from './db/repo.js';
 import { HookRegistry } from './hooks/registry.js';
@@ -43,6 +48,11 @@ const RUN_EVENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 /** A disk that does not answer can hold up a call for minutes. The app starts without that folder. */
 const RECOVERY_WAIT_MS = 20_000;
 const LAST_WRITES_WAIT_MS = 5_000;
+/** They stand on a locked phone, so they name nothing. */
+const CONNECTION_NOTICES = {
+  question: 'An agent needs your yes. Tap to look.',
+  sign_in: 'A connection needs your sign-in on the Mac.',
+};
 
 export interface StartServerOptions {
   /** Pre-built config (takes precedence over `envOverrides`). */
@@ -56,9 +66,9 @@ export interface StartServerOptions {
   /** What comes with the app for the library (defaults to `library/` beside `src/`). */
   libraryDir?: string;
   /** Optional adapter overrides for testing. */
-  primaryAdapterOverrides?: Partial<Record<ProviderId, ProviderAdapter>>;
+  primaryAdapterOverrides?: AgentMap<ProviderAdapter>;
   /** Optional mock fault options when using mock transport. */
-  mockOptions?: Partial<Record<ProviderId, MockFaultOptions>>;
+  mockOptions?: AgentMap<MockFaultOptions>;
   /** Optional custom Web Push sender for testing. */
   pushSender?: WebPushSender;
   /** Skip PID lock acquisition (useful in parallel unit/integration tests). */
@@ -93,6 +103,7 @@ export interface RunningServer {
   readonly eventBus: ThreadEventBus;
   readonly engine: OrchestrationEngine;
   readonly changes: FileChanges;
+  readonly connections: Connections;
   readonly pushService: WebPushService;
   readonly library: Library;
   readonly workflows: WorkflowRunner;
@@ -109,6 +120,15 @@ async function atMost(work: Promise<unknown>, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([work, new Promise((resolve) => (timer = setTimeout(resolve, ms)))]);
   clearTimeout(timer);
+}
+
+/** Closes the way to them, and ends the programs that were started for them on this Mac. */
+async function endConnections(connections: Connections, logger: Logger): Promise<void> {
+  for (const end of [() => connections.stop(), stopPrograms]) {
+    await end().catch((err: unknown) => {
+      logger.warn('shutdown_connections_error', { error: err instanceof Error ? err.message : String(err) });
+    });
+  }
 }
 
 function ensurePrivateDir(dirPath: string): void {
@@ -162,6 +182,15 @@ async function printInitialPairingBanner(
   }
 }
 
+/**
+ * How long a connection may wait for its next request. Whoever is in front must be the first to close it, as `tailscale serve`
+ * does after about 90 seconds: otherwise a request can meet a connection that is just being closed, and is lost.
+ */
+const KEEP_ALIVE_MS = 120_000;
+
+const PORT_TAKEN = (port: number): string =>
+  `another program already uses port ${port}, so end that program, or give AI-Collab another PORT in .env.`;
+
 export async function startServer(overrides: StartServerOptions = {}): Promise<RunningServer> {
   // Enforce private owner-only default file creation mask before touching any state files
   process.umask(0o077);
@@ -189,6 +218,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
   let eventBus: ThreadEventBus | null = null;
   let adapters: AdapterRegistry | null = null;
   let caffeinate: CaffeinateHandle | null = null;
+  let connections: Connections | null = null;
   let walCheckpointTimer: ReturnType<typeof setInterval> | null = null;
   let runEventPruneTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -252,6 +282,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       logger,
       semaphore,
       circuitBreaker,
+      linked: { db, dataDir: config.dataDir },
       primaryOverrides: overrides.primaryAdapterOverrides,
       mockOptions: overrides.mockOptions,
       onRateLimit: createUsageRecorder({ repo, eventBus, logger }),
@@ -294,6 +325,27 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       await pushService.notifyRunComplete(ctx, changes.waitingFrom(ctx.threadId, ctx.runId));
     });
 
+    // The services of the owner, for turns that may use them. Steps of an earlier start are closed before anybody asks.
+    const programDeps = { config, db, bootId, keys: keysOf(config.dataDir) };
+    connections = createConnections({
+      db,
+      config,
+      logger,
+      openService: openServiceWith(config, { openProgram: (connection, signal) => openProgram(connection, signal, programDeps) }),
+      publish: ({ threadId, runId, messageId, waiting }) =>
+        bus.publish({ threadId, runId, type: 'tools.updated', payload: { messageId, waiting } }),
+      notify: (what, threadId) => {
+        // Nobody can answer a question any more once its time is over.
+        const lifetimeSeconds = what === 'question' ? Math.ceil(config.toolYesTimeoutMs / 1_000) : undefined;
+        pushService.tell(threadId, CONNECTION_NOTICES[what], lifetimeSeconds).catch((err: unknown) => {
+          logger.warn('connection_notice_failed', { error: err instanceof Error ? err.message : String(err) });
+        });
+      },
+    });
+    connections.recover();
+    // Everything that starts now asks which agents can use them.
+    if (new ConnectionStore(db).usable().length > 0) await adapters.learnVersions(PROVIDER_IDS);
+
     // 10. Orchestration Engine
     const engine = new OrchestrationEngine({
       config,
@@ -302,6 +354,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       eventBus,
       hooks,
       changes,
+      connections,
       traceStore,
       logger,
       serverBootId: bootId,
@@ -349,6 +402,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
           fetch: app.fetch,
           hostname: config.host,
           port: config.port,
+          serverOptions: { keepAliveTimeout: KEEP_ALIVE_MS },
         },
         (info) => {
           if (settled) return;
@@ -358,10 +412,10 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
         },
       );
 
-      srv.once('error', (err) => {
+      srv.once('error', (err: NodeJS.ErrnoException) => {
         if (settled) return;
         settled = true;
-        reject(err);
+        reject(err.code === 'EADDRINUSE' ? new Error(PORT_TAKEN(config.port)) : err);
       });
     });
 
@@ -416,6 +470,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
             updatedThreads: result.updatedThreads,
           });
         }
+        new ConnectionStore(activeDb).forgetOldResults(Date.now());
       } catch (err) {
         logger.warn('periodic_run_event_prune_failed', {
           error: err instanceof Error ? err.message : String(err),
@@ -438,6 +493,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
     let shutdownPromise: Promise<void> | null = null;
     const activeEventBus = eventBus;
     const activeAdapters = adapters;
+    const activeConnections = connections;
 
     const removeSignalListeners: Array<() => void> = [];
 
@@ -486,6 +542,9 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
             error: err instanceof Error ? err.message : String(err),
           });
         }
+
+        // No turn is left that could use them.
+        await endConnections(activeConnections, logger);
 
         await atMost(changes.noWriters(), LAST_WRITES_WAIT_MS);
 
@@ -574,6 +633,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       eventBus: activeEventBus,
       engine,
       changes,
+      connections: activeConnections,
       pushService,
       library,
       workflows,
@@ -608,6 +668,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
         // Ignore
       }
     }
+    await connections?.stop().catch(() => undefined);
     if (db && !db.isClosed) {
       try {
         db.close();

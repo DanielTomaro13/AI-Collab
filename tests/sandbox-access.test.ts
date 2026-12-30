@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { copiesDirFor } from '../src/server/changes/copies-dir.js';
+import { programsDirFor } from '../src/server/connections/programs-dir.js';
 import {
   buildSeatbeltParams,
   DEFAULT_SEATBELT_PROFILE_PATH,
@@ -9,7 +10,7 @@ import {
   type SeatbeltParams,
 } from '../src/server/sandbox/seatbelt.js';
 import { SECRET_PATH_PATTERNS } from '../src/server/sandbox/secret-files.js';
-import type { ProviderId } from '../src/shared/types.js';
+import type { BuiltInId } from '../src/shared/types.js';
 
 /**
  * `sandbox-exec` exists only on a Mac. These tests read the real profile and apply its rules the
@@ -95,7 +96,7 @@ const USERS = path.join('/', 'Users');
 const HOME = `${USERS}/tester`;
 const REPO = `${HOME}/AI-Collab`;
 const DATA = `${REPO}/data`;
-const WRITE_DIRS: Record<ProviderId, string> = {
+const WRITE_DIRS: Record<BuiltInId, string> = {
   claude: `${DATA}/claude-home`,
   antigravity: `${DATA}/antigravity-home`,
   grok: `${DATA}/grok-home`,
@@ -104,7 +105,7 @@ const WRITE_DIRS: Record<ProviderId, string> = {
 const CLIS = ['claude', 'antigravity', 'grok'] as const;
 const ALL = [...CLIS, 'codex'] as const;
 
-const paramsFor = (provider: ProviderId, extra: { projectDir?: string; binary?: string; tmpDir?: string; sandboxDir?: string } = {}) =>
+const paramsFor = (provider: BuiltInId, extra: { projectDir?: string; binary?: string; tmpDir?: string; sandboxDir?: string; appDataDir?: string } = {}) =>
   buildSeatbeltParams({
     provider,
     homeDir: HOME,
@@ -135,6 +136,10 @@ describe('what the macOS sandbox closes for every CLI', () => {
     '.local/share/fish/fish_history',
     '.antigravity/state.json',
     '.gemini/oauth_creds.json',
+    '.ollama/id_ed25519',
+    '.lmstudio/conversations/1.json',
+    '.cache/lm-studio/conversations/1.json',
+    '.cache/huggingface/token',
     'Documents/letter.txt',
     'Desktop/notes.txt',
     'Downloads/file.zip',
@@ -162,13 +167,13 @@ describe('what the macOS sandbox closes for every CLI', () => {
   });
 
   it('gives each CLI its own login and state only', () => {
-    const LOGINS: Array<[string, ProviderId]> = [
+    const LOGINS: Array<[string, BuiltInId]> = [
       [`${HOME}/.claude/.credentials.json`, 'claude'],
       [`${HOME}/.claude.json`, 'claude'],
       [`${HOME}/.codex/auth.json`, 'codex'],
       [`${HOME}/.gemini/antigravity-cli/conversations/x`, 'antigravity'],
       [`${HOME}/.gemini/config/config.json`, 'antigravity'],
-      ...ALL.map((id): [string, ProviderId] => [`${WRITE_DIRS[id]}/auth.json`, id]),
+      ...ALL.map((id): [string, BuiltInId] => [`${WRITE_DIRS[id]}/auth.json`, id]),
     ];
     for (const provider of ALL) {
       const params = paramsFor(provider);
@@ -228,7 +233,7 @@ describe('what the macOS sandbox closes for every CLI', () => {
 
   it('keeps the files that limit a CLI closed for writing', () => {
     const grok = paramsFor('grok');
-    for (const name of ['config.toml', 'access/config.toml', 'access/guard.cjs']) {
+    for (const name of ['config.toml', 'access/config.toml', 'access/guard.cjs', 'tools/config.toml', 'tools/guard.cjs']) {
       expect(canWrite(`${WRITE_DIRS.grok}/${name}`, grok), name).toBe(false);
       expect(canRead(`${WRITE_DIRS.grok}/${name}`, grok), name).toBe(true);
     }
@@ -241,15 +246,19 @@ describe('what the macOS sandbox closes for every CLI', () => {
     for (const name of ['auth.json', 'state_5.sqlite', 'log/x']) {
       expect(canWrite(`${WRITE_DIRS.codex}/${name}`, codex), name).toBe(true);
     }
-    expect(canWrite(`${WRITE_DIRS.grok}/access/sessions/x`, grok)).toBe(true);
+    for (const folder of ['access', 'tools']) expect(canWrite(`${WRITE_DIRS.grok}/${folder}/sessions/x`, grok)).toBe(true);
     const agy = paramsFor('antigravity');
     const workspace = `${agy.SANDBOX_DIR}/antigravity-0a1b2c3d4e5f`;
+    const turnFolder = `${agy.SANDBOX_DIR}/antigravity-0a1b2c3d4e5f6a7b`;
     for (const file of [
       `${WRITE_DIRS.antigravity}/ai-collab-limits-0a1b2c3d4e5f.json`,
       `${WRITE_DIRS.antigravity}/ai-collab-guard.cjs`,
+      `${WRITE_DIRS.antigravity}/ai-collab-guard-tools.cjs`,
       workspace,
       `${workspace}/.agents`,
       `${workspace}/.agents/hooks.json`,
+      `${turnFolder}/.agents/hooks.json`,
+      `${turnFolder}/.agents/plugins/ai-collab/mcp_config.json`,
     ]) {
       expect(canWrite(file, agy), file).toBe(false);
       expect(canRead(file, agy), file).toBe(true);
@@ -380,6 +389,34 @@ describe('the copy of a project folder that agents work on', () => {
   });
 });
 
+describe('what belongs to the connections and to linked AIs', () => {
+  it.each(['/private/var/folders/xy/T/sandbox', `${HOME}/.ai-collab/sandbox`, `${HOME}/Documents/ai/sandbox`])(
+    'is closed for every agent when the work folder is %s',
+    (sandboxDir) => {
+      const programs = programsDirFor(sandboxDir);
+      const places = [programs, `${programs}/c1/code/index.js`, `${programs}/c1/state/x`, `${DATA}/connections`, `${DATA}/connections/c1.json`, `${DATA}/linked`, `${DATA}/linked/study00001.json`];
+      for (const provider of ALL) {
+        for (const projectDir of [undefined, `${HOME}/Documents/shop`]) {
+          const params = paramsFor(provider, { sandboxDir, projectDir });
+          expect(places.filter((file) => canRead(file, params) || canStat(file, params))).toEqual([]);
+          expect(places.filter((file) => canWrite(file, params))).toEqual([]);
+        }
+      }
+    },
+  );
+
+  it('stays closed when the data folder is where agents may write or read', () => {
+    const appDataDir = '/private/var/folders/xy/T/app/data';
+    for (const [provider, more] of ALL.flatMap((id) => [[id, {}], [id, { sandboxDir: appDataDir }]] as const)) {
+      const params = paramsFor(provider, { appDataDir, ...more });
+      for (const file of ['connections/c1.json', 'linked/study00001.json']) {
+        expect(canWrite(`${appDataDir}/${file}`, params)).toBe(false);
+        expect(canRead(`${appDataDir}/${file}`, params)).toBe(false);
+      }
+    }
+  });
+});
+
 it('hands every parameter that the profile uses to sandbox-exec', async () => {
   const wrapped = await wrapWithSeatbelt({
     mode: 'strict',
@@ -401,5 +438,6 @@ it('hands every parameter that the profile uses to sandbox-exec', async () => {
   expect(given.filter((name) => !used.has(name!))).toEqual([]);
   expect(wrapped.args).toContain(`PROJECT_DIR=${HOME}/Documents/app`);
   expect(wrapped.args).toContain(`COPIES_DIR=${HOME}/.ai-collab/copies-sandbox`);
+  expect(wrapped.args).toContain(`PROGRAMS_DIR=${HOME}/.ai-collab/programs-sandbox`);
   expect(wrapped.args).toContain(`DENY_SIBLING_3=${WRITE_DIRS.codex}`);
 });

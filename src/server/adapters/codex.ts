@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { TurnGateway } from '../../shared/connections.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import {
   SafeModelIdSchema,
@@ -20,9 +21,18 @@ import {
   removeLeftovers,
   wrapWithSeatbelt,
 } from '../sandbox/seatbelt.js';
-import { probeCliBinary, resolveBinaryOnPath, runNdjsonProcess } from './process-runner.js';
+import { DEFAULT_MAX_STDOUT_BYTES, probeCliBinary, resolveBinaryOnPath, runNdjsonProcess } from './process-runner.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
 import { blankCliReply, mentionsHttp401, ranOutOfTime, UnreadEventTally, withoutPaths } from './reply-checks.js';
+import { TOOL_TURN_MAX_STDOUT_BYTES } from './tool-use.js';
+import {
+  GATEWAY_KEY_ENV,
+  GATEWAY_NAME,
+  gatewayUrl,
+  LONGEST_CALL_SECONDS,
+  reachesThisMac,
+  runsWithTools,
+} from './turn-gateway.js';
 
 /** The model setting that leaves the choice to the CLI. */
 const CLI_DEFAULT_MODEL = 'default';
@@ -111,6 +121,14 @@ statsig_gates = false
 unbounded_connection_retries = false
 `;
 
+/** Takes the place of the instructions above in a turn with tools, because those say that nothing can be reached. */
+const TOOL_INSTRUCTIONS = [
+  'You are answering in a chat app, not in a coding workspace. You cannot run commands or read, write or list files, so never say that you did or will.',
+  `The tools in mcp__${GATEWAY_NAME} reach services that the user connected. Call them when they help with the question, and say that something was done only when the tool said so.`,
+  'A JavaScript tool, if you have one, reaches no files, programs or network: use it only for calculations, and for web search when that is offered.',
+  'Give the complete answer in your final message and send no other messages to the user.',
+].join(' ');
+
 /** No environment means no folder and no programs: patches and commands are refused by the CLI. */
 export const CODEX_ENVIRONMENTS_TOML = `# Written by AI-Collab: ChatGPT gets no access to this computer.
 include_local = false
@@ -125,10 +143,7 @@ const FORBIDDEN_ITEMS = new Map([
   ['sub_agent_activity', 'another agent'],
 ]);
 
-/**
- * Tools the CLI always offers and that do nothing worth reporting. The resource tools ask
- * connected MCP servers, of which there are none.
- */
+/** Tools the CLI always offers and that do nothing worth reporting. */
 const HARMLESS_TOOLS = new Set([
   'wait',
   'curr_time',
@@ -247,6 +262,7 @@ export function buildCodexCliArgs(opts: {
   quality: QualityTier;
   web?: boolean;
   images?: readonly string[];
+  gateway?: Pick<TurnGateway, 'port'>;
 }): string[] {
   return [
     'exec',
@@ -266,7 +282,29 @@ export function buildCodexCliArgs(opts: {
     opts.quality === 'deep' ? 'high' : 'low',
     ...(opts.model !== undefined ? ['--model', opts.model] : []),
     ...(opts.images ?? []).flatMap((file) => ['--image', file]),
+    ...(opts.gateway ? gatewayArgs(opts.gateway) : []),
   ];
+}
+
+/**
+ * Connects the gateway for this one turn. Only the name of the variable with the key is an argument, because other
+ * programs can see arguments. Without `direct_only_tool_namespaces` the tools could only be called from scripts.
+ */
+function gatewayArgs(gateway: Pick<TurnGateway, 'port'>): string[] {
+  const server = [
+    `url=${JSON.stringify(gatewayUrl(gateway))}`,
+    `bearer_token_env_var="${GATEWAY_KEY_ENV}"`,
+    'required=true',
+    'startup_timeout_sec=15',
+    `tool_timeout_sec=${LONGEST_CALL_SECONDS}`,
+    // The app itself asks the owner before a tool changes something.
+    'default_tools_approval_mode="approve"',
+  ].join(',');
+  return [
+    `mcp_servers.${GATEWAY_NAME}={${server}}`,
+    `features.code_mode.direct_only_tool_namespaces=["mcp__${GATEWAY_NAME}"]`,
+    `developer_instructions=${JSON.stringify(TOOL_INSTRUCTIONS)}`,
+  ].flatMap((setting) => ['-c', setting]);
 }
 
 function buildCodexStdinPayload(req: AdapterTurnRequest): string {
@@ -330,6 +368,14 @@ export function classifyCodexError(raw: string): ErrorEvent {
     ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
   });
 
+  // Behind it stands why, in words that also fit a sign-in that ended or an internet connection that is gone.
+  if (/required MCP servers failed to initialize/i.test(raw)) {
+    return error(
+      ERROR_CODES.CLI_EXIT_NONZERO,
+      'ChatGPT could not reach your connections, so it did not answer. Tap Retry.',
+      true,
+    );
+  }
   if (SETTINGS_REFUSED_RE.test(raw)) {
     return error(
       ERROR_CODES.SANDBOX_ERROR,
@@ -417,7 +463,10 @@ export class CodexEventReader {
   private readonly foundTitles = new Map<string, string>();
   private searched = false;
 
-  constructor(private readonly model: string) {}
+  constructor(
+    private readonly model: string,
+    private readonly connected = false,
+  ) {}
 
   read(line: string): AdapterEvent[] {
     if (!line.trim()) return [];
@@ -441,7 +490,7 @@ export class CodexEventReader {
     const item = asRecord(event?.item);
     const forbidden = FORBIDDEN_ITEMS.get(asText(item?.type));
     if (item && forbidden) {
-      if (item.type !== 'mcp_tool_call' || !HARMLESS_TOOLS.has(asText(item.tool))) this.forbiddenTool = forbidden;
+      if (item.type !== 'mcp_tool_call' || !this.mayCall(item)) this.forbiddenTool = forbidden;
       return [];
     }
     if (type === 'item.completed' && item) {
@@ -457,6 +506,11 @@ export class CodexEventReader {
     }
     this.unread.add(line);
     return [];
+  }
+
+  /** The gateway itself notes what its tools do. */
+  private mayCall(item: Record<string, unknown>): boolean {
+    return HARMLESS_TOOLS.has(asText(item.tool)) || (this.connected && item.server === GATEWAY_NAME);
   }
 
   /** Null for an item type this version does not know. */
@@ -521,6 +575,8 @@ export class CodexEventReader {
       if (this.searched) return [];
       return [{ type: 'activity', activity: { kind: 'other', detail: 'calculation', outcome: 'used' } }];
     }
+    // A tool of a service that this turn does not have. The model is told so, and the owner has nothing to decide.
+    if (this.connected && tool.startsWith(`mcp__${GATEWAY_NAME}`)) return [];
     // Nothing else is offered, so the CLI turned the call down.
     return [
       {
@@ -783,6 +839,7 @@ export class CodexCliAdapter implements ProviderAdapter {
           quality: req.quality,
           web: req.access?.web,
           images: attempt.images,
+          gateway: req.gateway,
         }),
         provider: 'codex',
         sandboxDir,
@@ -806,7 +863,8 @@ export class CodexCliAdapter implements ProviderAdapter {
     // Measured from the start of the turn, so a second attempt does not extend the limit.
     const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
     const quietLimitMs = QUIET_FACTOR * (req.stallTimeoutMs ?? this.config.stallTimeoutMs);
-    const reader = new CodexEventReader(model ?? CLI_DEFAULT_MODEL);
+    const reader = new CodexEventReader(model ?? CLI_DEFAULT_MODEL, req.gateway !== undefined);
+    const extraEnv = this.processEnv(codexHome);
     // Held back until something follows, because a refused model means a second attempt.
     let init: AdapterEvent | null = null;
     let ttftMs: number | undefined;
@@ -821,12 +879,16 @@ export class CodexCliAdapter implements ProviderAdapter {
       messageId: runtimeOpts?.messageId,
       provider: 'codex',
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
-      extraEnv: this.processEnv(codexHome),
+      extraEnv: {
+        ...extraEnv,
+        ...(req.gateway ? { ...reachesThisMac(extraEnv), [GATEWAY_KEY_ENV]: req.gateway.key } : {}),
+      },
       wallTimeoutMs:
         wallTimeoutMs > 0 ? Math.max(1, wallTimeoutMs - (Date.now() - startedAt)) : wallTimeoutMs,
       stallTimeoutMs: quietLimitMs,
       signal: req.signal,
       lifecycle: runtimeOpts?.lifecycle,
+      ...runsWithTools(req.gateway),
     })) {
       if (ev.type === 'line') {
         for (const parsed of reader.read(ev.line)) {
@@ -863,7 +925,9 @@ export class CodexCliAdapter implements ProviderAdapter {
           stall_timeout: ranOutOfTime('ChatGPT', 'stall', quietLimitMs),
           stdout_cap: {
             code: ERROR_CODES.CLI_PARSE_ERROR,
-            message: "ChatGPT's reply was larger than AI-Collab accepts (2 MB).",
+            message: `ChatGPT's reply was larger than AI-Collab accepts (${
+              (req.gateway ? TOOL_TURN_MAX_STDOUT_BYTES : DEFAULT_MAX_STDOUT_BYTES) / 1024 ** 2
+            } MB).`,
             retryable: false,
           },
           spawn_error: {
@@ -879,7 +943,8 @@ export class CodexCliAdapter implements ProviderAdapter {
 
       if (reader.failure !== null || ev.code !== 0) {
         const raw = reader.failure ?? withoutLogLines(ev.stderr);
-        if (!reader.text && UNKNOWN_MODEL_RE.test(raw)) return true;
+        // After a call to a service the answer is not begun anew.
+        if (!reader.text && !req.gateway?.used() && UNKNOWN_MODEL_RE.test(raw)) return true;
         const failure = classifyCodexError(raw);
         this.logger?.warn('codex_cli_failed', {
           exitCode: ev.code,

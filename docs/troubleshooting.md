@@ -9,7 +9,7 @@ npm run doctor -- --redact   # without names and addresses, for a GitHub issue
 
 The most common problems are in a [table in the README](../README.md#when-something-is-wrong). This guide has the causes and the rarer cases.
 
-**On this page:** [1. Old version on the phone](#1-the-phone-shows-an-old-version) · [2. Tailscale](#2-tailscale-certificates-and-funnel) · [3. Service cannot find or use an agent](#3-the-service-cannot-find-or-use-an-agents-program) · [4. Mac unreachable](#4-the-mac-cannot-be-reached) · [5. Signing in again](#5-an-agent-has-to-sign-in-again) · [6. Sandbox](#6-the-sandbox-does-not-start) · [7. PIN, lost phone](#7-pin-lost-phone-lost-key) · [8. Auto and teams](#8-auto-and-teams) · [9. Backups and the database](#9-backups-upgrades-and-the-database) · [10. A slow or failed run](#10-look-into-a-slow-or-failed-run) · [11. File changes](#11-suggested-file-changes) · [12. Files and PDFs](#12-files-and-pdfs-in-a-message) · [13. Messages for later](#13-messages-for-later-and-try-again) · [14. Teams of your own](#14-teams-of-your-own) · [15. The library and scheduled tasks](#15-the-library-and-scheduled-tasks) · [16. All error codes](#16-all-error-codes)
+**On this page:** [1. Old version on the phone](#1-the-phone-shows-an-old-version) · [2. Tailscale](#2-tailscale-certificates-and-funnel) · [3. Service cannot find or use an agent](#3-the-service-cannot-find-or-use-an-agents-program) · [4. Mac unreachable](#4-the-mac-cannot-be-reached) · [5. Signing in again](#5-an-agent-has-to-sign-in-again) · [6. Sandbox](#6-the-sandbox-does-not-start) · [7. PIN, lost phone](#7-pin-lost-phone-lost-key) · [8. Auto and teams](#8-auto-and-teams) · [9. Backups and the database](#9-backups-upgrades-and-the-database) · [10. A slow or failed run](#10-look-into-a-slow-or-failed-run) · [11. File changes](#11-suggested-file-changes) · [12. Files and PDFs](#12-files-and-pdfs-in-a-message) · [13. Messages for later](#13-messages-for-later-and-try-again) · [14. Teams of your own](#14-teams-of-your-own) · [15. The library and scheduled tasks](#15-the-library-and-scheduled-tasks) · [16. Connections](#16-connections) · [17. Other AIs](#17-other-ais) · [18. All error codes](#18-all-error-codes)
 
 ---
 
@@ -167,13 +167,14 @@ rm -r "$HOME/~"
   ```bash
   npm run auth:revoke
   ```
+  It can then no longer say yes for connections either. Until then, somebody who knows the code of that phone could.
 - **Someone else has the key of a shortcut:** delete it under **Settings → Shortcuts** and make a new one there.
 
 ---
 
 ## 8. Auto and teams
 
-- **"No agent is ready"**, or `422 PROVIDER_UNAVAILABLE`: nobody is signed in, or everybody has reached a limit. The message box says why, and which agent is back first and when. For a team, two agents have to be ready. The app and `npm run doctor` show who is ready.
+- **"No agent is ready"**, or `422 PROVIDER_UNAVAILABLE`: nobody is signed in, or everybody has reached a limit. Without any of the four, [link another AI](other-ais.md). The message box says why, and which agent is back first and when. For a team, two agents have to be ready. The app and `npm run doctor` show who is ready.
 - **Auto chooses badly or slowly:** Auto first uses rules and asks a fast model only when it is not sure. `ROUTER_LLM_ENABLED=false` switches that question off, and `ROUTER_TIMEOUT_MS` (default `8000`, from `200` to `15000`) limits how long it may take. You can always choose yourself in the menu behind **Auto**.
 - **`Ask the whole team →` is missing:** it is there only below a finished answer from a single agent, and only when at least two agents are ready.
 - **A team shows its plan and nothing happens:** it waits for you. Tap **Start**, or wait until the time runs out. After **Wait for me**, or once you have changed something in the plan, there is no time limit any more and it waits for you. To switch this off, choose **Never** under **Check the team's plan first** in the menu.
@@ -189,7 +190,7 @@ rm -r "$HOME/~"
   ```bash
   npm run db:backup
   ```
-- **Go back to a copy.** Stop the service first, and start it again afterwards. The command refuses to run while a server uses the data, refuses a damaged copy, and keeps the database it replaces as `data/backups/pre-restore-….db`:
+- **Go back to a copy.** Stop the service first, and start it again afterwards. The command refuses to run while a server uses the data, refuses a damaged copy, and keeps the database it replaces as `data/backups/pre-restore-….db`, each one under a name of its own:
   ```bash
   ./scripts/uninstall-launchd.sh
   npm run db:restore -- --from data/backups/ai-collab-YYYYMMDD-HHMMSS.db --yes
@@ -197,12 +198,16 @@ rm -r "$HOME/~"
   ```
   Devices and keys that you removed since then stay removed. If the damaged database cannot tell, the command says so: check the devices in Settings, or run `npm run auth:revoke`.
 - **Pictures and files you added** are in `data/attachments/` and are not part of a copy. After a move of the folder or on another Mac they work again as soon as they are in `data/attachments/` there. AI-Collab keeps those that the restored database does not know for 7 more days, so you can undo it.
-- **Your project folders** stay as they are when you go back to a copy. Only if AI-Collab was stopped in the middle of writing to one, the command first puts those files back. Changes that you applied after the copy was made stay in your folders, but the app can no longer undo them; the command names these folders. Suggested changes that waited then wait again. Messages for later in the copy are not sent; the app says "Not sent. An older backup was restored." and keeps their text. A workflow that was at work in the copy waits until you go on with it. Scheduled tasks that you paused or deleted since then stay paused, and times that are over are not made up for. The command says how many it paused; on another Mac, where none were on yet, that can be all of them. If the current database cannot tell which ones were on, the command says that they are on again. In both cases look through them in the **Library**.
+- **Your project folders** stay as they are when you go back to a copy. Only if AI-Collab was stopped in the middle of writing to one, the command first puts those files back. Changes that you applied after the copy was made stay in your folders, but the app can no longer undo them; the command names these folders. Suggested changes that waited then wait again. Messages for later in the copy are not sent; the app says "Not sent. An older backup was restored." and keeps their text. A workflow that was at work in the copy waits until you go on with it. Scheduled tasks that you paused or deleted since then stay paused, and times that are over are not made up for. The command says how many it paused; on another Mac, where none were on yet, that can be all of them. If the current database cannot tell which ones were on, the command says that they are on again. In both cases look through them in the **Library**. Tasks that use a connection always wait for a new yes from you.
+- **Your connections** come back without what you have taken away since: one that you switched off everywhere stays off, one that you removed is back but switched off, agents and tools that you forbade stay forbidden, and what you corrected under **Only looks things up** stays corrected. In conversations all connections are off: the command says "Connections are off in all conversations, so switch them on again where you need them." If the current database cannot tell what you have changed since, or when you take a restore back, the command says "Your connections are as they were when this backup was made." Look through them then. One that you connected after the copy was made is not in it: the command names it, and you connect it again. Sign-ins and keys are in `data/connections/` and never in a copy, so on another Mac you sign in again. Programs have to be connected again there.
+- **What agents may use** never grows by a restore: web search, project files and file changes that you have forbidden an agent since then stay forbidden, a folder that you took away stays away, and one that you closed for changes stays closed. The command names each of them. On another Mac, or when the current database cannot tell, it says that everything is as it was when the backup was made. Look at it in Settings then.
+- **AIs that you linked** are all switched off after a restore, and the app chooses none by itself: "AIs that you linked are switched off. Look through them: npm run ais". The files in `data/linked/` with their keys are never in a copy. So on the same Mac you only switch them on again, and on another Mac you link them once more. One that you removed since then stays removed.
 - **The first start after the update takes longer,** because the search is prepared from all conversations. Wait for it to finish; the app answers after that.
 - **Before an upgrade of the database,** AI-Collab copies it to `data/backups/before-upgrade-<number>-YYYYMMDD-HHMMSS.db` and keeps the newest three of these copies. An older AI-Collab is not made for an upgraded database. To go back, get the older version, stop the server, and restore this copy.
 - **"The database needs an upgrade, and the copy that is made first did not work":** nothing was changed. The message says why. Usually the disk is full: free some space (an upgrade can need about seven times the size of `data/ai-collab.db`; the message says how much) and start again.
 - **"The database file is damaged":** go back to the newest copy as above.
 - **"Another AI-Collab server is already running for this data folder":** only one server can use a data folder. The message names its process number; stop that one first. What a crash or a power cut leaves behind is ignored.
+- **"… another program already uses port 8787, so end that program, or give AI-Collab another PORT in .env.":** often it is AI-Collab itself, started from another folder. `lsof -i :8787` names the program. With another number behind `PORT`, run `tailscale serve` again with that number, as in the [setup for the phone](phone-tailscale-setup.md).
 
 ---
 
@@ -333,7 +338,8 @@ A message for later that cannot be sent stays above the message box as "Not sent
 | "This conversation was archived." | Bring it back from the tab **Archived**, then send the message again. |
 | "The web was switched off for this conversation.", "The folder of this conversation was changed.", "File changes were switched off for this conversation." | You allowed less after you wrote it. Look at the choices above the prompt, then send it again. |
 | "The folder is not there any more.", "The folder is not open for changes any more." | See `npm run projects` on the Mac. |
-| "Claude may do less now than when you wrote this." | Its limit in **Settings → Access** was lowered. |
+| "Notion cannot be used in this conversation any more." | You switched this connection off, here or everywhere, or it needs your sign-in. |
+| "Claude may do less now than when you wrote this." | Its limit in **Settings → Access** was lowered, or a connection was taken away from it. |
 | "Claude is signed out.", "Claude is not set up on this Mac." | See [section 5](#5-an-agent-has-to-sign-in-again). |
 | "Claude would cost money now." | It moved to a paid API since. Send it yourself if that is what you want. |
 | "An older backup was restored." | See [section 9](#9-backups-upgrades-and-the-database). |
@@ -397,14 +403,16 @@ A task that is paused does nothing until you tap **Go on**.
 | :--- | :--- |
 | "You paused it." | Tap **Go on**, or **Go on with all** in the library if you had paused all of them. |
 | "This task needs web search, and it is switched off now." | Switch it on in **Settings → Access**, then tap **Go on**. |
+| "This task needs Notion, and it is switched off now.", or another reason after the name | Something it uses is switched off, removed, waits for your sign-in, or has no tool left that runs without asking. Look at it on the Mac with `npm run connections`, or switch it off for this task under **Change**. A task that is still on says the same in its line, "cannot run: …", before its next time comes. |
 | "Paused, because its folder is not there any more." | Connect the disk or move the folder back. Or choose another folder with **Change**. |
 | "Paused, because it did not work three times in a row: …" | The sentence at the end is the reason of the last time. |
 | "Paused, because you have not opened the last 10 results." | It stopped using your subscription for results that nobody reads. |
 | "Paused, because you put its conversation away. Switch it on again for a new one." | You archived or deleted the conversation. The old results stay in an archived one. |
-| "An older backup was restored." | You had paused or deleted the task after that copy was made, or you brought the copy to another Mac. Tap **Go on** if you want it, or delete it. |
-| "Paused, because the device that switched it on was signed out." | This also happens 30 days after you connected the device, because its connection ends then. [Connect it again](#7-pin-lost-phone-lost-key) in the same browser, and its tasks go on by themselves. Otherwise tap **Go on** in each task. |
+| "An older backup was restored." | You had paused or deleted the task after that copy was made, or you brought the copy to another Mac. One that "uses a connection" always waits for a new yes from you after that. Tap **Go on** if you want it, or delete it. |
+| "Paused, because the device that switched it on was signed out." | This also happens 30 days after you connected the device, because its connection ends then. [Connect it again](#7-pin-lost-phone-lost-key) in the same browser, and its tasks go on by themselves. Otherwise tap **Go on** in each task. One that "uses a connection" always waits for a new yes from you, also when you have changed it on another device since: tap **Go on**, look at what it may do, and say yes. |
 
 - **"Look at what this task may do, then switch it on again."** Tap **Change** and switch it on there, where it says what the task may do.
+- **"This task cannot use its connection. It has to be on, with tools that run without asking. You choose them on your Mac."** Open `npm run connections` there. A task only gets the tools that **run without asking**.
 - **"This time is over. Choose another one."** The task was meant for one day, and that day is gone.
 - **"You can have 10 tasks switched on. Pause one first."** or **"You can keep 20 tasks. Delete one you do not need any more."** There is no room for another one.
 - **A task does less than its conversation may:** what it may use is what stood on its page when you switched it on. If you allow more later, tap **Change** in the task and switch it on again.
@@ -436,7 +444,155 @@ A task that is paused does nothing until you tap **Go on**.
 
 ---
 
-## 16. All error codes
+## 16. Connections
+
+`npm run doctor` asks each connected service for its tools and says whether that works. `npm run connections -- list` shows what is connected, without asking anybody.
+
+### The page does not open
+
+- **"Another program uses port 8786, or this page is open in another Terminal window."** Connections and other AIs are on one page, so use the one that is open: each part has a link to the other one. Or end it there with Ctrl+C and try again.
+- **No browser opens:** copy the address from the Terminal into the browser on this Mac. It does not work on another device.
+- **The page is closed, or an old address does not work:** each start has a new address, and the page ends after 30 minutes without use, or when you restore a backup. Run `npm run connections` again.
+
+### A service cannot be connected
+
+| What the page says | What to do |
+| :--- | :--- |
+| "This service lets in only apps that it knows. This app is not one of them.", "This service did not let the app in." | Figma, Vercel, and Canva are like this. Ask in its help pages for a key, and enter that with **I have a key instead**, if the page offers it. |
+| "There is no such service at this address." | Look at the address again. The one of the website is not the right one; the help page of the service has the address for MCP. |
+| "This service does not say where to sign in." | Then it wants a key, or the address is not the one for MCP. |
+| "The service sent the app on to another address. The app does not follow that." | Enter the address to which it leads, if you find it in its help page. |
+| "This address is not on the public internet." | If it is a device in your own home or a program on this Mac, tick **It is in my home network** below the address. |
+| "The address has to begin with https://." | The same. Only in your home network may it begin with `http://`. |
+| "… sends you to a sign-in that is not its own. The app stopped here.", "That can be a trick, so the app stopped here." | Do not go on, unless you know why this service signs people in at that place. |
+| "The service wants a sign-in, or it does not take the key." | Copy the key once more, without a space at its end. Some keys have a day on which they end. |
+| "The service does not allow this with your sign-in." | You are signed in, and may not do this there. Look at your rights in the service, or at what you chose for the key. |
+| "This service speaks an older form of the connection, which the app does not know." | It cannot be connected. Look in its help page for a newer address. |
+| "The service has more than 300 tools." | It cannot be connected. Some services let you choose fewer tools in their address. |
+| "This sign-in is over, or it was not begun here. Please begin again." | A sign-in has to be finished in the browser in which you began it, and within 15 minutes. |
+
+### A program cannot be connected
+
+| What the page says | What it means |
+| :--- | :--- |
+| "Programs need the protection of macOS, and it does not work here." | Without the sandbox no such program starts, whatever `SANDBOX_MODE` says. See [section 6](#6-the-sandbox-does-not-start). |
+| "“…” is not a program that can be started." | The package is a building block for other programs. Look at the name in its help page again. |
+| "“…” 2.1.0 needs Node >=24. This Mac has Node 22.16.0." | Update Node.js, then run `npm run deploy:mac`. Or choose an older version of the program. |
+| "“…” needs “…”, which does not come from npm. AI-Collab cannot check it, so it was not installed." | It cannot be connected. |
+| "Give one exact version, such as 1.4.2." | Words such as `latest` work; ranges such as `^1.4` do not. |
+| "… did not start: …" | The words at the end are from the program itself. Often a key is missing, or it wants something that is closed to it: another folder, another program, or the internet. |
+| "It runs in Docker.", "It is written in Python.", "It starts a file of its own." | Only programs from npm can be connected. |
+| "Node was replaced while the app was running. Start AI-Collab again." | [Restart the app](../README.md#update). |
+
+A program that worked and then says that something is missing may need a step during its installation. AI-Collab never runs such steps, so it does not work here.
+
+### A connection cannot be switched on in a conversation
+
+| What the app says | What to do |
+| :--- | :--- |
+| "First let this device say yes. It takes a minute at your Mac." | Tap **Set this device up**. The [README](../README.md#let-your-phone-say-yes) has the steps. |
+| "Open http://localhost:8787 to say yes here." | The browser on the Mac cannot do it at `127.0.0.1`. |
+| "This browser cannot say yes. Use a phone that is set up, or your Mac." | The page is not open over `https://`, or the browser is too old. |
+| "Face ID was not finished, so it stays off. …" | Try once more. If your phone does not ask for your face at all, it has lost its key: open **Library → Connections → It does not work any more** and enter a new number. |
+| "This device was not recognized. If your Mac has a new address, set up Face ID once more." | The key of the device belongs to one address. |
+| "This number does not work any more. Get a new one on your Mac." | It works for ten minutes, once, and ends after five wrong tries. |
+| "Saying yes does not work at this address." | The address is not in `AI_COLLAB_PUBLIC_URL` or `ALLOWED_HOSTS`. |
+| "Update Grok on your Mac to use connections." | The program is too old, or its version could not be read. The versions that are needed are in the [README](../README.md#good-to-know). |
+| "Claude answers over the paid API here, so it cannot use connections." | Only answers from your subscriptions can. |
+| "Grok cannot use Notion. That is set on your Mac." | `npm run connections`, open the connection, **Who may use it**. |
+| "That would be 72 tools, 60 is the most. Switch some off on your Mac." | Switch off another connection here, or tools that you do not need on the Mac. |
+
+**The switch is grey:** the connection is switched off, not finished, or needs your sign-in. The line below it says which.
+
+### An agent does not use a connection, or says that it cannot
+
+- **It was switched on after you sent the question.** It counts from the next message.
+- **The model did not think of it.** Name the service: "Look in Notion for…".
+- **It may only look things up.** When several agents answer the same question, in a plan, in a check, and in the final answer of a team, no agent can change anything. Ask one agent.
+- **"… cannot take all the tools of your connections at once."** The descriptions are too long for the program of this agent. Switch off tools that you do not need. This happens first with Antigravity.
+- **"… could not reach your connections and answered without them."** Tap **Retry**. If it keeps happening, `data/logs/server.log` has a line `connections_not_opened`.
+- **"ChatGPT could not reach your connections, so it did not answer. Tap Retry."** The program of ChatGPT does not start without them. Tap **Retry**. If it keeps happening, switch the connections off in this conversation and ask again.
+- **A tool is gone:** the service changed it. `npm run connections` says "Something changed"; look at the tool and choose again.
+
+### A step was not done
+
+The line below the answer has the reason.
+
+| The reason | What it means |
+| :--- | :--- |
+| "Nobody answered in time, so this was not done." | You had ten minutes. After that this answer asks you nothing more, unless you answer another question of it that is still open. `TOOL_YES_TIMEOUT_MS` in `.env` changes the time. |
+| "This needed your yes, and nobody was there." | A [scheduled task](../README.md#in-a-scheduled-task) only does what you said yes to in advance. |
+| "The same was done before, or may have been. Doing it again needed your yes, and nobody was there." | A task makes a change once each time. When it is not known whether an earlier one was made, look in the service. Then tap that earlier step and **I have looked. It may do it again**. |
+| "… changed this tool. It is off until you look at it on the Mac." | See above. |
+| "… could not be reached. Nothing was changed." | The service was down, or the Mac had no internet. |
+| "The connection broke before … answered. It may have been done. Look there before you try again." | Nobody knows. AI-Collab never sends such a change a second time by itself. |
+| "… refused: “…”" | The words are from the service. |
+| "Claude used 40 steps in this answer. More are not allowed." | Ask again for the rest. |
+| "This was too much text to send." | More than 64 KB for one step. |
+| "The app was restarted before you answered. Nothing was done.", "… before this was sent. Nothing was done." | Ask again. |
+
+### Skills and plugins from a link
+
+| What the page says | What to do |
+| :--- | :--- |
+| "Nothing public was found at this link. If it is private, download it and choose the folder instead." | Enter the path of the downloaded folder, such as `~/Downloads/skills`. |
+| "This link needs a sign-in. Use the one that begins with https://." | Links that begin with `git@` or `ssh:` do not work. |
+| "The program “git” is missing on this Mac." | `xcode-select --install` in the Terminal installs it. |
+| "It is larger than 50 MB. Download it, and choose the folder with the skills.", "This took longer than a minute, so it was stopped." | As it says. |
+| "There is something in “…” that looks like a key or a password." | The text cannot go into the library. |
+
+---
+
+## 17. Other AIs
+
+`npm run ais` opens the page on the Mac on which you link them. `npm run doctor` looks whether your own computers answer and still have the model, and `npm run ais -- list` shows what is linked, without asking anybody. How to link the first one is in the [guide](other-ais.md#the-first-one-step-by-step).
+
+### The page does not find it, or cannot link it
+
+If the page itself does not open, look [above](#the-page-does-not-open): it is the same one as for connections.
+
+| What the page says | What to do |
+| :--- | :--- |
+| "Nothing was found" | Open Ollama or LM Studio, wait a moment, and press **Look again**. LM Studio also needs its server: open **Developer** in it and switch on **Start server**. The page looks only at the usual numbers (ports). When yours is another one, press **Choose from a list** and enter the address. |
+| "Ollama has no model yet" | Open Ollama, choose a model, and send it a message. It then downloads the model. Come back and press **Look again**. |
+| "This Ollama is too old…" | Update Ollama. From 0.18 on it can promise that a question does not leave the computer. |
+| "… models are not shown, because ollama.com answers them and not your computer." | These run at a company. If you want one of them, get a key at ollama.com and link `https://ollama.com/v1` with **Another address**. |
+| "This is this Mac. Use 127.0.0.1." | You entered the name or number of this Mac itself. Take **It is on this Mac**. |
+| "This key would travel unprotected…" | A key does not go through your home network without protection. Enter the address that the other computer has in Tailscale. |
+| "This plan does not allow other programs. Use an ordinary key." | The address belongs to a coding plan. The company allows it only for its own programs. |
+| "It needs a key.", "… did not accept the key." | Copy it once more, without a space at its end. For Qwen: a key works only in its own region, so take the address that Alibaba shows beside the key. |
+| "There is no credit left at …" | Many companies want you to buy credit before the first answer. |
+| "This model reads too little at once for this app…" | Take another model, or give it more room in LM Studio (**Context Length**) or with `-c` in llama.cpp, and load it again. |
+| The page says for minutes "It reads the question…" | A large model on a small computer. Wait, or press **Stop** and take a smaller one. |
+| "It answers, but it has too little room…" | As above: give the model more room in that program, and test it again. |
+
+### It does not answer in the app
+
+- **"Ollama is not open on your Mac. Open it, then try again."** That, and then **Retry**.
+- **"… does not answer. Is that computer on and awake?"** Wake it up, and look whether its program is open and lets other computers in; see [another computer of yours](other-ais.md#another-computer-of-yours). In another network the address can be a different one. In Tailscale it stays the same.
+- **It worked by hand and not in the service:** macOS can ask whether a program may look for devices in your home network. Look at **System Settings → Privacy & Security → Local Network**, and allow it for Node.js. Nobody has tried this on a Mac yet. An address in Tailscale should not need it.
+- **"The model … is not there any more. Choose another one on your Mac."** It was deleted or has a new name. The app never takes another one by itself. Run `npm run ais`, open the AI, and choose under **Model**.
+- **"The model was not loaded after 10 minutes. Try a smaller one."**, **"There is not enough memory for this model…"** Close other programs, take a smaller model, or fewer pages.
+- **"… has no credit left."** Top up your account at that company, then tap **Try again** above the message box, or **Check again** in the settings.
+- **"This is too long for …"** The question alone is longer than it can read at once. Send less, give it more pages, or ask another agent.
+- **"This address does not lead to … any more, so the app stopped."** Another program answers there now, the name leads to another place, or the certificate is not right. Look at it with `npm run ais`. If the address is a new one, enter it there.
+- **"… is switched off. Nobody was asked."** Switch it on in **Settings → General**, or ask another agent.
+- **"… is not linked any more. Nobody was asked."** Somebody removed it on the Mac. Link it again with `npm run ais`, or ask another agent.
+- **"You removed that … The one that is linked now is @…"** An AI that you link again is a new one, with its own name behind the `@`. The old name stays with the old answers. Write the one that the sentence gives, and take the new one into your teams and tasks.
+- **"… is not linked on this Mac."** The entry comes from a backup of another Mac. Run `npm run ais`, open it, and link it here.
+- **"… may cost money, so it cannot do scheduled tasks."**, **"… answers at a company, so it cannot do scheduled tasks."** Only your own computers can do them, also when a company asks for no money.
+- **"… does scheduled tasks only if this Mac never leaves your home network."** Its address can belong to somebody else in another network. Use its address in Tailscale. Or say so on the page, under **Name and choice**.
+- **Auto does not ask it:** Auto takes it only when none of the four can answer, and only when **The app may choose this AI** is chosen on the page.
+- **It is not in the team:** it reads too little at once. Give it at least about 6 pages.
+- **The answers are poor, or in the wrong form:** small models are like that. Take a larger one, or let it answer alone.
+- **"… sent its notes without writing its part."**, **"… repeated its task without writing its part."**, **"… sent its verdict without writing an answer."** A small model wrote something that looks like an answer and is none. In a team the app asks it once more by itself, or gives the work to the next one.
+- **"From here on … only repeated itself, so that is left out."** The model went round in circles until its room was used up. You see the text up to there. Ask again, or take a larger model.
+- **It takes very long:** two AIs on one computer take turns. A long conversation takes longer to read: begin a new one, or choose fewer pages.
+- **`Unknown agent "…"`** in the terminal: `npm run ais -- list` shows the short names behind the `@`.
+
+---
+
+## 18. All error codes
 
 A failed answer says what went wrong in a sentence. The code is in its details, in the log, and in the answers of the [API](api-reference.md#4-error-envelope--error_codes-taxonomy).
 
@@ -450,13 +606,16 @@ A failed answer says what went wrong in a sentence. The code is in its details, 
 | `CLI_TIMEOUT_STALL`, `CLI_TIMEOUT_WALL` | It wrote nothing for too long, or needed too much time in total. | **Retry**, choose Fast, or ask for less at once. The limits are `STALL_TIMEOUT_MS` and `WALL_TIMEOUT_MS`. |
 | `CLI_EXIT_NONZERO` | The program ended with an error. | **Retry**. The details show what it said. |
 | `CLI_PARSE_ERROR` | AI-Collab could not read the reply. | **Retry**. If it keeps happening, update the program. |
-| `CLI_MODEL_UNAVAILABLE` | The model name in `.env` is not known. | [A model name is not known](#a-model-name-is-not-known) |
+| `CLI_MODEL_UNAVAILABLE` | The model name in `.env` is not known, or the model of an AI that you linked is gone. | [A model name is not known](#a-model-name-is-not-known), or `npm run ais` |
 | `MODEL_NO_ANSWER` | The model stopped without an answer. | **Retry**, or reword the message. |
 | `ACCESS_LOWERED` | You took away web search or the folder while the agent was using it, or the project folder cannot be found. | **Retry**. It then uses only what is still there. If the folder was moved or its disk is not connected, put it back first. |
 | `SANDBOX_ERROR` | The sandbox did not start, or a program did something it was not allowed to do. | [Section 6](#6-the-sandbox-does-not-start); then update the program. |
-| `API_KEY_MISSING`, `API_AUTH_INVALID` | The key of a paid API is missing or was refused. | Correct it in `.env` and restart. |
+| `API_KEY_MISSING`, `API_AUTH_INVALID` | The key of a paid API is missing or was refused. | Correct it in `.env` and restart. For an AI that you linked, enter a new key with `npm run ais`. |
+| `AI_AWAY` | An AI that you linked did not answer: its computer is off, or the company cannot be reached. | [Section 17](#17-other-ais) |
+| `AI_NOT_LINKED` | It was removed, switched off, or linked on another Mac. | [Section 17](#17-other-ais) |
+| `AI_ASK_FIRST` | Auto would ask a company that costs money, and the screen had not said so yet. | The app asks you. Nobody was asked before that. |
 | `API_RATE_LIMITED` | Too many requests at once. | Wait a moment, then **Retry**. |
-| `API_QUOTA_EXCEEDED` | The credit of the paid API is used up. | Add credit there, or ask another agent. |
+| `API_QUOTA_EXCEEDED` | The credit of the paid API, or at the company of a linked AI, is used up. | Add credit there, or ask another agent. |
 | `API_UPSTREAM_ERROR` | The company's service had a problem. | **Retry** later. |
 | `CIRCUIT_OPEN` | The agent failed several times and rests for a minute. | **Retry** after that. |
 
@@ -465,9 +624,9 @@ A failed answer says what went wrong in a sentence. The code is in its details, 
 | Code | What it means | What to do |
 | :--- | :--- | :--- |
 | `PROVIDER_UNAVAILABLE` | No agent that is ready can do this. | [Section 8](#8-auto-and-teams) |
-| `BUDGET_EXCEEDED` | Your spending limit for paid APIs is reached. | Raise `MAX_RUN_COST_USD` or `MAX_DAILY_COST_USD`, or wait until tomorrow. |
+| `BUDGET_EXCEEDED` | Your spending limit for paid APIs and linked AIs of companies is reached. | Raise `MAX_RUN_COST_USD` or `MAX_DAILY_COST_USD`, or wait until tomorrow. |
 | `SECRET_DETECTED` | The text or a file seems to hold a key or password, so it was not sent. | Take it out. `SECRET_GUARD_MODE` sets what happens with such text. |
-| `CONTEXT_BUDGET_EXCEEDED` | Not in use at the moment: AI-Collab shortens older text instead. | |
+| `CONTEXT_BUDGET_EXCEEDED` | The question is too long for the AI that you linked, also without older text. | Send less, or give it more pages with `npm run ais`. |
 | `RUN_CONFLICT` | Agents are still working in this conversation. | Wait, stop them, or leave a message for later. |
 | `RUN_ABORTED` | The answer was stopped. | **Retry** or **Try again**. |
 | `CHANGES_OUTDATED`, `CHANGES_CLOSED`, `CHANGES_WAITING` | Suggested file changes: not as you saw them, the folder cannot be used, or others come first. | [Section 11](#11-suggested-file-changes) |

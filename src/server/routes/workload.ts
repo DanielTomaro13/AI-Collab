@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import { ProviderIdSchema } from '../../shared/types.js';
 import { WorkSharePatchSchema, type WorkloadDays } from '../../shared/workload.js';
+import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { Repository } from '../db/repo.js';
+import { assertLinked } from '../linked/check.js';
 import { WorkloadService } from '../workload.js';
 
 const WorkloadQuerySchema = z
@@ -21,10 +23,9 @@ function invalid(message: string): AppError {
 export function registerWorkloadRoutes<E extends Env>(
   app: Hono<E>,
   authed: MiddlewareHandler,
-  deps: { repo: Repository },
+  { repo, adapters }: { repo: Repository; adapters: Pick<AdapterRegistryLike, 'ids' | 'has' | 'linkedMentions'> },
 ): void {
-  const { repo } = deps;
-  const workload = new WorkloadService(repo);
+  const workload = new WorkloadService(repo, Date.now, () => adapters.ids());
 
   app.get('/api/workload', authed, (c) => {
     const query = WorkloadQuerySchema.safeParse(c.req.query());
@@ -49,6 +50,7 @@ export function registerWorkloadRoutes<E extends Env>(
   app.put('/api/workload/share/:provider', authed, async (c) => {
     const provider = ProviderIdSchema.safeParse(c.req.param('provider'));
     if (!provider.success) throw invalid('Unknown provider.');
+    assertLinked(adapters, [provider.data]);
     const body = WorkSharePatchSchema.safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw invalid('Choose less, normal or more.');
     return c.json({ shares: workload.setShare(provider.data, body.data.share) });

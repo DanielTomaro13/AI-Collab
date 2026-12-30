@@ -1,16 +1,33 @@
 import { ERROR_CODES } from '../../shared/errors.js';
+import { goneHealth, type LinkedAnswer, type Place } from '../../shared/linked.js';
+import type { LinkedMention } from '../../shared/mentions.js';
+import { describeNotReady, whyNotReady } from '../../shared/readiness.js';
 import {
   PROVIDER_IDS,
+  isBuiltIn,
   type AdapterEvent,
   type AdapterTurnRequest,
+  type AgentMap,
+  type BuiltInId,
+  type LeftOut,
+  type LinkedId,
   type ProviderAdapter,
   type ProviderCapabilities,
   type ProviderHealth,
   type ProviderId,
+  type QualityTier,
   type TransportMode,
 } from '../../shared/types.js';
-import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
+import { agentName } from '../../shared/wording.js';
 import type { AppConfig } from '../config.js';
+import { OWN_PORTS } from '../connections/safe-fetch.js';
+import type { DbClient } from '../db/client.js';
+import { LinkedAdapter } from '../linked/adapter.js';
+import type { LinkedLimits } from '../linked/asking.js';
+import { LinkedAis } from '../linked/linked-ais.js';
+import { whyNoCompany } from '../linked/money.js';
+import type { LinkedAi } from '../linked/types.js';
+import { serverOf } from '../linked/view.js';
 import type { Logger } from '../logger.js';
 import { probeSeatbelt } from '../sandbox/seatbelt.js';
 import { AntigravityApiAdapter, AntigravityCliAdapter, parseAgyNdjsonLine } from './antigravity.js';
@@ -34,12 +51,15 @@ import type {
   ProcessLifecycleCallbacks,
   StreamWithControlOptions,
 } from './types.js';
+import { takesTools } from './turn-gateway.js';
 import { askPlan, canAskPlan, type RateLimitListener } from './usage.js';
 import type { UsageAnswer } from './usage-readings.js';
 
 export { parseClaudeNdjsonLine, parseAgyNdjsonLine, parseGrokNdjsonLine };
 
 export const DEFAULT_HEALTH_CACHE_TTL_MS = 45_000;
+/** A run does not wait longer for a program that does not say its version. */
+const VERSION_WAIT_MS = 5_000;
 
 export interface AdapterRegistryOptions {
   config: AppConfig;
@@ -53,15 +73,34 @@ export interface AdapterRegistryOptions {
   circuitBreaker?: ProviderCircuitBreaker;
   circuitBreakerOptions?: CircuitBreakerOptions;
   healthCacheTtlMs?: number;
+  versionWaitMs?: number;
   /** Replaces the check whether the macOS sandbox works here (for tests). */
   probeSandbox?: typeof probeSeatbelt;
+  /** Where the linked AIs are. Without it there are only the four. */
+  linked?: { db: DbClient; dataDir: string };
+  /** How long linked AIs may take (for tests). */
+  linkedLimits?: Partial<LinkedLimits>;
   /** Optional custom primary adapters (useful for unit/integration tests). */
-  primaryOverrides?: Partial<Record<ProviderId, ProviderAdapter>>;
+  primaryOverrides?: AgentMap<ProviderAdapter>;
   /** Optional custom API fallback adapters. */
-  apiFallbackOverrides?: Partial<Record<ProviderId, ProviderAdapter | null>>;
+  apiFallbackOverrides?: AgentMap<ProviderAdapter | null>;
   /** Optional default fault options applied when constructing MockProviderAdapters. */
-  mockOptions?: Partial<Record<ProviderId, MockFaultOptions>>;
+  mockOptions?: AgentMap<MockFaultOptions>;
 }
+
+/** The codes of what keeps a linked AI from answering. */
+const LINKED_CODES: Partial<Record<LeftOut['why'], string>> = {
+  gone: ERROR_CODES.AI_NOT_LINKED,
+  off: ERROR_CODES.AI_NOT_LINKED,
+  not_here: ERROR_CODES.AI_NOT_LINKED,
+  away: ERROR_CODES.AI_AWAY,
+  login: ERROR_CODES.API_AUTH_INVALID,
+  limit: ERROR_CODES.API_QUOTA_EXCEEDED,
+  rest: ERROR_CODES.CIRCUIT_OPEN,
+};
+
+/** Endings of a linked AI that are no sign that it needs a rest: the owner changed something, or a picture did not fit. */
+const NOT_ABOUT_THE_AI = new Set<string>([ERROR_CODES.ACCESS_LOWERED, ERROR_CODES.PROVIDER_UNAVAILABLE]);
 
 interface HealthCacheEntry {
   base: ProviderHealth;
@@ -92,9 +131,10 @@ export function withProjectText(request: AdapterTurnRequest): AdapterTurnRequest
  * must not be told that it has some.
  */
 function withoutAccess(request: AdapterTurnRequest): AdapterTurnRequest {
-  if (!request.access && !request.projectText && !request.changeRules) return request;
-  const { access: _access, projectText: _projectText, changeRules: _changeRules, ...rest } = request;
-  const note = 'Correction: web search and project files are not available for this answer. Say so where it matters.';
+  if (!request.access && !request.projectText && !request.changeRules && !request.gateway) return request;
+  const { access: _access, projectText: _projectText, changeRules: _changeRules, gateway, ...rest } = request;
+  const missing = gateway ? 'web search, project files and connected services' : 'web search and project files';
+  const note = `Correction: ${missing} are not available for this answer. Say so where it matters.`;
   return { ...rest, systemPrompt: [request.systemPrompt, note].filter(Boolean).join('\n\n') };
 }
 
@@ -107,11 +147,15 @@ export class AdapterRegistry implements AdapterRegistryLike {
   private readonly circuitBreaker: ProviderCircuitBreaker;
   private readonly healthCacheTtlMs: number;
 
-  private readonly primaryAdapters: Record<ProviderId, ProviderAdapter>;
-  private readonly apiFallbackAdapters: Record<ProviderId, ProviderAdapter | null>;
+  private readonly primaryAdapters: AgentMap<ProviderAdapter>;
+  private readonly apiFallbackAdapters: AgentMap<ProviderAdapter | null>;
   private readonly healthCache = new Map<ProviderId, HealthCacheEntry>();
+  /** What each program last answered to `--version`. */
+  private readonly versions = new Map<ProviderId, string>();
+  private readonly versionWaitMs: number;
   private readonly probeSandbox: typeof probeSeatbelt;
   private sandboxNote?: Promise<string | null>;
+  private readonly linked: LinkedAis | null;
 
   constructor(opts: AdapterRegistryOptions) {
     this.config = opts.config;
@@ -119,6 +163,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     this.lifecycle = opts.lifecycle;
     this.onRateLimit = opts.onRateLimit;
     this.healthCacheTtlMs = opts.healthCacheTtlMs ?? DEFAULT_HEALTH_CACHE_TTL_MS;
+    this.versionWaitMs = opts.versionWaitMs ?? VERSION_WAIT_MS;
     this.probeSandbox = opts.probeSandbox ?? probeSeatbelt;
 
     this.semaphore =
@@ -131,6 +176,19 @@ export class AdapterRegistry implements AdapterRegistryLike {
     this.circuitBreaker =
       opts.circuitBreaker ??
       new ProviderCircuitBreaker(opts.circuitStore, opts.circuitBreakerOptions);
+
+    this.linked = opts.linked
+      ? new LinkedAis({
+          ...opts.linked,
+          isMock: opts.config.defaultTransport === 'mock',
+          contextBudgetTokens: opts.config.contextBudgetTokens,
+          circuit: (id) => this.circuitBreaker.getState(id),
+          overrides: opts.primaryOverrides,
+          ...(opts.linkedLimits ? { limits: opts.linkedLimits } : {}),
+        })
+      : null;
+    // Nobody may link the app itself.
+    if (this.linked) OWN_PORTS.add(opts.config.port);
 
     this.primaryAdapters = {
       antigravity:
@@ -165,7 +223,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   private buildPrimaryAdapter(
-    provider: ProviderId,
+    provider: BuiltInId,
     mockOpts?: MockFaultOptions,
   ): ProviderAdapter {
     const providerCfg = this.config.providers[provider];
@@ -205,7 +263,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     }
   }
 
-  private buildApiFallbackAdapter(provider: ProviderId): ProviderAdapter | null {
+  private buildApiFallbackAdapter(provider: BuiltInId): ProviderAdapter | null {
     const providerCfg = this.config.providers[provider];
     if (!providerCfg.apiKey) return null;
 
@@ -222,15 +280,20 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   getAdapter(provider: ProviderId): ProviderAdapter {
-    return this.primaryAdapters[provider];
+    if (!isBuiltIn(provider)) return this.linked?.adapterOf(provider) ?? new LinkedAdapter(provider);
+    return this.primaryAdapters[provider]!;
+  }
+
+  private hasKey(provider: ProviderId): boolean {
+    return isBuiltIn(provider) && Boolean(this.config.providers[provider].apiKey);
   }
 
   getApiFallbackAdapter(provider: ProviderId): ProviderAdapter | null {
-    const primary = this.primaryAdapters[provider];
+    const primary = this.getAdapter(provider);
     if (primary.transport === 'api') {
-      return this.config.providers[provider].apiKey ? primary : null;
+      return this.hasKey(provider) ? primary : null;
     }
-    return this.apiFallbackAdapters[provider];
+    return this.apiFallbackAdapters[provider] ?? null;
   }
 
   getSemaphoreStats(): SemaphoreStats {
@@ -242,11 +305,31 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   getCapabilities(provider: ProviderId): ProviderCapabilities {
-    return this.primaryAdapters[provider].capabilities;
+    if (!isBuiltIn(provider)) return (this.linked?.known(provider) ?? goneHealth(provider)).capabilities;
+    const { capabilities, transport } = this.getAdapter(provider);
+    if (transport !== 'cli-oneshot' || capabilities.connections) return capabilities;
+    return { ...capabilities, connections: this.canUseTools(provider) ? 'yes' : 'too_old' };
+  }
+
+  private canUseTools(provider: ProviderId): boolean {
+    return takesTools(provider, this.versions.get(provider));
+  }
+
+  async learnVersions(providers: readonly ProviderId[]): Promise<void> {
+    const unsure = providers.filter((provider) => this.getCapabilities(provider).connections === 'too_old');
+    if (unsure.length === 0) return;
+    let timer: NodeJS.Timeout | undefined;
+    const enough = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, this.versionWaitMs);
+    });
+    // A program that was too old is looked at again like any other, so that an update counts.
+    const checks = unsure.map((provider) => this.getHealth(provider));
+    await Promise.race([Promise.allSettled(checks), enough]);
+    clearTimeout(timer);
   }
 
   getConfiguredTransport(provider: ProviderId): TransportMode {
-    return this.primaryAdapters[provider].transport;
+    return this.getAdapter(provider).transport;
   }
 
   hasApiFallback(provider: ProviderId): boolean {
@@ -254,6 +337,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   async getHealth(provider: ProviderId, forceRefresh = false): Promise<ProviderHealth> {
+    if (!isBuiltIn(provider)) return this.linked?.health(provider, forceRefresh) ?? goneHealth(provider);
     const now = Date.now();
     const cached = this.healthCache.get(provider);
 
@@ -261,7 +345,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
     if (!forceRefresh && cached && now - cached.fetchedAt < this.healthCacheTtlMs) {
       base = cached.base;
     } else {
-      base = await this.primaryAdapters[provider].healthCheck();
+      base = await this.getAdapter(provider).healthCheck();
+      if (base.cliVersion) this.versions.set(provider, base.cliVersion);
       if (base.transport === 'cli-oneshot' && base.ready) {
         const note = await (this.sandboxNote ??= this.checkSandbox());
         if (note) base = { ...base, detail: [base.detail, note].filter(Boolean).join(' ') };
@@ -308,13 +393,51 @@ export class AdapterRegistry implements AdapterRegistryLike {
     return Promise.all(PROVIDER_IDS.map((provider) => this.getHealth(provider, forceRefresh)));
   }
 
+  async getLinkedHealth(look = false): Promise<ProviderHealth[]> {
+    return this.linked?.allHealth(look) ?? [];
+  }
+
+  ids(): ProviderId[] {
+    return [...PROVIDER_IDS, ...(this.linked?.there() ?? []).map(({ id }) => id)];
+  }
+
+  has(provider: ProviderId): boolean {
+    return isBuiltIn(provider) || this.linkedOf(provider) !== null;
+  }
+
+  linkedOf(provider: ProviderId): LinkedAi | null {
+    return this.linked?.get(provider) ?? null;
+  }
+
+  linkedMentions(): LinkedMention[] {
+    return this.linked?.mentions() ?? [];
+  }
+
+  async linkedAnswer(): Promise<LinkedAnswer | null> {
+    return this.linked?.answer() ?? null;
+  }
+
+  /** One that is gone counts as a company, which may do least. */
+  placeOf(provider: ProviderId): Place | 'built-in' {
+    return isBuiltIn(provider) ? 'built-in' : (this.linkedOf(provider)?.place ?? 'company');
+  }
+
+  costsMoney(provider: ProviderId): boolean {
+    return isBuiltIn(provider) ? this.getConfiguredTransport(provider) === 'api' : this.placeOf(provider) === 'company';
+  }
+
+  roomOf(provider: ProviderId, quality: QualityTier): number | null {
+    return this.linked?.roomOf(provider, quality) ?? null;
+  }
+
   canAskUsage(provider: ProviderId): boolean {
-    const primary = this.primaryAdapters[provider];
+    if (!isBuiltIn(provider)) return false;
+    const primary = this.getAdapter(provider);
     return primary.readUsage !== undefined || canAskPlan(provider, primary.transport);
   }
 
   async askUsage(provider: ProviderId): Promise<UsageAnswer> {
-    const primary = this.primaryAdapters[provider];
+    const primary = this.getAdapter(provider);
     if (!primary.readUsage) {
       return askPlan(provider, {
         config: this.config,
@@ -327,6 +450,8 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   peekCircuit(provider: ProviderId): { allowed: boolean; state: string; untilMs?: number; resetsAtMs?: number } {
+    // An own computer has to work the second it is switched on, so it never rests.
+    if (!isBuiltIn(provider) && !this.costsMoney(provider)) return { allowed: true, state: 'closed' };
     const { allowed, state, resetsAtMs, cooldownUntilMs } = this.circuitBreaker.peekStatus(provider);
     const untilMs = resetsAtMs ?? cooldownUntilMs;
     return {
@@ -341,6 +466,11 @@ export class AdapterRegistry implements AdapterRegistryLike {
     provider: ProviderId,
     forceApiFallback = false,
   ): Promise<{ ok: boolean; code?: string; message?: string; resetsAtMs?: number }> {
+    if (!isBuiltIn(provider)) {
+      const problem = whyNotReady(await this.getHealth(provider, true));
+      if (!problem) return { ok: true };
+      return { ok: false, code: LINKED_CODES[problem.why], message: `${describeNotReady({ agent: provider, ...problem })}.` };
+    }
     if (forceApiFallback) {
       if (this.hasApiFallback(provider)) {
         return { ok: true };
@@ -348,16 +478,16 @@ export class AdapterRegistry implements AdapterRegistryLike {
       return {
         ok: false,
         code: ERROR_CODES.API_KEY_MISSING,
-        message: `There is no API key for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
+        message: `There is no API key for ${agentName(provider)}.`,
       };
     }
 
-    const primary = this.primaryAdapters[provider];
-    if (primary.transport === 'api' && !this.config.providers[provider].apiKey) {
+    const primary = this.getAdapter(provider);
+    if (primary.transport === 'api' && !this.hasKey(provider)) {
       return {
         ok: false,
         code: ERROR_CODES.API_KEY_MISSING,
-        message: `There is no API key for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
+        message: `There is no API key for ${agentName(provider)}.`,
       };
     }
 
@@ -373,7 +503,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       return {
         ok: false,
         code: status.code ?? ERROR_CODES.CIRCUIT_OPEN,
-        message: status.message ?? `${PROVIDER_DISPLAY_NAMES[provider]} is not ready right now.`,
+        message: status.message ?? `${agentName(provider)} is not ready right now.`,
         ...(status.resetsAtMs !== null ? { resetsAtMs: status.resetsAtMs } : {}),
       };
     }
@@ -399,16 +529,22 @@ export class AdapterRegistry implements AdapterRegistryLike {
   async *streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void> {
     const { request, messageId, forceApiFallback, neverPaid, userInitiated, onQueue } = opts;
     const provider = request.provider;
-    const primary = this.primaryAdapters[provider];
+    if (!isBuiltIn(provider)) {
+      yield* this.streamLinked(provider, opts);
+      return;
+    }
+    const primary = this.getAdapter(provider);
     const apiFallback =
       neverPaid || request.planOnly ? null : this.getApiFallbackAdapter(provider);
     const autoApi = this.config.autoApiFallback && !opts.noAutoApi;
+    // Whoever begins the answer anew does not know what the first try has already done for the owner.
+    const mayBeginAnew = () => autoApi && request.gateway?.used() !== true;
 
     if (neverPaid && (forceApiFallback || primary.transport === 'api')) {
       yield {
         type: 'error',
         code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-        message: `${PROVIDER_DISPLAY_NAMES[provider]} can only answer over the paid API.`,
+        message: `${agentName(provider)} can only answer over the paid API.`,
         retryable: false,
       };
       return;
@@ -424,7 +560,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
         yield {
           type: 'error',
           code: ERROR_CODES.API_KEY_MISSING,
-          message: `There is no API key for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
+          message: `There is no API key for ${agentName(provider)}.`,
           retryable: false,
         };
         return;
@@ -451,7 +587,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
           yield {
             type: 'error',
             code: check.code ?? ERROR_CODES.CIRCUIT_OPEN,
-            message: check.message ?? `${PROVIDER_DISPLAY_NAMES[provider]} is not ready right now.`,
+            message: check.message ?? `${agentName(provider)} is not ready right now.`,
             retryable: false,
             ...(check.resetsAtMs !== null ? { resetsAtMs: check.resetsAtMs } : {}),
           };
@@ -477,7 +613,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
         yield {
           type: 'error',
           code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-          message: `${PROVIDER_DISPLAY_NAMES[provider]} cannot look at pictures.`,
+          message: `${agentName(provider)} cannot look at pictures.`,
           retryable: false,
         };
         return;
@@ -498,7 +634,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       yield {
         type: 'error',
         code: ERROR_CODES.RUN_ABORTED,
-        message: err instanceof Error ? err.message : `Stopped while waiting for ${PROVIDER_DISPLAY_NAMES[provider]}.`,
+        message: err instanceof Error ? err.message : `Stopped while waiting for ${agentName(provider)}.`,
         retryable: false,
       };
       return;
@@ -551,7 +687,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
             // Auto API fallback ONLY when explicitly opted in (`AUTO_API_FALLBACK=true`),
             // never surprising users with API charges by default.
             if (
-              autoApi &&
+              mayBeginAnew() &&
               !usingApiFallback &&
               !explicitApi &&
               activeAdapter.transport === 'cli-oneshot' &&
@@ -592,7 +728,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
           // login check that fails must end up there too.
           if (
             probingLogin &&
-            autoApi &&
+            mayBeginAnew() &&
             activeAdapter.transport === 'cli-oneshot' &&
             !emittedText &&
             apiFallback !== null
@@ -624,8 +760,98 @@ export class AdapterRegistry implements AdapterRegistryLike {
     }
   }
 
+  /** There is no paid API behind a linked AI and nobody who answers instead. Only companies can come to rest. */
+  private async *streamLinked(id: LinkedId, opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void> {
+    const { request, messageId, neverPaid, userInitiated, onQueue } = opts;
+    const refusal = (code: string, message: string) => ({ type: 'error', code, message, retryable: false }) as const;
+    const ai = this.linkedOf(id);
+    if (!ai?.isOn) {
+      yield refusal(ERROR_CODES.AI_NOT_LINKED, `${describeNotReady({ agent: id, why: ai ? 'off' : 'gone' })}.`);
+      return;
+    }
+    const isCompany = ai.place === 'company';
+    if (neverPaid && isCompany) {
+      yield refusal(ERROR_CODES.PROVIDER_UNAVAILABLE, `${describeNotReady({ agent: id, why: whyNoCompany(ai) })}, so it does not answer here by itself.`);
+      return;
+    }
+    if (request.attachments?.length && !ai.settings.seesPictures) {
+      yield refusal(ERROR_CODES.PROVIDER_UNAVAILABLE, `${agentName(id)} cannot look at pictures.`);
+      return;
+    }
+    const check = isCompany ? this.circuitBreaker.canExecute(id, 'linked', { userInitiated }) : null;
+    // Without credit a question costs nothing, and the owner may just have topped it up.
+    if (check && !check.allowed && !(userInitiated && check.state === 'open_quota')) {
+      yield {
+        ...refusal(check.code ?? ERROR_CODES.CIRCUIT_OPEN, check.message ?? `${agentName(id)} is not ready right now.`),
+        ...(check.resetsAtMs === null ? {} : { resetsAtMs: check.resetsAtMs }),
+      };
+      return;
+    }
+    const failed = (code: string, resetsAtMs?: number): void => {
+      if (!isCompany) return;
+      this.circuitBreaker.recordFailure(id, NOT_ABOUT_THE_AI.has(code) ? ERROR_CODES.RUN_ABORTED : code, { mode: 'linked', resetsAtMs });
+    };
+
+    const server = serverOf(ai);
+    let release: () => void;
+    let waited = false;
+    try {
+      release = await this.semaphore.acquire(
+        id,
+        request.signal,
+        () => {
+          waited = true;
+          onQueue?.(true);
+        },
+        { ...(server ? { key: server, most: 1 } : {}), goesFirst: opts.goesFirst === true },
+      );
+    } catch {
+      failed(ERROR_CODES.RUN_ABORTED);
+      yield refusal(ERROR_CODES.RUN_ABORTED, `Stopped while waiting for ${agentName(id)}.`);
+      return;
+    }
+
+    // A check of the key began before anything it could find out, so its success always counts.
+    const startedAt = check?.state === 'open_auth' ? undefined : Date.now();
+    let hasEnded = false;
+    try {
+      if (waited) {
+        onQueue?.(false);
+        if (opts.stillFits?.() === false) return;
+      }
+      const { shorter } = request;
+      const whole: AdapterTurnRequest = {
+        ...withProjectText(request),
+        ...(shorter
+          ? {
+              shorter: (room) => {
+                const next = shorter(room);
+                return next && withProjectText({ ...request, ...next });
+              },
+            }
+          : {}),
+      };
+      for await (const event of (this.getAdapter(id) as RuntimeAwareAdapter).streamTurn(whole, messageId ? { messageId } : {})) {
+        if (event.type === 'done') {
+          hasEnded = true;
+          if (isCompany) this.circuitBreaker.recordSuccess(id, 'linked', { startedAt });
+        } else if (event.type === 'error') {
+          hasEnded = true;
+          failed(event.code, event.resetsAtMs);
+        }
+        yield event;
+        if (event.type === 'error') return;
+      }
+    } finally {
+      // Whoever stopped listening says nothing about the AI.
+      if (!hasEnded) failed(ERROR_CODES.RUN_ABORTED);
+      release();
+    }
+  }
+
   resetCircuit(provider: ProviderId): void {
-    this.circuitBreaker.reset(provider, this.primaryAdapters[provider].transport);
+    if (!isBuiltIn(provider)) this.linked?.forget(provider);
+    this.circuitBreaker.reset(provider, this.getAdapter(provider).transport);
     this.healthCache.delete(provider);
   }
 
@@ -634,7 +860,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     const toDispose: ProviderAdapter[] = [];
 
     for (const provider of PROVIDER_IDS) {
-      const p = this.primaryAdapters[provider];
+      const p = this.getAdapter(provider);
       if (!seen.has(p)) {
         seen.add(p);
         toDispose.push(p);
@@ -646,6 +872,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       }
     }
 
+    toDispose.push(...(this.linked?.allAdapters() ?? []));
     await Promise.allSettled(toDispose.map((adapter) => adapter.dispose?.() ?? Promise.resolve()));
     this.healthCache.clear();
   }

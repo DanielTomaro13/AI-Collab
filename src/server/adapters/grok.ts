@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { TurnAccess } from '../../shared/access.js';
+import type { TurnGateway } from '../../shared/connections.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import {
   SafeModelIdSchema,
@@ -25,7 +26,15 @@ import {
 } from './process-runner.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
 import { apiHttpError, apiModelId, howReplyEnded } from './api-replies.js';
-import { grokAccessEnv, grokAccessRuleArgs, grokAccessTools, grokLimitsRejected, GrokToolReader } from './grok-access.js';
+import {
+  grokAccessEnv,
+  grokAccessRuleArgs,
+  grokAccessTools,
+  grokConnectedArgs,
+  grokConnectedEnv,
+  grokLimitsRejected,
+  GrokToolReader,
+} from './grok-access.js';
 import {
   blankApiReply,
   blankCliReply,
@@ -36,6 +45,7 @@ import {
   UnreadEventTally,
 } from './reply-checks.js';
 import { asRecord, parseJsonRecord, TOOL_TURN_MAX_STDOUT_BYTES, ToolLog, withFolderNote } from './tool-use.js';
+import { runsWithTools } from './turn-gateway.js';
 
 const XAI_CHAT_COMPLETIONS_URL = 'https://api.x.ai/v1/chat/completions';
 
@@ -559,7 +569,7 @@ const SESSION_FOLDERS = ['sessions', 'agent-host/sessions', 'agent-host/projects
  * When the setting names the owner's own Grok folder, the chats in it are not ours to remove.
  */
 function removeGrokSessions(grokHomeDir: string, logger?: Logger): void {
-  for (const home of [grokHomeDir, path.join(grokHomeDir, 'access')]) {
+  for (const home of [grokHomeDir, path.join(grokHomeDir, 'access'), path.join(grokHomeDir, 'tools')]) {
     if (isOwnersGrokHome(home)) continue;
     for (const folder of SESSION_FOLDERS) {
       try {
@@ -576,16 +586,19 @@ function removeGrokSessions(grokHomeDir: string, logger?: Logger): void {
  * the config says, and the tool lists leave the model with nothing to call in the first place
  * (`--tools` needs at least one real name, which `--disallowed-tools` then removes).
  * With access, only the granted tools exist, and `ensureGrokAccessHome` limits what they reach.
+ * With `gateway`, the tools of the turn come in addition.
  * Omitting `model` uses the CLI's own default.
  */
 export function buildGrokCliArgs(opts: {
   model?: string;
   sandboxDir: string;
   access?: TurnAccess;
+  gateway?: Pick<TurnGateway, 'port'>;
 }): string[] {
   const granted = opts.access ? grokAccessTools(opts.access) : [];
-  const toolArgs =
-    opts.access && granted.length > 0
+  const toolArgs = opts.gateway
+    ? grokConnectedArgs(opts.access)
+    : opts.access && granted.length > 0
       ? [
           '--tools',
           granted.join(','),
@@ -805,10 +818,13 @@ export class GrokCliAdapter implements ProviderAdapter {
     let wrapped;
     let accessEnv: Record<string, string> = {};
     try {
-      const cliArgs = buildGrokCliArgs({ model: spawnOpts.model, sandboxDir, access: req.access });
-      if (req.access && grokAccessTools(req.access).length > 0) {
-        const version = req.access.web ? await this.versionOf(resolvedBinary, grokHomeDir) : undefined;
-        accessEnv = grokAccessEnv(req.access, grokHomeDir, version);
+      const { access, gateway } = req;
+      const cliArgs = buildGrokCliArgs({ model: spawnOpts.model, sandboxDir, access, gateway });
+      const version = access?.web ? await this.versionOf(resolvedBinary, grokHomeDir) : undefined;
+      if (gateway) {
+        accessEnv = grokConnectedEnv(gateway, access, grokHomeDir, this.config.cliEnv.grok, version);
+      } else if (access && grokAccessTools(access).length > 0) {
+        accessEnv = grokAccessEnv(access, grokHomeDir, version);
       }
       wrapped = await wrapWithSeatbelt({
         mode: this.config.sandboxMode,
@@ -843,9 +859,10 @@ export class GrokCliAdapter implements ProviderAdapter {
     const unread = new UnreadEventTally();
     let sawRateLimited = false;
     let limitedResetsAtMs: number | undefined;
-    const reader = new GrokToolReader();
+    const reader = new GrokToolReader(req.gateway !== undefined, req.access?.projectDir);
     const tools = new ToolLog('Grok', req.access, {
-      structured: Boolean(req.access && req.jsonSchema),
+      structured: Boolean((req.access || req.gateway) && req.jsonSchema),
+      connected: req.gateway !== undefined,
     });
     const answer = (text: string): AdapterEvent[] => {
       if (!text) return [];
@@ -853,6 +870,9 @@ export class GrokCliAdapter implements ProviderAdapter {
       fullText += text;
       return [{ type: 'text_delta', text }];
     };
+    /** For which another one is tried, unless something was written or a service was called before. */
+    const isRefusedModel = (message: string): boolean =>
+      spawnOpts.model !== undefined && !fullText && !req.gateway?.used() && UNKNOWN_MODEL_RE.test(message);
 
     // Measured from the start of the turn, so a second attempt does not extend the limit.
     const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
@@ -879,6 +899,7 @@ export class GrokCliAdapter implements ProviderAdapter {
       signal: req.signal,
       lifecycle: runtimeOpts?.lifecycle,
       ...(req.access ? { maxStdoutBytes: TOOL_TURN_MAX_STDOUT_BYTES } : {}),
+      ...runsWithTools(req.gateway),
     })) {
       if (ev.type === 'line') {
         const steps = reader.read(ev.line);
@@ -916,7 +937,7 @@ export class GrokCliAdapter implements ProviderAdapter {
             }
             yield pe;
           } else if (pe.type === 'error') {
-            if (spawnOpts.model !== undefined && !fullText && UNKNOWN_MODEL_RE.test(pe.message)) {
+            if (isRefusedModel(pe.message)) {
               refusedModel = pe.message;
               continue;
             }
@@ -1002,7 +1023,7 @@ export class GrokCliAdapter implements ProviderAdapter {
           };
           return null;
         }
-        if (spawnOpts.model !== undefined && !fullText && UNKNOWN_MODEL_RE.test(ev.stderr)) {
+        if (isRefusedModel(ev.stderr)) {
           return ev.stderr.trim();
         }
         const classified = classifyGrokCliError(

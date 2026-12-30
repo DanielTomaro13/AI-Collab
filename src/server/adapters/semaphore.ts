@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
-import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
+import { PROVIDER_IDS, type AgentMap, type ProviderId } from '../../shared/types.js';
 
 export interface ProviderSemaphoreOptions {
   maxGlobal?: number;
   maxPerProvider?: number;
-  perProviderLimits?: Partial<Record<ProviderId, number>>;
+  perProviderLimits?: AgentMap<number>;
 }
 
 export interface ProviderConcurrencyStats {
@@ -19,11 +19,22 @@ export interface SemaphoreStats {
   globalQueued: number;
   maxGlobal: number;
   maxPerProvider: number;
-  providers: Record<ProviderId, ProviderConcurrencyStats>;
+  providers: AgentMap<ProviderConcurrencyStats>;
+}
+
+/** What a turn sits on besides a place among all. */
+export interface Seat {
+  /** Shared by everybody who names the same one, such as two linked AIs on one computer. Otherwise by agent. */
+  key?: string;
+  /** Turns on this seat at a time. */
+  most?: number;
+  /** Goes before others that wait for the same seat, and before nobody else. */
+  goesFirst?: boolean;
 }
 
 interface Waiter {
   provider: ProviderId;
+  seat: Seat;
   settled: boolean;
   resolve: (release: () => void) => void;
   reject: (err: Error) => void;
@@ -46,13 +57,10 @@ export class ProviderSemaphore {
   readonly maxGlobal: number;
   readonly maxPerProvider: number;
 
-  private readonly providerLimits: Record<ProviderId, number>;
-  private readonly providerActive: Record<ProviderId, number> = {
-    antigravity: 0,
-    claude: 0,
-    grok: 0,
-    codex: 0,
-  };
+  private readonly providerLimits: AgentMap<number>;
+  private readonly providerActive = new Map<ProviderId, number>();
+  /** By the key of a seat that has one. */
+  private readonly seatActive = new Map<string, number>();
   private globalActive = 0;
   private readonly waitQueue: Waiter[] = [];
 
@@ -60,22 +68,17 @@ export class ProviderSemaphore {
     this.maxGlobal = PositiveIntSchema.parse(opts.maxGlobal ?? 6);
     this.maxPerProvider = PositiveIntSchema.parse(opts.maxPerProvider ?? 2);
 
-    this.providerLimits = {
-      antigravity: PositiveIntSchema.parse(
-        opts.perProviderLimits?.antigravity ?? this.maxPerProvider,
-      ),
-      claude: PositiveIntSchema.parse(opts.perProviderLimits?.claude ?? this.maxPerProvider),
-      grok: PositiveIntSchema.parse(opts.perProviderLimits?.grok ?? this.maxPerProvider),
-      codex: PositiveIntSchema.parse(opts.perProviderLimits?.codex ?? this.maxPerProvider),
-    };
+    this.providerLimits = Object.fromEntries(
+      Object.entries(opts.perProviderLimits ?? {}).map(([id, most]) => [id, PositiveIntSchema.parse(most)]),
+    );
   }
 
   /**
-   * Acquires both a global slot and a slot for `provider`.
+   * Acquires both a global slot and a slot for `provider`, or for its `seat` when that has a key.
    * Resolves to an idempotent `release()` function that MUST be called in a `finally` block.
    * `onWait` is called when no slot is free, before the wait begins.
    */
-  acquire(provider: ProviderId, signal?: AbortSignal, onWait?: () => void): Promise<() => void> {
+  acquire(provider: ProviderId, signal?: AbortSignal, onWait?: () => void, seat: Seat = {}): Promise<() => void> {
     if (signal?.aborted) {
       return Promise.reject(
         new AppError({
@@ -88,15 +91,16 @@ export class ProviderSemaphore {
       );
     }
 
-    if (this.canGrant(provider)) {
-      this.grantCounters(provider);
-      return Promise.resolve(this.createReleaser(provider));
+    if (this.canGrant(provider, seat)) {
+      this.count(provider, seat, 1);
+      return Promise.resolve(this.createReleaser(provider, seat));
     }
 
     onWait?.();
     return new Promise<() => void>((resolve, reject) => {
       const waiter: Waiter = {
         provider,
+        seat,
         settled: false,
         resolve,
         reject,
@@ -155,9 +159,9 @@ export class ProviderSemaphore {
       }
     }
     return {
-      active: this.providerActive[provider],
+      active: this.activeOf(provider),
       queued,
-      max: this.providerLimits[provider],
+      max: this.mostOf(provider),
     };
   }
 
@@ -165,8 +169,8 @@ export class ProviderSemaphore {
    * Exposes current global and per-provider counts for `/api/providers/health`.
    */
   getStats(): SemaphoreStats {
-    const providers = {} as Record<ProviderId, ProviderConcurrencyStats>;
-    for (const id of PROVIDER_IDS) {
+    const providers: AgentMap<ProviderConcurrencyStats> = {};
+    for (const id of new Set<ProviderId>([...PROVIDER_IDS, ...this.providerActive.keys()])) {
       providers[id] = this.getProviderStats(id);
     }
 
@@ -179,28 +183,47 @@ export class ProviderSemaphore {
     };
   }
 
-  private canGrant(provider: ProviderId): boolean {
-    return (
-      this.globalActive < this.maxGlobal &&
-      this.providerActive[provider] < this.providerLimits[provider]
-    );
+  private activeOf(id: ProviderId): number {
+    return this.providerActive.get(id) ?? 0;
   }
 
-  private grantCounters(provider: ProviderId): void {
-    this.globalActive += 1;
-    this.providerActive[provider] += 1;
+  private mostOf(id: ProviderId): number {
+    return this.providerLimits[id] ?? this.maxPerProvider;
   }
 
-  private createReleaser(provider: ProviderId): () => void {
+  private canGrant(provider: ProviderId, { key, most }: Seat): boolean {
+    const isFree =
+      key === undefined
+        ? this.activeOf(provider) < (most ?? this.mostOf(provider))
+        : (this.seatActive.get(key) ?? 0) < (most ?? this.maxPerProvider);
+    return isFree && this.globalActive < this.maxGlobal;
+  }
+
+  /** `change`: 1 when a turn begins, -1 when it ends. */
+  private count(provider: ProviderId, { key }: Seat, change: 1 | -1): void {
+    this.globalActive = Math.max(0, this.globalActive + change);
+    this.providerActive.set(provider, Math.max(0, this.activeOf(provider) + change));
+    if (key === undefined) return;
+    const active = (this.seatActive.get(key) ?? 0) + change;
+    if (active > 0) this.seatActive.set(key, active);
+    else this.seatActive.delete(key);
+  }
+
+  private createReleaser(provider: ProviderId, seat: Seat): () => void {
     let released = false;
     return () => {
       if (released) return;
       released = true;
-
-      this.globalActive = Math.max(0, this.globalActive - 1);
-      this.providerActive[provider] = Math.max(0, this.providerActive[provider] - 1);
+      this.count(provider, seat, -1);
       this.drainQueue();
     };
+  }
+
+  /** Whoever goes first takes the turn of the first in the queue for the same seat, and nobody else's. */
+  private nextFor(waiter: Waiter): Waiter {
+    const nameOf = ({ provider, seat }: Waiter): string => seat.key ?? provider;
+    const first = this.waitQueue.find((one) => !one.settled && one.seat.goesFirst && nameOf(one) === nameOf(waiter));
+    return waiter.seat.goesFirst || !first ? waiter : first;
   }
 
   private drainQueue(): void {
@@ -216,13 +239,14 @@ export class ProviderSemaphore {
         continue;
       }
 
-      if (this.canGrant(waiter.provider)) {
-        this.waitQueue.splice(idx, 1);
-        waiter.settled = true;
-        waiter.cleanupAbort?.();
-        this.grantCounters(waiter.provider);
-        waiter.resolve(this.createReleaser(waiter.provider));
-        // Keep idx at the same position since element was removed.
+      if (this.canGrant(waiter.provider, waiter.seat)) {
+        const next = this.nextFor(waiter);
+        this.waitQueue.splice(this.waitQueue.indexOf(next), 1);
+        next.settled = true;
+        next.cleanupAbort?.();
+        this.count(next.provider, next.seat, 1);
+        next.resolve(this.createReleaser(next.provider, next.seat));
+        // Keep idx at the same position: either this one is gone, or it can have the next place.
       } else {
         idx += 1;
       }

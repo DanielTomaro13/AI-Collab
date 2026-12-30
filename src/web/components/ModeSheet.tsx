@@ -9,8 +9,8 @@ import {
   type RelayStepConfig,
 } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
+import { agentName } from '../../shared/wording.js';
 import {
-  AGENT_META,
   LENS_LABELS,
   MODE_LABELS,
   defaultRelaySteps,
@@ -20,6 +20,7 @@ import {
   type ComposerIntent,
 } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
+import { inPicker, linkedViews, pickerWords } from '../lib/linked.js';
 import { highestWarning, toPercent } from '../lib/usage.js';
 import { AgentMark } from './AgentMark.js';
 import { SegmentedChoice } from './Choices.js';
@@ -91,9 +92,17 @@ export function ModeSheet({
   const effectiveRelay = relayConfig.length > 0 ? relayConfig : defaultRelaySteps(available);
 
   const healthMap = new Map(providers.map((p) => [p.provider, p]));
-  const singleAgent = selectedAgents[0] ?? 'claude';
+  const hasLinked = linkedViews(providers).length > 0;
+  const singleAgent = selectedAgents[0] ?? (hasLinked ? null : 'claude');
   const readyCount = listReadyProviders(providers).length;
   const teamNeedsMoreProviders = providers.length > 0 && readyCount < 2;
+  const teamWords = teamNeedsMoreProviders
+    ? hasLinked
+      ? 'A team needs two AIs. Link a second model on your Mac'
+      : 'Needs two agents that are ready. A single one answers alone'
+    : hasLinked
+      ? 'The chosen agents plan, write and check together'
+      : 'The ready agents plan, write and check together';
 
   return (
     <dialog
@@ -142,11 +151,7 @@ export function ModeSheet({
               onClick={() => onChangeIntent('team')}
             >
               <span className="option-card-title">Work Together (Team)</span>
-              <span className="option-card-desc">
-                {teamNeedsMoreProviders
-                  ? 'Needs two agents that are ready. A single one answers alone'
-                  : 'The ready agents plan, write and check together'}
-              </span>
+              <span className="option-card-desc">{teamWords}</span>
             </button>
             <button
               type="button"
@@ -156,7 +161,7 @@ export function ModeSheet({
             >
               <span className="option-card-title">Single Model</span>
               <span className="option-card-desc">
-                Pick {joinNames(available.map((id) => AGENT_META[id].name), 'or')}
+                Pick {joinNames(available.map((id) => agentName(id)), 'or')}
               </span>
             </button>
           </div>
@@ -164,7 +169,9 @@ export function ModeSheet({
 
         {intent === 'team' && teamNeedsMoreProviders && (
           <div className="attachment-warning" role="status">
-            Only one agent is ready, so it answers alone. A team needs at least two.
+            {hasLinked
+              ? 'A team needs two AIs. Link a second model on your Mac. Until then the one that is there answers alone.'
+              : 'Only one agent is ready, so it answers alone. A team needs at least two.'}
           </div>
         )}
 
@@ -172,7 +179,8 @@ export function ModeSheet({
           <div className="field-group">
             <span className="field-label">Agent</span>
             <div className="option-grid">
-              {available.map((id) => {
+              {inPicker(singleAgent ? [singleAgent] : [], providers).map((id) => {
+                const linked = pickerWords(id, providers);
                 const health = healthMap.get(id);
                 const ready = Boolean(health?.enabled && health.ready) || providers.length === 0;
                 const high = highestWarning(usage, id);
@@ -184,13 +192,14 @@ export function ModeSheet({
                     className={
                       singleAgent === id ? 'option-card with-mark active' : 'option-card with-mark'
                     }
+                    disabled={linked?.isOut}
                     onClick={() => onChangeSingleAgent(id)}
                   >
                     <AgentMark agentId={id} />
                     <span className="option-card-text">
-                      <span className="option-card-title">{AGENT_META[id].name}</span>
+                      <bdi className="option-card-title">{agentName(id)}</bdi>
                       <span className="option-card-desc">
-                        {ready ? 'Ready' : (health?.detail ?? 'Not ready')}
+                        {linked?.long ?? (ready ? 'Ready' : (health?.detail ?? 'Not ready'))}
                         {high && ` · ${toPercent(high.utilization ?? 0)}% of ${high.label} used`}
                       </span>
                     </span>
@@ -292,7 +301,7 @@ export function ModeSheet({
                 <option value="auto">Picked for you</option>
                 {available.map((id) => (
                   <option key={id} value={id}>
-                    {AGENT_META[id].name}
+                    {agentName(id)}
                   </option>
                 ))}
               </select>

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { SafeModelIdSchema, type ProviderId } from '../shared/types.js';
+import { SafeModelIdSchema, type BuiltInId, type ProviderId } from '../shared/types.js';
 import { readCliEnv, type CliEnv } from './adapters/cli-env.js';
 
 export type ConfiguredTransport = 'cli' | 'api' | 'mock';
@@ -58,7 +58,7 @@ export interface AppConfig {
   secretGuardMode: SecretGuardMode;
 
   defaultTransport: ConfiguredTransport;
-  providers: Record<ProviderId, ProviderConfig>;
+  providers: Record<BuiltInId, ProviderConfig>;
   /** Proxy, certificate and sign-in settings that each CLI gets. */
   cliEnv: CliEnv;
 
@@ -75,6 +75,8 @@ export interface AppConfig {
   routerLlmEnabled: boolean;
   /** How long a Collaborate run waits for the user to check the plan before it goes on. */
   planApprovalTimeoutMs: number;
+  /** How long a step in a connection waits for the owner's yes before the agent goes on without it. */
+  toolYesTimeoutMs: number;
 
   vapidSubject: string;
 
@@ -269,6 +271,7 @@ const EnvSchema = z.object({
   ROUTER_LLM_ENABLED: BooleanEnvSchema.default(true),
   // Bounded on both sides: a plan nobody answers must not hold a conversation for ever.
   PLAN_APPROVAL_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(3_600_000).default(300_000),
+  TOOL_YES_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(1_800_000).default(600_000),
 
   VAPID_SUBJECT: z.string().trim().min(1).default('mailto:owner@example.invalid'),
 
@@ -349,6 +352,7 @@ export function loadConfig(
     'ROUTER_TIMEOUT_MS',
     'ROUTER_LLM_ENABLED',
     'PLAN_APPROVAL_TIMEOUT_MS',
+    'TOOL_YES_TIMEOUT_MS',
     'VAPID_SUBJECT',
     'LOG_LEVEL',
     'TRACE_INCLUDE_CONTENT',
@@ -407,7 +411,7 @@ export function loadConfig(
 
   const defaultTransport = env.AI_COLLAB_DEFAULT_TRANSPORT;
 
-  const providers: Record<ProviderId, ProviderConfig> = {
+  const providers: Record<BuiltInId, ProviderConfig> = {
     claude: {
       id: 'claude',
       transport: env.CLAUDE_TRANSPORT ?? defaultTransport,
@@ -486,6 +490,7 @@ export function loadConfig(
     routerTimeoutMs: env.ROUTER_TIMEOUT_MS,
     routerLlmEnabled: env.ROUTER_LLM_ENABLED,
     planApprovalTimeoutMs: env.PLAN_APPROVAL_TIMEOUT_MS,
+    toolYesTimeoutMs: env.TOOL_YES_TIMEOUT_MS,
 
     vapidSubject: env.VAPID_SUBJECT,
 

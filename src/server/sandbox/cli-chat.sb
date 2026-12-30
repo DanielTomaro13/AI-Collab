@@ -63,6 +63,10 @@
   (subpath (string-append (param "HOME_DIR") "/.claude.json.backup"))
   (subpath (string-append (param "HOME_DIR") "/.codex"))
   (subpath (string-append (param "HOME_DIR") "/.antigravity"))
+  (subpath (string-append (param "HOME_DIR") "/.ollama"))
+  (subpath (string-append (param "HOME_DIR") "/.lmstudio"))
+  (subpath (string-append (param "HOME_DIR") "/.cache/lm-studio"))
+  (subpath (string-append (param "HOME_DIR") "/.cache/huggingface"))
   (subpath (string-append (param "HOME_DIR") "/Documents"))
   (subpath (string-append (param "HOME_DIR") "/Desktop"))
   (subpath (string-append (param "HOME_DIR") "/Downloads"))
@@ -261,16 +265,29 @@
   (subpath (param "DENY_SIBLING_2"))
   (subpath (param "DENY_SIBLING_3")))
 
-;; 7. Prevent provider CLIs from modifying, unlinking, or replacing the files
+;; 7. The programs that the app runs for connections, and the keys of the
+;;    connections and of linked AIs, belong to no agent.
+(deny file-read* file-read-data file-read-metadata file-read-xattr
+  (subpath (param "PROGRAMS_DIR"))
+  (subpath (string-append (param "APP_DATA_DIR") "/connections"))
+  (subpath (string-append (param "APP_DATA_DIR") "/linked")))
+(deny file-write*
+  (subpath (param "PROGRAMS_DIR"))
+  (subpath (string-append (param "APP_DATA_DIR") "/connections"))
+  (subpath (string-append (param "APP_DATA_DIR") "/linked")))
+
+;; 8. Prevent provider CLIs from modifying, unlinking, or replacing the files
 ;;    that limit them (last-match-wins).
 (deny file-write*
   (literal (string-append (param "PROVIDER_WRITE_DIR") "/config.toml"))
   (literal (string-append (param "PROVIDER_WRITE_DIR") "/environments.toml"))
   (literal (string-append (param "PROVIDER_WRITE_DIR") "/access/config.toml"))
   (literal (string-append (param "PROVIDER_WRITE_DIR") "/access/guard.cjs"))
+  (literal (string-append (param "PROVIDER_WRITE_DIR") "/tools/config.toml"))
+  (literal (string-append (param "PROVIDER_WRITE_DIR") "/tools/guard.cjs"))
   (require-all
     (subpath (param "PROVIDER_WRITE_DIR"))
-    (regex #"/ai-collab-(limits-[0-9a-f]+\.json|guard\.cjs)$"))
+    (regex #"/ai-collab-(limits-[0-9a-f]+\.json|guard(-tools)?\.cjs)$"))
   (require-all
     (subpath (param "SANDBOX_DIR"))
     (regex #"/antigravity-[0-9a-f]+(/\.agents(/.*)?)?$")))

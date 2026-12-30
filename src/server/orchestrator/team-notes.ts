@@ -1,15 +1,16 @@
 import { z } from 'zod';
 import { openQuestions } from '../../shared/plan-answers.js';
 import { ProviderIdSchema, type PlanDecision, type ProviderId, type TeamPlan } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 import { truncateHeadTail } from './context-budget.js';
-import { PROVIDER_DISPLAY_NAMES } from './prompts.js';
 import type { TeamSection } from './teamwork.js';
 import {
   findLooseObjects,
   findTrailerBlocks,
   normalizeTrailer,
   removeSpans,
+  type AgentAliases,
   type LooseObject,
 } from './trailer-json.js';
 
@@ -38,7 +39,7 @@ function isEmpty(notes: TeamNotes): boolean {
  * Notes whose tag was forgotten. All their fields are optional, so they have to be the last thing in
  * the section, with at least two of the fields and no others. Other JSON is part of the work.
  */
-function notesWithoutTag(text: string): LooseObject | null {
+function notesWithoutTag(text: string, aliases?: AgentAliases, writer?: ProviderId): LooseObject | null {
   if (!/[}`~]\s*$/.test(text)) return null;
   const last = findLooseObjects(text).at(-1);
   if (!last || last.end < text.trimEnd().length) return null;
@@ -50,22 +51,26 @@ function notesWithoutTag(text: string): LooseObject | null {
   // Agents name each other as people do. A question that cannot be read stays where the others see it.
   const asked = question && typeof question === 'object' ? (question as { question?: unknown }).question : question;
   const isAsked = typeof asked === 'string' ? asked.trim() !== '' : asked != null;
-  return !isAsked || readNotes(last)?.question ? last : null;
+  return !isAsked || readNotes(last, aliases, writer)?.question ? last : null;
 }
 
-const readNotes = (block: { value: Record<string, unknown> }): TeamNotes | null =>
-  normalizeTrailer(block.value, TeamNotesSchema, { deriveMissing: true });
+const readNotes = (block: { value: Record<string, unknown> }, aliases?: AgentAliases, writer?: ProviderId): TeamNotes | null =>
+  normalizeTrailer(block.value, TeamNotesSchema, { deriveMissing: true, aliases, writer });
 
-/** Takes the notes off the end of a section. */
-export function extractTeamNotes(text: string): { cleanText: string; notes: TeamNotes | null } {
+/** Takes the notes of `writer` off the end of a section. `aliases`: what the linked AIs of the run are called. */
+export function extractTeamNotes(
+  text: string,
+  aliases?: AgentAliases,
+  writer?: ProviderId,
+): { cleanText: string; notes: TeamNotes | null } {
   const blocks = findTrailerBlocks(text);
   const cleanText = removeSpans(text, blocks);
   for (const block of blocks.filter((b) => b.tag === TEAM_NOTES_TAG).reverse()) {
-    const notes = block.value && normalizeTrailer(block.value, TeamNotesSchema, { deriveMissing: true });
+    const notes = block.value && readNotes({ value: block.value }, aliases, writer);
     if (notes) return { cleanText, notes: isEmpty(notes) ? null : notes };
   }
-  const untagged = notesWithoutTag(cleanText);
-  const notes = untagged && readNotes(untagged);
+  const untagged = notesWithoutTag(cleanText, aliases, writer);
+  const notes = untagged && readNotes(untagged, aliases, writer);
   if (untagged && notes) return { cleanText: removeSpans(cleanText, [untagged]), notes: isEmpty(notes) ? null : notes };
   return { cleanText, notes: null };
 }
@@ -115,7 +120,7 @@ export function listQuestions(
     .map((q, i) => {
       const item = sectionBehind(q, sections)?.item;
       const about = item ? `, about ${item.subtaskId} "${item.title}"` : '';
-      return `q${i + 1} (${PROVIDER_DISPLAY_NAMES[q.from]}${about}): ${indented(q.question)}`;
+      return `q${i + 1} (${agentName(q.from)}${about}): ${indented(q.question)}`;
     })
     .join('\n');
 }
@@ -145,7 +150,7 @@ export function formatTeamNotes(
     entries.length > 0 ? [`${title}:\n${entries.map((entry) => `- ${indented(entry)}`).join('\n')}`] : [];
   const blocks = sections.flatMap(({ item, notes }) => {
     const lines = [...list('Decided', notes?.decisions ?? []), ...list('Assumed', notes?.assumptions ?? [])];
-    const heading = `${item.subtaskId} "${item.title}" (${PROVIDER_DISPLAY_NAMES[item.owner]})`;
+    const heading = `${item.subtaskId} "${item.title}" (${agentName(item.owner)})`;
     return lines.length > 0 ? [[heading, ...lines].join('\n')] : [];
   });
   const isPut = (section: TeamSection) => questions.some((q) => sectionBehind(q, sections) === section);
@@ -157,8 +162,8 @@ export function formatTeamNotes(
   const exchange = [...questions, ...open].map((q) => {
     const answer = q.answer ? truncateHeadTail(q.answer, MAX_ANSWER_CHARS) : '(no answer)';
     return (
-      `${PROVIDER_DISPLAY_NAMES[q.from]} asked ${PROVIDER_DISPLAY_NAMES[q.to]}: ${indented(q.question)}\n` +
-      `${PROVIDER_DISPLAY_NAMES[q.to]}: ${indented(answer)}`
+      `${agentName(q.from)} asked ${agentName(q.to)}: ${indented(q.question)}\n` +
+      `${agentName(q.to)}: ${indented(answer)}`
     );
   });
   return [...blocks, ...exchange].join('\n\n');

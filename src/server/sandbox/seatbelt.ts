@@ -5,8 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
-import type { ProviderId } from '../../shared/types.js';
+import type { BuiltInId, ProviderId } from '../../shared/types.js';
 import { copiesDirFor } from '../changes/copies-dir.js';
+import { programsDirFor } from '../connections/programs-dir.js';
 
 export const SEATBELT_MODES = ['strict', 'auto', 'off'] as const;
 export type SeatbeltMode = (typeof SEATBELT_MODES)[number];
@@ -21,7 +22,7 @@ export interface WrapWithSeatbeltOptions {
   mode: SeatbeltMode;
   binary: string;
   argv: string[];
-  provider: ProviderId;
+  provider: BuiltInId;
   sandboxDir: string;
   appDataDir: string;
   /** The isolated homes of Grok and ChatGPT when they live outside `appDataDir`. */
@@ -72,6 +73,8 @@ export interface SeatbeltParams extends Record<(typeof PARENT_NAMES)[number], st
   REPO_DIR: string;
   /** Copies of project folders, one per run. A turn may read at most its own, as PROJECT_DIR. */
   COPIES_DIR: string;
+  /** Programs that the app starts for connections. No agent opens them. */
+  PROGRAMS_DIR: string;
   PROJECT_DIR: string;
   /** The folder around the project, whose other contents are closed. */
   PROJECT_PARENT_DIR: string;
@@ -249,9 +252,9 @@ export function ensureExternalSandboxDir(dirPath: string): string {
 const LEFTOVER_MS = 24 * 60 * 60 * 1000;
 
 /** Removes files and folders that a turn left behind because the server stopped in the middle of it. */
-export function removeLeftovers(sandboxDir: string, prefix: string): void {
+export function removeLeftovers(sandboxDir: string, named: string | RegExp): void {
   for (const name of fs.readdirSync(sandboxDir)) {
-    if (!name.startsWith(prefix)) continue;
+    if (!(typeof named === 'string' ? name.startsWith(named) : named.test(name))) continue;
     const target = path.join(sandboxDir, name);
     const stat = fs.lstatSync(target, { throwIfNoEntry: false });
     if (stat && Date.now() - stat.mtimeMs > LEFTOVER_MS) fs.rmSync(target, { recursive: true, force: true });
@@ -350,7 +353,7 @@ export async function probeSeatbelt(
 }
 
 function resolveSiblingDenyDirs(
-  provider: ProviderId,
+  provider: BuiltInId,
   realAppDataDir: string,
   grokDir: string,
   codexDir: string,
@@ -370,7 +373,7 @@ function resolveSiblingDenyDirs(
   }
 }
 
-function defaultProviderAuthDir(provider: ProviderId, realHomeDir: string, grokDir: string): string {
+function defaultProviderAuthDir(provider: BuiltInId, realHomeDir: string, grokDir: string): string {
   switch (provider) {
     case 'claude':
       return canonicalizePath(path.join(realHomeDir, '.claude'));
@@ -385,7 +388,7 @@ function defaultProviderAuthDir(provider: ProviderId, realHomeDir: string, grokD
 
 /** What a CLI keeps in the home folder besides its login folder. */
 function extraProviderPaths(
-  provider: ProviderId,
+  provider: BuiltInId,
   realHomeDir: string,
 ): { stateDir?: string; readDir?: string } {
   switch (provider) {
@@ -524,7 +527,7 @@ export function ensureIsolatedProviderDir(dirPath: string, provider: ProviderId)
  * Builds canonicalized Seatbelt `-D` parameter values for a given provider.
  */
 export function buildSeatbeltParams(opts: {
-  provider: ProviderId;
+  provider: BuiltInId;
   sandboxDir: string;
   appDataDir: string;
   grokHomeDir?: string;
@@ -596,6 +599,7 @@ export function buildSeatbeltParams(opts: {
     APP_DATA_DIR: realAppDataDir,
     REPO_DIR: realRepoDir,
     COPIES_DIR: assertSafeParamValue('COPIES_DIR', canonicalizePath(copiesDirFor(realSandboxDir))),
+    PROGRAMS_DIR: assertSafeParamValue('PROGRAMS_DIR', canonicalizePath(programsDirFor(realSandboxDir))),
     ...projectParams(opts, realHomeDir, realSandboxDir),
     DENY_SIBLING_1: assertSafeParamValue('DENY_SIBLING_1', sibling1),
     DENY_SIBLING_2: assertSafeParamValue('DENY_SIBLING_2', sibling2),

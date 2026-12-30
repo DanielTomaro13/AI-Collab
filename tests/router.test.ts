@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ERROR_CODES } from '../src/shared/errors.js';
-import type { ProviderHealth, ProviderId, RouteDecision, ThreadRecord } from '../src/shared/types.js';
+import type { BuiltInId, ProviderHealth, ProviderId, RouteDecision, ThreadRecord } from '../src/shared/types.js';
 import { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { startServer, type RunningServer } from '../src/server/index.js';
 import {
@@ -466,7 +466,7 @@ describe('pictures', () => {
   });
 
   const GROK_CLAUDE: ProviderId[] = ['grok', 'claude'];
-  const EVERYONE: ProviderId[] = ['grok', 'claude', 'antigravity'];
+  const EVERYONE: BuiltInId[] = ['grok', 'claude', 'antigravity'];
 
   it.each<{
     what: string;

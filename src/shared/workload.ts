@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   ProviderIdSchema,
+  type AgentMap,
   type MessageKind,
   type MessageRecord,
   type ProviderId,
@@ -45,6 +46,27 @@ export function workStart(message: Place & Pick<MessageRecord, 'createdAt'>): nu
 /** Words with a letter or a digit in them, so the signs of Markdown do not count. */
 export function countWords(text: string): number {
   return text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+}
+
+/** A step in a connection, as far as the owner was asked about it. Without `untilAt` nobody was. */
+export interface AskedOwner {
+  askedAt: number;
+  untilAt?: number | null;
+  decidedAt?: number | null;
+  endedAt?: number | null;
+}
+
+/** How long the owner was waited for, with questions at the same time counted once. */
+export function waitedMs(calls: readonly AskedOwner[], now: number): number {
+  let until = 0;
+  let sum = 0;
+  const asked = calls.filter((call) => (call.untilAt ?? null) !== null).sort((a, b) => a.askedAt - b.askedAt);
+  for (const { askedAt, decidedAt, endedAt } of asked) {
+    const end = decidedAt ?? endedAt ?? now;
+    sum += Math.max(0, end - Math.max(askedAt, until));
+    until = Math.max(until, end);
+  }
+  return sum;
 }
 
 export interface WorkSpan {
@@ -102,6 +124,8 @@ export interface AgentWork {
   outputTokens: number;
   toolUses: number;
   byKind: Partial<Record<WorkKind, { steps: number; workingMs: number }>>;
+  /** How much it should do. Only with a linked AI: `shares` stays a list of the four, as older apps know it. */
+  share?: WorkShare;
 }
 
 /** One thing an agent is doing now or will do next in a run that is still going. */
@@ -113,6 +137,10 @@ export interface ActiveStep {
   /** `queued`: it could start, but waits for a free place because too many agents are at work. */
   state: 'working' | 'queued' | 'waiting';
   startedAt: number | null;
+  /** While it works: it can only go on after a yes of the owner to a step in a connection. */
+  waitsForYes?: boolean;
+  /** How much of the time since `startedAt` it waited for a yes. That is no work. */
+  waitedMs?: number;
   messageId: string | null;
   /** Set for a part of a team plan: this is what can be handed to another agent. */
   workItemId: string | null;
@@ -132,6 +160,8 @@ export interface ActiveRun {
   status: RunStatus;
   startedAt: number;
   steps: ActiveStep[];
+  /** Steps of linked AIs and those that wait for one. In a list of their own because older apps know only the four. */
+  linkedSteps?: ActiveStep[];
 }
 
 /**
@@ -154,9 +184,11 @@ export interface WorkloadOverview {
   now: ActiveRun[];
   /** Every agent the app knows, in their usual order, also those that did nothing. */
   agents: AgentWork[];
+  /** Linked AIs, in a list of their own because older apps know only the four. */
+  linked?: AgentWork[];
   /** Working time per day, oldest first, for days in the server's time zone. Empty for one conversation. */
-  days: Array<{ day: string; workingMs: Partial<Record<ProviderId, number>> }>;
-  shares: Record<ProviderId, WorkShare>;
+  days: Array<{ day: string; workingMs: AgentMap<number> }>;
+  shares: AgentMap<WorkShare>;
 }
 
 /** Body of `PUT /api/workload/share/:provider`. */

@@ -1,5 +1,5 @@
 import type { MessageRecord, ProviderId, RunRoundRecord } from '../../shared/types.js';
-import { AGENT_META } from './format.js';
+import { agentName } from '../../shared/wording.js';
 import { namePeers } from './readable.js';
 
 /**
@@ -37,7 +37,7 @@ export function withPeerNames(
     if (m.kind !== 'critique') return m;
     const names: Record<string, string> = {};
     for (const [label, id] of Object.entries(readPeers(m, messages, rounds))) {
-      names[label] = AGENT_META[id]?.name ?? id;
+      names[label] = agentName(id);
     }
     const key = JSON.stringify(names);
     const known = namedCopies.get(m);

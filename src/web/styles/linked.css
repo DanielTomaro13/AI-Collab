@@ -1,0 +1,169 @@
+/* AIs that the owner linked. Beside their name stands their mark, and below it where they answer. */
+.agent-chip.linked {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  border-radius: var(--radius-lg);
+  text-align: left;
+}
+
+.agent-picker-row:has(.agent-chip.linked) .agent-chip:disabled {
+  opacity: 0.6;
+}
+
+.agent-chip.is-out {
+  opacity: 1;
+  border-style: dashed;
+  color: var(--text-secondary);
+}
+
+.agent-chip.is-out .agent-mark {
+  filter: grayscale(1);
+}
+
+.agent-chip-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.agent-chip-name {
+  overflow-wrap: anywhere;
+}
+
+.agent-chip-line {
+  font-size: calc(12 * var(--px));
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.picker-hint {
+  padding: 4px 4px 0;
+  font-size: calc(12 * var(--px));
+  color: var(--text-secondary);
+}
+
+.before-sending {
+  margin: 0;
+  padding: 8px 12px 0;
+  font-size: calc(13 * var(--px));
+  line-height: 1.35;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.linked-ai-line {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.linked-ais-foot code {
+  white-space: nowrap;
+}
+
+.linked-ais-foot {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.answer-missed {
+  margin: 8px 0 0;
+  font-size: calc(13 * var(--px));
+  color: var(--text-secondary);
+}
+
+.model-tag {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 599px) {
+  .agent-picker-row:has(.agent-chip.linked) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+}
+
+/* With many of them the conversation and the message box still have to fit. */
+.agent-picker-row:has(.agent-chip.linked) {
+  max-height: 24dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.use-another-ai p {
+  margin: 0 0 8px;
+}
+
+.settings-card .command-line,
+.attachment-warning .command-line {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+/* A long name wraps beside its mark. */
+:is(.message-card-identity, .work-amount-head, .work-share-head) > .agent-mark[class*='agent-own'] + .agent-name-tag {
+  max-width: calc(100% - 32px);
+  overflow-wrap: anywhere;
+}
+
+/* These break only where a name is longer than the line. */
+:is(.usage-provider-head, .card-heading) > .agent-mark[class*='agent-own'] + *,
+.team-agent-row-head:has(> .agent-mark[class*='agent-own']) .agent-name-tag {
+  max-width: calc(100vw - 140px);
+  overflow-wrap: break-word;
+}
+
+.usage-provider-head > .agent-mark[class*='agent-own'] + * {
+  max-width: 60%;
+}
+
+/* So do they inside of other words. */
+:is(.option-card-desc, .attachment-warning, .role-pill, .transport-tag, .work-readout, .work-sentence) {
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.schedule-who bdi,
+.work-legend li[data-agent^='own-'] {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* A button with a long name stays inside of its row. */
+:is(.turn-followups, .ask-instead) :is(.pill-btn, .btn-primary) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.ask-instead .btn-primary {
+  padding-block: 4px;
+  line-height: 1.25;
+}
+
+.access-agent-list > li:has(> .agent-mark[class*='agent-own']) {
+  grid-template-columns: auto minmax(84px, 2fr) minmax(0, 3fr);
+  overflow-wrap: anywhere;
+}
+
+.attachment-warning .command-line + .command-line {
+  margin-top: 8px;
+}
+
+.asking-costs {
+  display: block;
+  margin-top: 8px;
+}
+
+/* The place goes below a long name. */
+.readiness-pill.linked {
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 2px;
+}
+
+.readiness-pill.linked bdi {
+  max-width: calc(100% - 26px);
+  overflow-wrap: anywhere;
+}

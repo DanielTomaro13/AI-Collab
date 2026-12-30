@@ -1,6 +1,25 @@
-import { PROVIDER_IDS, type ProviderId } from './types.js';
+import { PROVIDER_IDS, isAgentId, type LinkedId, type ProviderId } from './types.js';
 
 const MENTION_REGEX = /(?:^|(?<=[\s([{"']))@(antigravity|claude|grok|codex|chatgpt|all)\b/gi;
+
+/** What calls a linked AI, also one that is off or was removed: then the owner hears that, and nobody else answers. */
+export interface LinkedMention {
+  id: LinkedId;
+  /** Lower case letters, digits and dashes. Where it stands twice, the first one counts. */
+  short: string;
+}
+
+/** `study` and not the beginning of `study-room`. The longest comes first. */
+const shortsOf = (linked: readonly LinkedMention[]): string =>
+  `(?:${linked
+    .map(({ short }) => short)
+    .sort((a, b) => b.length - a.length)
+    .join('|')})(?![\\p{L}\\p{N}_]|-[\\p{L}\\p{N}])`;
+
+const expressionFor = (linked: readonly LinkedMention[]): RegExp =>
+  linked.length === 0
+    ? MENTION_REGEX
+    : new RegExp(`(?:^|(?<=[\\s([{"']))@(${shortsOf(linked)}|(?:antigravity|claude|grok|codex|chatgpt|all)\\b)`, 'giu');
 
 /** The same text and length, with fenced code blocks and inline code spans left empty. */
 const blankOutCode = (input: string) =>
@@ -18,19 +37,17 @@ export interface ParsedMentions {
 
 /**
  * Parses @antigravity, @claude, @grok, @codex (or @chatgpt), and @all mentions strictly outside
- * fenced code blocks (``` ... ```), inline code (`...`), and email addresses.
+ * fenced code blocks (``` ... ```), inline code (`...`), and email addresses. Linked AIs are called by their short
+ * name. `@all` gives the four here; whoever asks adds the linked ones that are ready.
  */
-export function parseMentions(input: string): ParsedMentions {
+export function parseMentions(input: string, linked: readonly LinkedMention[] = []): ParsedMentions {
   const stripped = blankOutCode(input);
 
   const found: ProviderId[] = [];
   const rawMentions: string[] = [];
   let hadAll = false;
 
-  let match: RegExpExecArray | null;
-  MENTION_REGEX.lastIndex = 0;
-
-  while ((match = MENTION_REGEX.exec(stripped)) !== null) {
+  for (const match of stripped.matchAll(expressionFor(linked))) {
     const written = (match[1] ?? '').toLowerCase();
     const token = written === 'chatgpt' ? 'codex' : written;
     rawMentions.push(`@${token}`);
@@ -39,9 +56,10 @@ export function parseMentions(input: string): ParsedMentions {
       for (const id of PROVIDER_IDS) {
         if (!found.includes(id)) found.push(id);
       }
-    } else if ((PROVIDER_IDS as readonly string[]).includes(token)) {
-      const id = token as ProviderId;
-      if (!found.includes(id)) found.push(id);
+    } else {
+      const id = linked.find(({ short }) => short === token)?.id ?? token;
+      // The expression also takes letters that only look like the ones of a name.
+      if (isAgentId(id) && !found.includes(id)) found.push(id);
     }
   }
 
@@ -53,19 +71,25 @@ export function parseMentions(input: string): ParsedMentions {
 }
 
 /** “@claude and @grok: ”, but not the “@claude” of “@claude's list”, which belongs to the sentence. */
-const NAMED = String.raw`@(?:antigravity|claude|grok|codex|chatgpt|all)\b(?!['’])`;
-const NAMED_FIRST = new RegExp(String.raw`^\s*(?:${NAMED}[\s,:]*(?:(?:and|&)\s+(?=${NAMED}))?)*`, 'i');
+function namedFirst(linked: readonly LinkedMention[]): RegExp {
+  const four = String.raw`(?:antigravity|claude|grok|codex|chatgpt|all)\b`;
+  const named = `@${linked.length === 0 ? four : `(?:${shortsOf(linked)}|${four})`}(?!['’])`;
+  return new RegExp(String.raw`^\s*(?:${named}[\s,:]*(?:(?:and|&)\s+(?=${named}))?)*`, linked.length === 0 ? 'i' : 'iu');
+}
 
 /** Whom a question begins with, and the question without that. “@all” means nobody in particular. */
-export function splitMentions(input: string): { agents: ProviderId[]; words: string } {
-  const [start] = NAMED_FIRST.exec(input)!;
-  const { mentionedAgents, hadAll } = parseMentions(start);
+export function splitMentions(
+  input: string,
+  linked: readonly LinkedMention[] = [],
+): { agents: ProviderId[]; words: string } {
+  const [start] = namedFirst(linked).exec(input)!;
+  const { mentionedAgents, hadAll } = parseMentions(start, linked);
   return { agents: hadAll ? [] : (mentionedAgents ?? []), words: input.slice(start.length) };
 }
 
 /** The same text for another agent: the first mention becomes `name`, the others go away. */
-export function mentionInstead(input: string, name: string): string {
-  const [first, ...others] = [...blankOutCode(input).matchAll(MENTION_REGEX)];
+export function mentionInstead(input: string, name: string, linked: readonly LinkedMention[] = []): string {
+  const [first, ...others] = [...blankOutCode(input).matchAll(expressionFor(linked))];
   if (!first) return input;
   let text = input;
   for (const { index, 0: token } of others.reverse()) {

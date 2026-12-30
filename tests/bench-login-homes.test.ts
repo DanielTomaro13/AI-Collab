@@ -8,7 +8,7 @@ import { CodexCliAdapter } from '../src/server/adapters/codex.js';
 import { GrokCliAdapter } from '../src/server/adapters/grok.js';
 import { loadConfig } from '../src/server/config.js';
 import { buildSeatbeltParams, wrapWithSeatbelt } from '../src/server/sandbox/seatbelt.js';
-import type { AdapterTurnRequest, ProviderId } from '../src/shared/types.js';
+import type { AdapterTurnRequest, BuiltInId } from '../src/shared/types.js';
 
 vi.mock('../src/server/sandbox/seatbelt.js', async (importOriginal) => {
   const original = await importOriginal<typeof import('../src/server/sandbox/seatbelt.js')>();
@@ -74,7 +74,7 @@ describe.each(HOMES)('$setting', ({ id, setting, key, bin, variable }) => {
   it('keeps the configured folder closed to the other providers', () => {
     const home = path.join(base, 'shared', id);
     const { paths } = config({ [setting]: home });
-    const params = (provider: ProviderId, providerWriteDir: string) =>
+    const params = (provider: BuiltInId, providerWriteDir: string) =>
       buildSeatbeltParams({
         provider,
         providerWriteDir,
@@ -86,10 +86,10 @@ describe.each(HOMES)('$setting', ({ id, setting, key, bin, variable }) => {
         homeDir: path.join(base, 'home'),
         ...(provider === 'codex' ? { providerAuthDir: providerWriteDir } : {}),
       });
-    const homes: Record<ProviderId, string> = {
+    const homes: Record<BuiltInId, string> = {
       claude: paths.claudeHomeDir, antigravity: paths.antigravityHomeDir, grok: paths.grokHomeDir, codex: paths.codexHomeDir,
     };
-    for (const [provider, own] of Object.entries(homes) as Array<[ProviderId, string]>) {
+    for (const [provider, own] of Object.entries(homes) as Array<[BuiltInId, string]>) {
       const { DENY_SIBLING_1, DENY_SIBLING_2, DENY_SIBLING_3, PROVIDER_AUTH_DIR } = params(provider, own);
       const closed = [DENY_SIBLING_1, DENY_SIBLING_2, DENY_SIBLING_3];
       expect(closed.sort(), provider).toEqual(Object.values(homes).filter((dir) => dir !== own).sort());
@@ -119,9 +119,11 @@ describe.each(HOMES)('$setting', ({ id, setting, key, bin, variable }) => {
         runId: 'run', threadId: 'thread', provider, systemPrompt: '', prompt: 'Hello', quality: 'fast', signal: new AbortController().signal,
       } as AdapterTurnRequest;
       for await (const event of adapter.streamTurn(request)) void event;
-      expect(vi.mocked(wrapWithSeatbelt).mock.calls.map(([options]) => options), provider).toEqual([
-        expect.objectContaining({ provider, [key]: home }),
-      ]);
+      // This program says nothing, and Antigravity is started once more then.
+      const starts = provider === 'antigravity' ? 2 : 1;
+      expect(vi.mocked(wrapWithSeatbelt).mock.calls.map(([options]) => options), provider).toEqual(
+        Array.from({ length: starts }, () => expect.objectContaining({ provider, [key]: home })),
+      );
     }
   });
 });

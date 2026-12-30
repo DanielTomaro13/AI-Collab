@@ -1,18 +1,21 @@
 import { useState, type PointerEvent } from 'react';
-import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
+import { entriesOf, inOrder, valuesOf, type ProviderId } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import type { WorkloadOverview } from '../../shared/workload.js';
-import { AGENT_META } from '../lib/format.js';
+import { agentKey } from '../lib/format.js';
 import { cssVars, dayAxis, formatDay, formatSpan, keepUnits } from '../lib/work.js';
 import { ChevronIcon } from './Icons.js';
 
 type Day = WorkloadOverview['days'][number];
 
-const totalOf = (day: Day) => Object.values(day.workingMs).reduce((n, ms) => n + ms, 0);
+const totalOf = (day: Day) => valuesOf(day.workingMs).reduce((n, ms) => n + ms, 0);
+
+/** Who worked on these days. */
+const agentsIn = (days: Day[]): ProviderId[] =>
+  inOrder(days.flatMap((day) => entriesOf(day.workingMs).filter(([, ms]) => ms > 0).map(([id]) => id)));
 
 function describeDay(day: Day): string {
-  const parts = PROVIDER_IDS.filter((id) => day.workingMs[id]).map(
-    (id) => `${AGENT_META[id].name} ${formatSpan(day.workingMs[id]!)}`,
-  );
+  const parts = agentsIn([day]).map((id) => `${agentName(id)} ${formatSpan(day.workingMs[id]!)}`);
   return parts.length > 0 ? parts.join(', ') : 'Nobody worked';
 }
 
@@ -25,7 +28,7 @@ export function WorkDays({ days }: { days: Day[] }) {
   const day = days[at]!;
   const lines = dayAxis(longest);
   const top = lines.at(-1)!;
-  const agents = PROVIDER_IDS.filter((id) => days.some((d) => d.workingMs[id]));
+  const agents = agentsIn(days);
 
   const pick = (e: PointerEvent<HTMLElement>) => {
     const { left, width } = e.currentTarget.getBoundingClientRect();
@@ -75,7 +78,7 @@ export function WorkDays({ days }: { days: Day[] }) {
                     <span
                       key={id}
                       className="work-day-piece"
-                      data-agent={id}
+                      data-agent={agentKey(id)}
                       style={cssVars({ share: d.workingMs[id]! })}
                     />
                   ))}
@@ -117,9 +120,9 @@ function Legend({ agents }: { agents: ProviderId[] }) {
   return (
     <ul className="work-legend" aria-hidden="true">
       {agents.map((id) => (
-        <li key={id} data-agent={id}>
+        <li key={id} data-agent={agentKey(id)}>
           <span className="work-swatch" />
-          {AGENT_META[id].name}
+          {agentName(id)}
         </li>
       ))}
     </ul>
@@ -135,7 +138,7 @@ function DayTable({ days, agents }: { days: Day[]; agents: ProviderId[] }) {
           <th scope="col">All</th>
           {agents.map((id) => (
             <th key={id} scope="col">
-              {AGENT_META[id].name}
+              {agentName(id)}
             </th>
           ))}
         </tr>

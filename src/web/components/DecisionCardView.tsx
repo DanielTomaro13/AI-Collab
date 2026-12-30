@@ -4,6 +4,7 @@ import { decisionEffect, type DecisionEffect } from '../../shared/decisions.js';
 import type { DecisionCard, DecisionOption, RunMode } from '../../shared/types.js';
 import type { DecisionProblem } from '../lib/decisions.js';
 import { CheckIcon } from './Icons.js';
+import { WithCode } from './WithCode.js';
 
 interface DecisionCardViewProps {
   messageId: string;
@@ -137,7 +138,9 @@ export function DecisionCardView({
 
       {problem && !resolvedId && (
         <div className="notice-box" role="alert">
-          <span>{problem.text}</span>
+          <span>
+            <WithCode text={problem.text} />
+          </span>
           {problem.fix && (
             <button type="button" className="pill-btn" onClick={problem.fix.run}>
               {problem.fix.label}

@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { acquirePidLock } from '../src/server/boot.js';
+import type { TurnGateway } from '../src/shared/connections.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
+import { PROVIDER_IDS, type AdapterEvent, type ProviderId } from '../src/shared/types.js';
 import { answerLines, answerOf, makeTempDir, only, prints, removeTempDirs, setupCli } from './adapters-harness.js';
 
 afterEach(() => {
@@ -84,6 +86,120 @@ describe('The paid API as a stand-in for a used-up plan', () => {
     expect(calls).toHaveLength(1);
     expect(answerOf(await turn())).toBe('Paid answer.');
     expect(calls).toHaveLength(2);
+  });
+});
+
+describe('Connections', () => {
+  const connectionsOf = ({ registry }: ReturnType<typeof setupCli>, provider: ProviderId = 'claude') => registry.getCapabilities(provider).connections;
+
+  it('are for programs that are new enough, and an unknown version is not', async () => {
+    for (const [version, wanted] of [['2.1.120 (Claude Code)', 'yes'], ['2.1.119 (Claude Code)', 'too_old'], ['no number', 'too_old']] as const) {
+      const cli = setupCli('claude', '', { version });
+      expect(connectionsOf(cli)).toBe('too_old');
+      await cli.registry.learnVersions(['claude']);
+      expect(connectionsOf(cli), version).toBe(wanted);
+    }
+  });
+
+  it('are open for each agent whose program was looked at, and for no agent without one', async () => {
+    for (const provider of PROVIDER_IDS) {
+      const cli = setupCli(provider, '', provider === 'antigravity' ? { version: '1.6.5' } : {});
+      await cli.registry.learnVersions([provider]);
+      expect(connectionsOf(cli, provider)).toBe('yes');
+    }
+    const cli = setupCli('claude', '', { env: { CLAUDE_BIN: path.join(makeTempDir(), 'missing') } });
+    await cli.registry.learnVersions(['claude']);
+    expect(connectionsOf(cli)).toBe('too_old');
+  });
+
+  it('say nothing about an agent that answers without a program', () => {
+    const { registry } = setupCli('claude', '', { env: { ANTHROPIC_API_KEY: 'placeholder-key', AI_COLLAB_DEFAULT_TRANSPORT: 'api' } });
+    expect(registry.getConfiguredTransport('claude')).toBe('api');
+    expect(registry.getCapabilities('claude').connections).toBeUndefined();
+  });
+
+  it('ask again after an update, and not when the version is known to be new enough', async () => {
+    const asked = path.join(makeTempDir(), 'asked');
+    const cli = setupCli('claude', '', { version: '2.1.100 (Claude Code)', registry: { healthCacheTtlMs: 0 } });
+    const { registry, config } = cli;
+    await registry.learnVersions(['claude']);
+    expect(connectionsOf(cli)).toBe('too_old');
+    const { bin } = config.providers.claude;
+    fs.writeFileSync(
+      bin,
+      fs.readFileSync(bin, 'utf8').replace("console.log(\"2.1.100 (Claude Code)\")", `fs.appendFileSync(${JSON.stringify(asked)}, 'x'); console.log("2.1.300 (Claude Code)")`),
+    );
+    for (let i = 0; i < 3; i += 1) await registry.learnVersions(['claude']);
+    expect(connectionsOf(cli)).toBe('yes');
+    expect(fs.readFileSync(asked, 'utf8')).toBe('x');
+  });
+
+  it('do not start a program that is too old each time somebody looks', async () => {
+    const asked = path.join(makeTempDir(), 'asked');
+    const cli = setupCli('claude', '', { version: '2.1.100 (Claude Code)' });
+    const { bin } = cli.config.providers.claude;
+    fs.writeFileSync(bin, fs.readFileSync(bin, 'utf8').replace("'--version') {", `$& fs.appendFileSync(${JSON.stringify(asked)}, 'x');`));
+    for (let i = 0; i < 3; i += 1) await cli.registry.learnVersions(['claude']);
+    expect(connectionsOf(cli)).toBe('too_old');
+    expect(fs.readFileSync(asked, 'utf8')).toBe('x');
+  });
+
+  it('do not keep a run waiting for a program that does not say its version', async () => {
+    const cli = setupCli('claude', '', { registry: { versionWaitMs: 100 } });
+    const { bin } = cli.config.providers.claude;
+    fs.writeFileSync(bin, `#!${process.execPath}\nsetTimeout(() => {}, 2500);`, { mode: 0o755 });
+    const startedAt = Date.now();
+    await cli.registry.learnVersions(['claude']);
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+    expect(connectionsOf(cli)).toBe('too_old');
+  });
+
+  describe('and the paid API', () => {
+    /** The program ends like this after `calls` calls of tools. */
+    function setup(calls: number, ends = USED_UP) {
+      const asked: string[] = [];
+      vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+        asked.push(init.body);
+        const events = [{ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Paid answer.' } }, { type: 'message_stop' }];
+        return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(''));
+      });
+      const cli = setupCli('claude', ends, { env: { ANTHROPIC_API_KEY: 'placeholder-key', AUTO_API_FALLBACK: 'true' } });
+      const gateway: TurnGateway = {
+        port: 1, key: 'k', tools: [{ given: 'notes_add', title: 'Add' }],
+        facts: { services: ['Notes'], mayAct: true, unattended: false, done: [] },
+        heldMs: () => 0, ownerMs: () => 0, wasAsked: () => true, used: () => calls > 0, close: () => {},
+      };
+      return { ...cli, gateway, asked };
+    }
+
+    it('it begins the answer anew only while no service was called', async () => {
+      const { turn, gateway, asked } = setup(0);
+      expect(answerOf(await turn({ gateway }))).toBe('Paid answer.');
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toContain('Correction: web search, project files and connected services are not available for this answer.');
+      expect(asked[0]).not.toContain('notes_add');
+    });
+
+    it('it does not begin the answer anew after a call', async () => {
+      const { turn, gateway, asked } = setup(1);
+      expect(only(await turn({ gateway }), 'error')).toMatchObject([{ code: ERROR_CODES.CLI_SUBSCRIPTION_CAP }]);
+      expect(asked).toEqual([]);
+    });
+
+    it.each([[0, 1], [1, 0]])('after %i calls and a sign-in that ended, it is asked %i times', async (calls, times) => {
+      const signedOut = prints([
+        { type: 'assistant', error: 'authentication_failed', message: { role: 'assistant', content: [{ type: 'text', text: 'Not logged in. Please run /login' }] } },
+      ]);
+      const { registry, turn, gateway, asked } = setup(calls, `${signedOut}process.exitCode = 1;`);
+      expect(only(await turn({ gateway }), 'error')).toMatchObject([{ code: ERROR_CODES.CLI_AUTH_EXPIRED }]);
+      expect(asked).toEqual([]);
+      // The owner asks once more, which also tries out whether the sign-in is back.
+      const request = { runId: 'run', threadId: 'thread', provider: 'claude' as const, systemPrompt: '', prompt: 'hello', quality: 'fast' as const, signal: new AbortController().signal, gateway };
+      const events: AdapterEvent[] = [];
+      for await (const event of registry.streamTurn({ request, userInitiated: true })) events.push(event);
+      expect(asked).toHaveLength(times);
+      expect(only(events, 'error')).toHaveLength(1 - times);
+    });
   });
 });
 

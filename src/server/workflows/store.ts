@@ -1,10 +1,11 @@
 import type { LibraryCode } from '../../shared/library-words.js';
 import type { AttachmentRecord } from '../../shared/types.js';
-import type { Seat, WorkflowPlan, WorkflowProblem, WorkflowState } from '../../shared/workflows.js';
+import type { Seat, WorkflowProblem, WorkflowState } from '../../shared/workflows.js';
 import type { DbClient } from '../db/client.js';
+import type { PlanToKeep } from './types.js';
 
 /** What was sent along with the question, until its first run has it. */
-export type StoredPlan = WorkflowPlan & { files?: { attachments: AttachmentRecord[]; notices: string[] } };
+export type StoredPlan = PlanToKeep & { files?: { attachments: AttachmentRecord[]; notices: string[] } };
 
 /** One workflow of a conversation. */
 export interface Work {

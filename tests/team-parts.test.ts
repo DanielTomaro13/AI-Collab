@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { steerByUsage, type AgentReadings } from '../src/server/orchestrator/lead.js';
 import { moveExtraParts } from '../src/server/orchestrator/teamwork.js';
-import type { ProviderId, RouteDecision, TeamPlan } from '../src/shared/types.js';
+import { entriesOf, type ProviderId, type RouteDecision, type TeamPlan } from '../src/shared/types.js';
 import type { WorkShare } from '../src/shared/workload.js';
 import { describeMissing } from '../src/web/lib/missing.js';
 import { bootEngine, closeAll, fenced, teamPlan } from './engine-harness.js';
@@ -269,7 +269,7 @@ describe('a plan that gives the work to one agent', () => {
 
 describe('how much each agent should do', () => {
   const setShares = (t: Engine, shares: Partial<Record<ProviderId, WorkShare>>) => {
-    for (const [id, share] of Object.entries(shares)) t.server.repo.setWorkShare(id as ProviderId, share);
+    for (const [id, share] of entriesOf(shares)) t.server.repo.setWorkShare(id, share);
   };
   const reasonOf = (t: Engine, runId: string) =>
     (t.events(runId, 'run.routed')[0]!.payload.routeDecision as RouteDecision).reason;

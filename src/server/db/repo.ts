@@ -3,8 +3,10 @@ import path from 'node:path';
 import type { SQLInputValue } from 'node:sqlite';
 import {
   CouncilConfigSchema,
+  isBuiltIn,
   PlanCheckSchema,
   SynthesisVerdictSchema,
+  type AgentMap,
   type AttachmentRecord,
   type CircuitState,
   type CouncilConfig,
@@ -31,6 +33,7 @@ import {
 } from '../../shared/types.js';
 import {
   DEFAULT_ACCESS_LIMITS,
+  NO_ACCESS,
   type AgentAccess,
   type Citation,
   type ToolActivity,
@@ -38,6 +41,7 @@ import {
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { ProviderUsage, UsageWindow } from '../../shared/usage.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
+import type { YesKey } from '../connections/types.js';
 import type { DbClient } from './client.js';
 import { readThreadTeam } from './saved-teams.js';
 
@@ -370,6 +374,7 @@ interface ThreadRow {
   workspace_id: string | null;
   web_access: number;
   change_files: number;
+  connections_json: string | null;
   plan_check: string;
   team_json: string | null;
   created_at: number;
@@ -383,6 +388,7 @@ interface ThreadSummaryQueryRow extends ThreadRow {
   unread_count: number;
   message_count: number;
   changed_files: number;
+  waiting_calls: number;
   latest_synthesis_verdict: string | null;
 }
 
@@ -576,7 +582,7 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
-function getUtcDayString(date: Date = new Date()): string {
+export function getUtcDayString(date: Date = new Date()): string {
   return date.toISOString().slice(0, 10);
 }
 
@@ -602,6 +608,7 @@ function mapProfile(row: ProfileRow): ProfileRecord {
 function mapThread(row: ThreadRow): ThreadRecord {
   const councilRaw = safeJsonParse<unknown>(row.council_config, {});
   const councilParsed = CouncilConfigSchema.safeParse(councilRaw);
+  const connections = Object.keys(safeJsonParse<object>(row.connections_json, {})).sort();
   return {
     id: row.id,
     title: row.title,
@@ -620,6 +627,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
     workspaceId: row.workspace_id,
     webAccess: row.web_access === 1,
     changeFiles: row.change_files === 1,
+    ...(connections.length > 0 ? { connections } : {}),
     planCheck: PlanCheckSchema.catch('deep').parse(row.plan_check),
     team: readThreadTeam(row.team_json),
     createdAt: row.created_at,
@@ -814,8 +822,9 @@ function mapPushSubscription(row: PushSubscriptionRow): PushSubscriptionRecord {
 }
 
 /** Events that do not make a conversation unread. */
-const NOT_NEWS = `'message.delta', 'message.thinking', 'message.activity', 'message.place',
-  'thread.updated', 'waiting.updated', 'changes.updated', 'workflow.updated', 'schedule.updated'`;
+const NOT_NEWS = `'message.delta', 'message.thinking', 'message.activity', 'message.place', 'message.stage',
+  'thread.updated', 'waiting.updated', 'changes.updated', 'tools.updated', 'workflow.updated',
+  'schedule.updated'`;
 
 // =============================================================================
 // Repository Implementation
@@ -1056,6 +1065,9 @@ export class Repository {
            WHERE s.thread_id = t.id AND s.status = 'open' AND f.left_out = 0
          ) AS changed_files,
          (
+           SELECT COUNT(*) FROM tool_calls c WHERE c.thread_id = t.id AND c.state = 'waiting'
+         ) AS waiting_calls,
+         (
            SELECT m.parsed_verdict_json FROM messages m
            WHERE m.thread_id = t.id
              AND m.kind = 'synthesis'
@@ -1076,6 +1088,7 @@ export class Repository {
       unreadCount: Number(row.unread_count ?? 0),
       hasPendingDecision: hasUnresolvedDecisionCard(row.latest_synthesis_verdict),
       changedFiles: Number(row.changed_files ?? 0),
+      ...(row.waiting_calls > 0 ? { waitingCalls: row.waiting_calls } : {}),
       messageCount: Number(row.message_count ?? 0),
     }));
 
@@ -2025,7 +2038,7 @@ export class Repository {
     );
     return row
       ? { web: row.web === 1, files: row.files === 1, changes: row.changes === 1 }
-      : { ...DEFAULT_ACCESS_LIMITS[provider] };
+      : { ...(isBuiltIn(provider) ? DEFAULT_ACCESS_LIMITS[provider] : NO_ACCESS) };
   }
 
   setAccessLimit(provider: ProviderId, limit: AgentAccess): void {
@@ -2165,17 +2178,21 @@ export class Repository {
   }
 
   /** Finished answers and their tokens per provider since a moment. */
-  getProviderTotals(sinceMs: number): Partial<Record<ProviderId, ProviderUsage['last7Days']>> {
+  getProviderTotals(sinceMs: number): AgentMap<ProviderUsage['last7Days']> {
     const rows = this.db.all<ProviderUsage['last7Days'] & { provider: ProviderId }>(
       `SELECT agent_id AS provider, COUNT(*) AS messages,
               COALESCE(SUM(input_tokens), 0) AS inputTokens,
-              COALESCE(SUM(output_tokens), 0) AS outputTokens
+              COALESCE(SUM(output_tokens), 0) AS outputTokens,
+              COALESCE(SUM(estimated_cost_usd), 0) AS costUsd
        FROM messages
        WHERE role = 'assistant' AND status = 'completed' AND agent_id IS NOT NULL AND created_at >= ?
        GROUP BY agent_id`,
       sinceMs,
     );
-    return Object.fromEntries(rows.map(({ provider, ...totals }) => [provider, totals]));
+    // What the programs of the four report is an estimate of something that the plan already pays.
+    return Object.fromEntries(
+      rows.map(({ provider, costUsd, ...totals }) => [provider, isBuiltIn(provider) ? totals : { ...totals, costUsd }]),
+    );
   }
 
   resolveDecisionCard(
@@ -2357,7 +2374,9 @@ export class Repository {
     return rows.map(mapThreadSummaryRecord);
   }
 
+  /** A server can say any number. One that is none or below 0 would switch the limits off, so it does not count. */
   addSpend(costUsd: number, dayUtc: string = getUtcDayString()): DailySpendRecord {
+    if (!Number.isFinite(costUsd) || costUsd < 0) return this.getDailySpend(dayUtc);
     return this.db.transaction(() => {
       const now = Date.now();
       this.db.run(
@@ -2380,6 +2399,12 @@ export class Repository {
         updatedAt: row?.updated_at ?? now,
       };
     });
+  }
+
+  /** Takes back a part of what `addSpend` counted on that day, because the whole came to less. */
+  takeBackSpend(costUsd: number, dayUtc: string): void {
+    if (!Number.isFinite(costUsd) || costUsd <= 0) return;
+    this.db.run('UPDATE daily_spend SET cost_usd = MAX(0, cost_usd - ?), updated_at = ? WHERE day_utc = ?', costUsd, Date.now(), dayUtc);
   }
 
   getDailySpend(dayUtc: string = getUtcDayString()): DailySpendRecord {
@@ -2681,6 +2706,20 @@ export class Repository {
   listSessions(): SessionRecord[] {
     const rows = this.db.all<SessionRow>('SELECT * FROM sessions ORDER BY created_at DESC');
     return rows.map(mapSession);
+  }
+
+  /** The key with which this device says yes, until it is signed out. */
+  yesKeyOf(sessionId: string, nowMs: number = Date.now()): YesKey | null {
+    const row = this.db.get<{ yes_key_json: string | null }>(
+      'SELECT yes_key_json FROM sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?',
+      sessionId,
+      nowMs,
+    );
+    return row?.yes_key_json ? (JSON.parse(row.yes_key_json) as YesKey) : null;
+  }
+
+  setYesKey(sessionId: string, key: YesKey): void {
+    this.db.run('UPDATE sessions SET yes_key_json = ? WHERE id = ? AND revoked_at IS NULL', JSON.stringify(key), sessionId);
   }
 
   touchSession(id: string, nowMs: number = Date.now()): void {

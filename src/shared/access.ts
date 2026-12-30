@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ProviderId } from './types.js';
+import type { AgentMap, BuiltInId, ProviderId } from './types.js';
 
 /**
  * What an agent may use while it answers.
@@ -8,6 +8,8 @@ import type { ProviderId } from './types.js';
  * 1. the owner's limit for that agent (Settings, `provider_access`),
  * 2. what this conversation has switched on (`webAccess`, `workspaceId`),
  * 3. what the provider's transport can do (`ProviderCapabilities.access`).
+ *
+ * Connections go through the same three: who may use one at all, where it is on, and what the transport can do.
  *
  * Nothing is on in a new conversation, so agents only chat until the owner says otherwise.
  * Running commands is never offered. Changes to files are only suggested, in a copy of the folder.
@@ -25,12 +27,16 @@ export interface AgentAccess {
 export interface RunAgentAccess extends AgentAccess {
   /** The agent cannot open files itself, so the app sends it the texts it needs. */
   text?: boolean;
+  /** Ids of the connections it may use, sorted. Absent: none. */
+  connections?: string[];
+  /** Only in a ceiling: the tools it may use without anybody there, each as `<connection id>:<tool>#<digest>`. */
+  tools?: string[];
 }
 
 export const NO_ACCESS: Readonly<AgentAccess> = Object.freeze({ web: false, files: false, changes: false });
 
 /** The owner's limits until they change them. */
-export const DEFAULT_ACCESS_LIMITS: Readonly<Record<ProviderId, AgentAccess>> = Object.freeze({
+export const DEFAULT_ACCESS_LIMITS: Readonly<Record<BuiltInId, AgentAccess>> = Object.freeze({
   antigravity: { web: false, files: false, changes: false },
   claude: { web: true, files: true, changes: false },
   grok: { web: true, files: true, changes: false },
@@ -53,6 +59,8 @@ export interface TurnAccess {
   changes: boolean;
   /** The agent gets file texts from the app instead of a folder. */
   text?: boolean;
+  /** Ids of the connections it may use on this turn, sorted. Absent: none. */
+  connections?: string[];
 }
 
 /** Stored in a run's `configSnapshot.access` when it starts. */
@@ -62,24 +70,45 @@ export interface RunAccessSnapshot {
   projectName: string | null;
   /** Changes were on in the conversation, for a folder that is open for them. Missing in older runs: no. */
   changes?: boolean;
-  agents: Partial<Record<ProviderId, RunAgentAccess>>;
+  agents: AgentMap<RunAgentAccess>;
+  /** The connections that were on in the conversation, with their names of then. Missing: none. */
+  connections?: { id: string; name: string }[];
   /** The most the agents may use in this run, whatever is allowed meanwhile. Missing: no such limit. */
   ceiling?: RunCeiling;
 }
 
+/** What a new run may use, when that is not what the conversation has switched on now. Never more than that is given. */
+export interface AccessChoice extends Pick<RunAccessSnapshot, 'web' | 'projectId' | 'changes'> {
+  /** Ids. Absent: none. */
+  connections?: string[];
+}
+
+/** The same choice as that of an earlier run, for one that repeats its question. */
+export const choiceOf = ({ web, projectId, changes, connections }: RunAccessSnapshot): AccessChoice => ({
+  web,
+  projectId,
+  changes,
+  ...(connections ? { connections: connections.map(({ id }) => id) } : {}),
+});
+
 /** The most each agent may use in a run. An agent that is not named here may use nothing. */
-export type RunCeiling = Partial<Record<ProviderId, RunAgentAccess>>;
+export type RunCeiling = AgentMap<RunAgentAccess>;
 
 /** The lower of the two in every point. A point that `most` lacks counts as not allowed. */
 export function underCeiling(access: RunAgentAccess, most: RunAgentAccess | undefined): RunAgentAccess {
   if (!most) return access;
+  const connections = inBoth(access.connections, most.connections);
   return {
     web: access.web && most.web,
     files: access.files && most.files,
     changes: access.changes && most.changes,
     ...(access.text && most.text ? { text: true } : {}),
+    ...(connections.length > 0 ? { connections } : {}),
   };
 }
+
+export const inBoth = (some: readonly string[] | undefined, others: readonly string[] | undefined): string[] =>
+  (some ?? []).filter((id) => others?.includes(id));
 
 export function effectiveAccess(
   limit: AgentAccess,
@@ -116,15 +145,20 @@ export interface ProjectSummary {
   changes: boolean;
 }
 
+/** What the owner allows one agent. */
+export interface AccessEntry {
+  provider: ProviderId;
+  limit: AgentAccess;
+  /** What the configured transport can do. A switch the transport cannot honour is shown disabled. */
+  supported: AgentAccess;
+  /** Where changes are on, the app sends this agent file texts, because it cannot open the folder. */
+  text?: boolean;
+}
+
 export interface AccessOverview {
-  agents: Array<{
-    provider: ProviderId;
-    limit: AgentAccess;
-    /** What the configured transport can do. A switch the transport cannot honour is shown disabled. */
-    supported: AgentAccess;
-    /** Where changes are on, the app sends this agent file texts, because it cannot open the folder. */
-    text?: boolean;
-  }>;
+  agents: AccessEntry[];
+  /** Linked AIs, in a list of their own because older apps know only the four. */
+  linked?: AccessEntry[];
   projects: ProjectSummary[];
 }
 
@@ -144,6 +178,7 @@ export const ACTIVITY_KINDS = [
   'search_files',
   'list_files',
   'change_file',
+  'connection',
   'other',
 ] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
@@ -151,9 +186,11 @@ export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 /** One thing an agent used, or tried to use and was refused. */
 export const ToolActivitySchema = z.object({
   kind: z.enum(ACTIVITY_KINDS),
-  /** The search words, or the path relative to the project folder. Never an absolute path. */
+  /** The search words, the path relative to the project folder, or the connection with its tool. Never an absolute path. */
   detail: z.string().max(300).optional(),
   outcome: z.enum(['used', 'refused', 'failed']),
+  /** The row in `tool_calls` that says more about it. */
+  callId: z.string().max(40).optional(),
 });
 export type ToolActivity = z.infer<typeof ToolActivitySchema>;
 

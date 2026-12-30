@@ -9,11 +9,13 @@ import {
   type TeamSettings,
   type ThreadTeam,
 } from '../../shared/saved-teams.js';
-import { MAX_JOB_CHARS, type ProviderId, type RelayStepConfig } from '../../shared/types.js';
+import { MAX_JOB_CHARS, entriesOf, type RelayStepConfig } from '../../shared/types.js';
+import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import { SavedTeamStore } from '../db/saved-teams.js';
 import { applySecretGuardToStoredText, type SecretGuardMode } from '../hooks/secret-guard.js';
+import { assertLinked } from '../linked/check.js';
 
 /** Chosen by the device, so that a request it repeats does not make a second team. */
 const TeamIdSchema = z.string().regex(/^[A-Za-z0-9-]{8,64}$/);
@@ -29,7 +31,7 @@ function guardSteps(steps: RelayStepConfig[], mode: SecretGuardMode): RelayStepC
 
 function guardTeam<T extends TeamSettings>(team: T, mode: SecretGuardMode): T {
   const jobs: TeamJobs = {};
-  for (const [agent, job] of Object.entries(team.jobs)) jobs[agent as ProviderId] = guard(job, mode);
+  for (const [agent, job] of entriesOf(team.jobs)) jobs[agent] = guard(job, mode);
   const name = guard(team.name, mode, MAX_TEAM_NAME_CHARS);
   return { ...team, name, jobs, steps: guardSteps(team.steps, mode) };
 }
@@ -50,7 +52,7 @@ export function guardJobs<T extends { team?: ThreadTeam | null; relayConfig?: Re
 export function registerSavedTeamRoutes<E extends Env>(
   app: Hono<E>,
   authed: MiddlewareHandler,
-  deps: { repo: Repository; config: Pick<AppConfig, 'secretGuardMode'> },
+  deps: { repo: Repository; config: Pick<AppConfig, 'secretGuardMode'>; adapters: Pick<AdapterRegistryLike, 'has' | 'linkedMentions'> },
 ): SavedTeamStore {
   const teams = new SavedTeamStore(deps.repo.db);
 
@@ -68,6 +70,7 @@ export function registerSavedTeamRoutes<E extends Env>(
       });
     }
     const team = guardTeam(body.data.team, deps.config.secretGuardMode);
+    assertLinked(deps.adapters, [...team.agents, ...team.steps.map((step) => step.agentId)]);
     return c.json({ team: teams.save(id.data, team, body.data.basedOn) });
   });
 

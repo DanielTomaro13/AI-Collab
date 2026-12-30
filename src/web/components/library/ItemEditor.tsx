@@ -8,6 +8,7 @@ import { StepCards } from './StepCards.js';
 interface ItemEditorProps {
   edited: EditedItem;
   ready: ProviderId[];
+  linked: ProviderId[];
   /** An imported skill may be longer than one's own. */
   maxText: number;
   /** Resolves to what went wrong, or null when it was saved. */
@@ -28,7 +29,7 @@ const SMALL: Partial<Record<LibraryItem['kind'], string>> = {
 };
 
 /** Every word of something of the owner, or of one of ours that they change. */
-export function ItemEditor({ edited, ready, maxText, onSave, onCancel }: ItemEditorProps) {
+export function ItemEditor({ edited, ready, linked, maxText, onSave, onCancel }: ItemEditorProps) {
   const id = useId();
   const { isNew, progress } = edited;
   // A copy has a sentence already, which may not fit any more once its words are others.
@@ -92,7 +93,7 @@ export function ItemEditor({ edited, ready, maxText, onSave, onCancel }: ItemEdi
           </div>
         )}
         {item.steps ? (
-          <StepCards steps={item.steps} ready={ready} onChange={(steps) => change({ steps })} />
+          <StepCards steps={item.steps} ready={ready} linked={linked} onChange={(steps) => change({ steps })} />
         ) : (
           <div className="field-group">
             <label htmlFor={`${id}-text`} className="field-label">

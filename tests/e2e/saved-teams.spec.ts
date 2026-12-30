@@ -7,6 +7,7 @@ import type {
   RunRecord,
   ThreadRecord,
 } from '../../src/shared/types.js';
+import { openList } from './list.js';
 import { expectSavedOnDevice } from './saved.js';
 import { startProxy } from './servers.js';
 
@@ -744,7 +745,7 @@ test('a team that is put back changes only the conversation it was made in', asy
   await name.fill('One after the other');
   await tap('Cancel');
   await expect(sheet).toBeHidden();
-  await page.getByRole('button', { name: 'Open conversations' }).click();
+  await openList(page);
   await page.locator('.thread-item-title-btn', { hasText: 'The garden' }).first().click();
   await expect(page).toHaveURL(new RegExp(there));
   await putBack(page, 'One after the other').click();

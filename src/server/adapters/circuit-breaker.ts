@@ -54,6 +54,11 @@ const NEUTRAL_ERROR_CODES = new Set<string>([
   ERROR_CODES.CLI_MODEL_UNAVAILABLE,
   ERROR_CODES.MODEL_NO_ANSWER,
   ERROR_CODES.VALIDATION_ERROR,
+  // The computer of a linked AI may be back at the next question, and the others are about one question only.
+  ERROR_CODES.AI_AWAY,
+  ERROR_CODES.AI_NOT_LINKED,
+  ERROR_CODES.CONTEXT_BUDGET_EXCEEDED,
+  ERROR_CODES.BUDGET_EXCEEDED,
 ]);
 
 const QUOTA_ERROR_CODES = new Set<string>([

@@ -10,12 +10,22 @@ export interface AskingDevice {
 export interface SaveSchedule {
   task: ScheduledTask;
   on: boolean;
+  /**
+   * It stays as it is, off or paused, and is done once right after this. What it may use in connections then has to be
+   * agreed to like for one that is switched on.
+   */
+  tryIt?: boolean;
   /** What the task may use, as it stood on the screen. Missing: as before, which only an unchanged task may. */
   ceiling?: RunCeiling;
   /** `updatedAt` of the version that was changed. */
   basedOn?: number;
   /** Id of the ready-made one it is made from. */
   from?: string;
+  /**
+   * Asked before a task that uses connections is switched on or tried. Throws unless the owner said yes to exactly this.
+   * What it returns switches them on in the conversation of the task.
+   */
+  permit?(what: { ceiling: RunCeiling; projectId: string | null; threadId: string | null }): (threadId: string) => void;
 }
 
 export interface DoNow {

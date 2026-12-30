@@ -14,6 +14,7 @@ import { ERROR_CODES, getActionHint } from '../src/shared/errors.js';
 import type {
   AdapterEvent,
   AdapterTurnRequest,
+  BuiltInId,
   ProviderId,
 } from '../src/shared/types.js';
 
@@ -55,7 +56,7 @@ interface LogEntry {
   fields: Record<string, unknown>;
 }
 
-type OriginalProvider = Exclude<ProviderId, 'codex'>;
+type OriginalProvider = Exclude<BuiltInId, 'codex'>;
 
 function setup(provider: OriginalProvider, cliBody: string, env: Record<string, string> = {}) {
   const root = makeTempDir();
@@ -389,13 +390,17 @@ describe('CLI turn that exits cleanly without an answer', () => {
           AI_COLLAB_DEFAULT_TRANSPORT: 'api',
           [key]: 'placeholder-key',
         });
+        let asked = 0;
         const reply = (chunks: unknown[]) =>
-          vi.stubGlobal('fetch', async () =>
-            new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join(''), { status: 200 }),
-          );
+          vi.stubGlobal('fetch', async () => {
+            asked += 1;
+            return new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join(''), { status: 200 });
+          });
 
         reply(empty);
         const blank = await turn();
+        // Nothing that costs money is asked again by itself.
+        expect(asked, provider).toBe(1);
         expect(doneOf(blank), provider).toBeUndefined();
         expect(errorsOf(blank), provider).toMatchObject([
           { code: ERROR_CODES.API_UPSTREAM_ERROR, retryable: true },

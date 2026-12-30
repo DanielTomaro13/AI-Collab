@@ -28,8 +28,12 @@ function takeName(args: string[]): string | null {
 }
 
 function findProject(repo: Repository, wanted: string): ProjectRecord {
-  const name = wanted.normalize('NFC');
-  const matches = repo.listProjects().filter((p) => p.id === wanted || p.name.normalize('NFC') === name);
+  // Names on this Mac and in the Terminal may be written in different ways. Of two that differ only in
+  // upper and lower case, the one that is written like this is meant.
+  const plain = (name: string) => name.normalize('NFC');
+  const all = repo.listProjects();
+  const exact = all.filter((p) => p.id === wanted || plain(p.name) === plain(wanted));
+  const matches = exact.length > 0 ? exact : all.filter((p) => plain(p.name).toLowerCase() === plain(wanted).toLowerCase());
   if (matches.length === 0) throw new Error(`No project folder is called "${wanted}".`);
   if (matches.length > 1) {
     throw new Error(

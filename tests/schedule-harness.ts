@@ -16,6 +16,7 @@ import { viewOf } from '../src/server/schedules/view.js';
 import { TICK_MS } from '../src/server/schedules/watch.js';
 import type { World } from '../src/server/schedules/world.js';
 import type { WorkflowRunner } from '../src/server/workflows/types.js';
+import { noLinked } from './linked-harness.js';
 
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
@@ -316,6 +317,7 @@ export class FakeMac {
     const healthOf = async (provider: ProviderId) =>
       ({ provider, enabled: true, ready: true, authStatus: 'ok', circuitState: 'closed', resetsAtMs: null, ...this.health[provider] }) as ProviderHealth;
     const adapters = {
+      ...noLinked((provider) => this.transports[provider] ?? 'cli-oneshot'),
       getCapabilities: () => ({ access: { web: true, files: true, changes: true } }),
       getConfiguredTransport: (provider: ProviderId) => this.transports[provider] ?? 'cli-oneshot',
       getHealth: healthOf,

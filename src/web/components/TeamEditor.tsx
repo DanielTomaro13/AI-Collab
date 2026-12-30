@@ -3,20 +3,24 @@ import type { AccessOverview } from '../../shared/access.js';
 import { MAX_TEAM_NAME_CHARS, teamProblem, type TeamSettings } from '../../shared/saved-teams.js';
 import {
   COUNCIL_LENSES,
+  MAX_AGENTS_PER_RUN,
   MAX_JOB_CHARS,
+  isBuiltIn,
+  type BuiltInId,
   type CouncilConfig,
   type CouncilLens,
   type ProviderHealth,
   type ProviderId,
 } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import {
-  AGENT_META,
   LENS_LABELS,
   MODE_LABELS,
   defaultRelaySteps,
   listAvailableAgents,
   type ComposerIntent,
 } from '../lib/format.js';
+import { pickerWords } from '../lib/linked.js';
 import { describeAbsent, intentOf, teamFromSetup, type TeamSetup } from '../lib/saved-teams.js';
 import type { EditedTeam } from '../lib/use-teams-sheet.js';
 import { AgentMark } from './AgentMark.js';
@@ -32,7 +36,7 @@ const WAYS: ReadonlyArray<{ value: ComposerIntent; label: string; desc: string }
   { value: 'single', label: 'One agent', desc: 'Always the same agent, with the same job' },
 ];
 
-const JOB_HINTS: Record<ProviderId, string> = {
+const JOB_HINTS: Record<BuiltInId, string> = {
   codex: 'For example: writes the text',
   claude: 'For example: checks numbers and sources',
   grok: 'For example: finds the latest news',
@@ -99,6 +103,7 @@ export function TeamEditor({
   const { intent, agents, councilConfig } = setup;
   const only = agents[0] ?? available[0] ?? 'claude';
   const shown = [...available, ...agents.filter((id) => !available.includes(id))];
+  const isFull = agents.length >= MAX_AGENTS_PER_RUN;
   const current = teamFromSetup(
     intent === 'single' ? { ...setup, agents: [only] } : setup,
     name.trim(),
@@ -131,8 +136,8 @@ export function TeamEditor({
       className="job-input"
       value={jobs[id] ?? ''}
       maxLength={MAX_JOB_CHARS}
-      placeholder={JOB_HINTS[id]}
-      aria-label={`Job of ${AGENT_META[id].name}`}
+      placeholder={isBuiltIn(id) ? JOB_HINTS[id] : 'Write the first draft'}
+      aria-label={`Job of ${agentName(id)}`}
       onChange={(e) => setJob(id, e.target.value)}
     />
   );
@@ -197,7 +202,7 @@ export function TeamEditor({
               >
                 {shown.map((id) => (
                   <option key={id} value={id}>
-                    {AGENT_META[id].name}
+                    {agentName(id)}
                   </option>
                 ))}
               </select>
@@ -209,12 +214,15 @@ export function TeamEditor({
             <span className="field-label">Who takes part, and with which job</span>
             {shown.map((id) => {
               const on = agents.includes(id);
+              const linked = pickerWords(id, providers);
               return (
                 <div key={id} className="team-member">
                   <SwitchRow
-                    title={AGENT_META[id].name}
+                    title={agentName(id)}
+                    hint={linked?.long}
                     icon={<AgentMark agentId={id} />}
                     checked={on}
+                    disabled={!on && (isFull || linked?.isOut)}
                     onChange={(join) =>
                       change({ agents: join ? [...agents, id] : agents.filter((a) => a !== id) })
                     }
@@ -223,6 +231,11 @@ export function TeamEditor({
                 </div>
               );
             })}
+            {isFull && shown.length > agents.length && (
+              <span className="option-card-desc" role="status">
+                {MAX_AGENTS_PER_RUN} can take part at most.
+              </span>
+            )}
             <span className="option-card-desc">
               You can leave a job empty. Then the agents decide for themselves.
             </span>
@@ -277,7 +290,7 @@ export function TeamEditor({
                 <option value="auto">Picked for you</option>
                 {agents.map((id) => (
                   <option key={id} value={id}>
-                    {AGENT_META[id].name}
+                    {agentName(id)}
                   </option>
                 ))}
               </select>

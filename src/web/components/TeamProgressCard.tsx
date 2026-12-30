@@ -1,10 +1,11 @@
+import { useContext } from 'react';
 import type {
   MessageRecord,
   RunRecord,
   RunRoundRecord,
   WorkItemRecord,
 } from '../../shared/types.js';
-import type { TeamQuestion } from '../../shared/workload.js';
+import { waitedMs, type TeamQuestion } from '../../shared/workload.js';
 import {
   buildTeamAgentRows,
   deriveCollaboratePhase,
@@ -12,10 +13,12 @@ import {
   type TeamAgentRowModel,
 } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
+import { stageWords, type AnswerNotes } from '../lib/linked.js';
 import { describeJob } from '../lib/saved-teams.js';
 import { describeTeamStep } from '../lib/team.js';
-import { describeLater, describeProgress, formatSpan, type WorkRow } from '../lib/work.js';
+import { describeLater, describeProgress, findOngoing, formatSpan, type WorkRow } from '../lib/work.js';
 import type { FullscreenContent } from './MarkdownView.js';
+import { NotesOfAnswers } from './MessageCard.js';
 import { RunWorkView, useRunWork } from './WorkView.js';
 
 interface TeamProgressCardProps {
@@ -37,6 +40,7 @@ export function TeamProgressCard({
 }: TeamProgressCardProps) {
   const now = useNow(true);
   const work = useRunWork(run, messages, workItems);
+  const notes = useContext(NotesOfAnswers);
   const phase = deriveCollaboratePhase(run, rounds, messages, workItems);
   const step = describeTeamStep(run, rounds, messages, phase);
   const rows = buildTeamAgentRows({ run, messages, workItems, phase, questions });
@@ -67,9 +71,7 @@ export function TeamProgressCard({
       <RunWorkView
         run={run}
         work={work}
-        rows={rows.map((row) =>
-          toWorkRow(run, row, now, work.amounts.find((a) => a.agentId === row.agentId)?.workingMs ?? 0),
-        )}
+        rows={rows.map((row) => toWorkRow(run, row, now, work, notes))}
         compact
         onExpand={onExpand}
       />
@@ -78,8 +80,11 @@ export function TeamProgressCard({
 }
 
 /** The clock of what an agent does now; when it is through with something, all its time so far. */
-function toWorkRow(run: RunRecord, row: TeamAgentRowModel, now: number, workingMs: number): WorkRow {
+function toWorkRow(run: RunRecord, row: TeamAgentRowModel, now: number, { steps, amounts }: ReturnType<typeof useRunWork>, notes: AnswerNotes): WorkRow {
   const working = row.status === 'streaming';
+  const step = findOngoing(steps.filter((s) => s.agentId === row.agentId));
+  const stage = step && !step.words ? notes[step.id]?.stage : undefined;
+  const workingMs = amounts.find((a) => a.agentId === row.agentId)?.workingMs ?? 0;
   const job = describeJob(run, row.agentId);
   return {
     agentId: row.agentId,
@@ -87,12 +92,12 @@ function toWorkRow(run: RunRecord, row: TeamAgentRowModel, now: number, workingM
     status: row.status,
     text: row.step,
     detail:
-      [row.activity ?? (working ? describeProgress(row.wordCount) : null), describeLater(row.later)]
+      [step && stage ? stageWords(stage, step.message.kind) : row.activity ?? (working ? describeProgress(row.wordCount) : null), describeLater(row.later)]
         .filter(Boolean)
         .join(' · ') || null,
     time:
       working && row.startedAt !== null
-        ? formatClock(Math.max(0, now - row.startedAt))
+        ? formatClock(Math.max(0, now - row.startedAt - waitedMs(step?.asked ?? [], now)))
         : row.status === 'done' && workingMs > 0
           ? formatSpan(workingMs)
           : null,

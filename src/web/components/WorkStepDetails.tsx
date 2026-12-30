@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import type { MessageRecord, ProviderId, RunRecord, WorkItemRecord } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
-import { gotPlace } from '../../shared/workload.js';
-import { AGENT_META, isRunActive } from '../lib/format.js';
+import { agentName } from '../../shared/wording.js';
+import { gotPlace, waitedMs } from '../../shared/workload.js';
+import { isRunActive } from '../lib/format.js';
 import { useNow } from '../lib/hooks.js';
 import { plainDetail, visibleText } from '../lib/readable.js';
 import {
@@ -21,6 +22,7 @@ import {
 } from '../lib/work.js';
 import { AgentMark } from './AgentMark.js';
 import { UsedList } from './AnswerExtras.js';
+import { ToolCallsHere } from './connections/UsedCalls.js';
 import { MarkdownView } from './MarkdownView.js';
 import { WorkActions } from './WorkActions.js';
 
@@ -32,6 +34,7 @@ interface WorkStepDetailsProps {
   /** Agents that could take a part over. */
   ready: ProviderId[];
   usage: UsageOverview | null;
+  whereTo?: (id: ProviderId) => string | null;
   onToast: (msg: string) => void;
 }
 
@@ -51,6 +54,7 @@ export function WorkStepDetails({
   workItems,
   ready,
   usage,
+  whereTo,
   onToast,
 }: WorkStepDetailsProps) {
   const run = runs.find((r) => r.id === runId);
@@ -82,12 +86,12 @@ export function WorkStepDetails({
   if (!run || (!step && !part)) {
     return (
       <p className="option-card-desc">
-        {AGENT_META[agentId].name} has not started yet. What it writes will be here.
+        {agentName(agentId)} has not started yet. What it writes will be here.
       </p>
     );
   }
 
-  const helpers = listHelpers({ ready, except: agentId, active: steps, usage });
+  const helpers = listHelpers({ ready, except: agentId, active: steps, usage, whereTo });
   const item = workItems.find((w) => w.id === (step?.workItemId ?? part?.id));
   const choices = [
     ...own.map((s) => ({ id: s.id, label: barLabel(s, run.mode), title: s.title })),
@@ -97,7 +101,7 @@ export function WorkStepDetails({
   return (
     <div className="work-step">
       {choices.length > 1 && (
-        <div className="agent-tabs" role="group" aria-label={`What ${AGENT_META[agentId].name} did`}>
+        <div className="agent-tabs" role="group" aria-label={`What ${agentName(agentId)} did`}>
           {choices.map((choice, i) => {
             const current = choice.id === (step?.id ?? part?.id);
             return (
@@ -133,7 +137,7 @@ export function WorkStepDetails({
       </header>
 
       {step && <Facts step={step} now={now} />}
-      {step && <UsedList activity={step.message.activity} />}
+      {step && <UsedList messageId={step.id} activity={step.message.activity} />}
       {active && (!step || goesOn(step)) && (
         <WorkActions
           key={chosen}
@@ -170,10 +174,13 @@ export function WorkStepDetails({
 
 function Facts({ step, now }: { step: WorkStep; now: number }) {
   const { inputTokens, outputTokens, queuedAt, gotPlaceAt } = step.message;
+  const calls = useContext(ToolCallsHere).filter(({ messageId }) => messageId === step.id);
+  const waitedForYes = waitedMs(calls, now);
   const facts: Array<[string, string]> = [
     [step.state === 'queued' ? 'Waiting' : 'When', describeWhen(step)],
     [goesOn(step) ? 'So far' : 'Took', describeLength(step, now)],
   ];
+  if (waitedForYes >= 1000) facts.push(['Waited for your yes', formatSpan(waitedForYes)]);
   if (step.state !== 'queued') facts.push(['Wrote', formatCount(step.words, 'word')]);
   if (queuedAt && gotPlaceAt) facts.push(['Waited before', formatSpan(gotPlaceAt - queuedAt)]);
   if (inputTokens || outputTokens) {

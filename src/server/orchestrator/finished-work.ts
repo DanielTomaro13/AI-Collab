@@ -1,20 +1,28 @@
 import { AGREEMENT_HEADING, splitFinalAnswer } from '../../shared/final-answer.js';
+import { linkedOnes } from '../../shared/linked.js';
 import { PROVIDER_IDS, type CritiqueVerdict, type ProviderId } from '../../shared/types.js';
-import { PROVIDER_DISPLAY_NAMES } from '../../shared/wording.js';
+import { agentName, promptName } from '../../shared/wording.js';
 
 /** A text about the drafts that is shorter than this share of the shortest one does not hold the work. */
 const SHORT_SHARE = 0.6;
 const MIN_BLOCK_LINES = 5;
 
-const AGENT_NAMES = [...new Set([...PROVIDER_IDS, ...PROVIDER_IDS.map((id) => PROVIDER_DISPLAY_NAMES[id])])];
+const AGENT_NAMES = [...new Set([...PROVIDER_IDS, ...PROVIDER_IDS.map((id) => agentName(id))])];
 /** Words for the agents and their drafts. Finished work has no use for them. */
-const TEAM_WORDS = [...AGENT_NAMES, 'proposal_[A-Z]', 'drafts', 'critiques'];
+const teamWords = (names: readonly string[]): string[] => [...names, 'proposal_[A-Z]', 'drafts', 'critiques'];
 
 /** Whoever asks about the agents or their drafts wants to read about them. */
-const ASKS_ABOUT_AGENTS = new RegExp(
-  `\\b(?:${AGENT_NAMES.join('|')}|whose|(?:which|who|any|one|none) of you|your (?:drafts?|versions?|answers?|opinions?|views?))\\b`,
-  'i',
-);
+const asksAboutAgents = (request: string, names: readonly string[]): boolean =>
+  new RegExp(
+    `\\b(?:${names.join('|')}|whose|(?:which|who|any|one|none) of you|your (?:drafts?|versions?|answers?|opinions?|views?))\\b`,
+    'i',
+  ).test(request);
+
+/** The names of a linked AI that wrote a draft. One that ends with a sign is found by its short name. */
+function namesOf(drafts: readonly Draft[]): string[] {
+  const all = linkedOnes(drafts.map(({ agentId }) => agentId)).flatMap((id) => [promptName(id), agentName(id)]);
+  return all.filter((name) => /\w$/.test(name)).map((name) => name.replace(/[.+()]/g, '\\$&'));
+}
 
 const DRAWING = /<svg\b[\s\S]*<\/svg\s*>/i;
 
@@ -55,10 +63,11 @@ function sendsToDraft(text: string, words: readonly string[]): boolean {
 export function isOnlyReview(text: string, drafts: readonly Draft[], request: string): boolean {
   const { work } = splitFinalAnswer(text);
   if (work === '') return true;
-  if (drafts.length === 0 || ASKS_ABOUT_AGENTS.test(request)) return false;
+  const names = [...AGENT_NAMES, ...namesOf(drafts)];
+  if (drafts.length === 0 || asksAboutAgents(request, names)) return false;
   const texts = drafts.map((draft) => draft.content.trim());
   const usual = [request, ...texts].join('\n');
-  const words = TEAM_WORDS.filter((word) => !new RegExp(`\\b${word}\\b`, 'i').test(usual));
+  const words = teamWords(names).filter((word) => !new RegExp(`\\b${word}\\b`, 'i').test(usual));
   if (!new RegExp(`\\b(?:${words.join('|') || '(?!)'})\\b`, 'i').test(work)) return false;
 
   if (texts.every((draft) => DRAWING.test(draft)) && !DRAWING.test(work)) return true;
@@ -97,7 +106,7 @@ export function withFinishedWork(text: string, from: AnswerMaterial): string {
   const [work, source] =
     start === 'previous'
       ? [splitFinalAnswer(from.previous!).work, 'the work above is from the answer before it']
-      : [start.content.trim(), `the work above is the draft of ${PROVIDER_DISPLAY_NAMES[start.agentId]}, as it was`];
+      : [start.content.trim(), `the work above is the draft of ${agentName(start.agentId)}, as it was`];
   const { work: remarks, agreement } = splitFinalAnswer(text);
   return [
     work,
@@ -108,4 +117,38 @@ export function withFinishedWork(text: string, from: AnswerMaterial): string {
   ]
     .filter(Boolean)
     .join('\n\n');
+}
+
+const CONTRIBUTIONS = /^ {0,3}(#{0,6})\s*[*_]{0,3}What each agent contributed\b/i;
+const HEADING = /^ {0,3}(#{1,6})\s/;
+/** What a small writer puts above the work, and nothing that could be the work. */
+const USUAL_TITLE = /^(?:(?:the|our|team|final|finished|complete|merged|unified|whole|answer|deliverable|result|response|version|work)\b\W*)+$/i;
+
+const LONGEST_TITLE = 200;
+const wordsOfLine = (line: string): string => line.trim().slice(0, LONGEST_TITLE).replace(/^[\s#*_"'-]+|[\s*_"']+$/g, '');
+
+/** `# Final answer` and `**The answer:**`, but not `**Yes**` and no title that the team was asked to find. */
+function isTitle(line: string, parts: ReadonlySet<string>): boolean {
+  if (line.trim().length > LONGEST_TITLE) return false;
+  const words = wordsOfLine(line);
+  if (words === '' || words.endsWith(':') || USUAL_TITLE.test(words)) return true;
+  return HEADING.test(line) && !/[.!?]$/.test(words) && !parts.has(words.toLowerCase());
+}
+
+/**
+ * The final answer of a team, whose prompt asks for the work and then for who did what. A small writer can leave out
+ * the first of the two, and then the parts stand in for it.
+ */
+export function withPartsFirst(text: string, parts: string): string {
+  const lines = text.split('\n');
+  const at = lines.findIndex((line) => CONTRIBUTIONS.test(line));
+  if (at < 0 || !parts) return text;
+  const found = new Set(parts.split('\n').filter((line) => !HEADING.test(line)).map((line) => wordsOfLine(line).toLowerCase()));
+  if (!lines.slice(0, at).every((line) => isTitle(line, found))) return text;
+
+  // The work can also stand behind it, under a heading of its own.
+  const level = CONTRIBUTIONS.exec(lines[at]!)![1]!.length || 6;
+  const next = lines.findIndex((line, i) => i > at && !CONTRIBUTIONS.test(line) && (HEADING.exec(line)?.[1]!.length ?? 7) <= level);
+  if (next > 0 && lines.slice(next).join('\n').length >= SHORT_SHARE * parts.length) return text;
+  return [parts, 'This time the final answer only said who did what, so the parts above are as each one wrote them.', text.trim()].join('\n\n');
 }

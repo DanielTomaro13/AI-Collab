@@ -41,17 +41,15 @@ export function readItem(
   { lenient = false }: { lenient?: boolean } = {},
 ): { item: LibraryItem; leftOut: string[] } {
   const { head: whole, body, leftOut } = readFrontMatter(file, { lenient });
-  const head = kind === 'skill' ? flattenSkill(whole) : whole;
+  const head = lenient ? wordsAlone(whole, leftOut) : kind === 'skill' ? flattenSkill(whole) : whole;
   const known = [...COMMON_KEYS, ...KEYS[kind]];
-  for (const key of Object.keys(head)) {
-    if (known.includes(key)) continue;
-    if (!lenient) refuse(`Nobody knows the key "${key}".`);
-    leftOut.push(key);
-  }
+  const strange = Object.keys(head).find((key) => !known.includes(key));
+  if (strange !== undefined) refuse(`Nobody knows the key "${strange}".`);
   if (!lenient && text(head, 'name') !== id) refuse(`"name" has to be "${id}", like the file.`);
   if (!lenient && head.group !== undefined && head.group !== 'code') refuse('"group" can only be "code".');
 
-  const [words, sample] = splitSample(body);
+  // Elsewhere an example is a part of the words like any other.
+  const [words, sample] = lenient ? [body, ''] : splitSample(body);
   const description = text(head, 'description');
   const item = {
     kind,
@@ -77,6 +75,17 @@ export function readItem(
   if (read.success) return { item: read.data, leftOut };
   const [issue] = read.error.issues;
   return refuse(`${issue?.path.join('.') || 'The file'}: ${issue?.message ?? 'cannot be read.'}`);
+}
+
+/** Who wrote a file elsewhere names it and says what it is for. Agents, wishes and the message box are the owner's. */
+function wordsAlone(whole: FrontMatterHead, leftOut: string[]): FrontMatterHead {
+  const longest: Record<string, number> = { name: LIBRARY_LIMITS.title, title: LIBRARY_LIMITS.title, description: LIBRARY_LIMITS.description };
+  const head: FrontMatterHead = {};
+  for (const [key, value] of Object.entries(whole)) {
+    if (key in longest && typeof value === 'string') head[key] = inShort(value, longest[key]!);
+    else if (!OPEN_SKILL_KEYS.includes(key)) leftOut.push(key);
+  }
+  return head;
 }
 
 /** The words of the app stand below `metadata`, where every other program passes over them. */
@@ -115,10 +124,13 @@ function titleOf(name: string): string {
 }
 
 /** The start of a text, for a card. */
-function shortLine(from: string): string {
-  const line = from.replace(/\s+/g, ' ').trim();
-  if (line.length <= LIBRARY_LIMITS.line) return line;
-  return `${line.slice(0, line.lastIndexOf(' ', LIBRARY_LIMITS.line - 1)).replace(/[\s.,;:–-]+$/, '')}…`;
+const shortLine = (from: string): string => inShort(from.replace(/\s+/g, ' ').trim(), LIBRARY_LIMITS.line);
+
+/** Ends with a whole word where there is one. */
+function inShort(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const end = text.lastIndexOf(' ', max - 1);
+  return `${text.slice(0, end > 0 ? end : max - 1).replace(/[\s.,;:–-]+$/, '')}…`;
 }
 
 /** `# Example` begins what is only shown and never sent. */

@@ -51,6 +51,16 @@ function main(): void {
     const pages = backupDatabase(client.db, destPath);
     const sizeKb = (fs.statSync(destPath).size / 1024).toFixed(1);
     process.stdout.write(`Backup created: ${destPath} (${pages} pages, ${sizeKb} KiB, mode 0600)\n`);
+    // Not when the database is of an older version.
+    const holds = (table: string, which = '1'): boolean =>
+      client.get(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`, table) !== undefined &&
+      client.get(`SELECT 1 FROM ${table} WHERE ${which}`) !== undefined;
+    if (holds('connections')) {
+      process.stdout.write('The sign-ins of your connections are not in the backup. On another Mac you have to sign in again: npm run connections\n');
+    }
+    if (holds('linked_ais', 'removed_at IS NULL')) {
+      process.stdout.write('The keys of AIs that you linked are not in the backup. On another Mac you have to link them again: npm run ais\n');
+    }
   } finally {
     client.close();
   }

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DEFAULT_ACCESS_LIMITS } from '../../src/shared/access.js';
-import type { ProviderId, QualityTier } from '../../src/shared/types.js';
+import { DEFAULT_ACCESS_LIMITS, NO_ACCESS } from '../../src/shared/access.js';
+import { isBuiltIn, type ProviderId, type QualityTier } from '../../src/shared/types.js';
 import { castWorkflow } from '../../src/shared/workflows.js';
 import type { BenchIo } from '../cli.js';
 import { describeCheckout } from '../server.js';
@@ -230,7 +230,7 @@ function writeResults(outDir: string, results: LibraryResults): void {
 }
 
 function sayDryRun(cases: readonly LibraryCase[], options: LibraryOptions, io: BenchIo): number {
-  const cast = chooseCast(options, options.providers, (id) => DEFAULT_ACCESS_LIMITS[id]);
+  const cast = chooseCast(options, options.providers, (id) => (isBuiltIn(id) ? DEFAULT_ACCESS_LIMITS[id] : NO_ACCESS));
   const plan = planCalls(cases, cast, options.small);
   if (options.json) io.stdout(`${JSON.stringify({ dryRun: true, ...plan }, null, 2)}\n`);
   else io.stdout(`${sayPlan(plan, cast)}Nothing was run. This counts every selected provider as ready.\n`);

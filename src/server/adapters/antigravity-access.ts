@@ -4,9 +4,10 @@ import path from 'node:path';
 import type { ActivityKind, TurnAccess } from '../../shared/access.js';
 import type { ForgetAgyFolder } from '../changes/types.js';
 import { SECRET_FILE_NAMES, SECRET_FOLDER_NAMES } from '../sandbox/secret-files.js';
-import { removeAgyWorkspace } from './antigravity-guard.js';
+import { AGY_GATEWAY, AGY_TOOL_PREFIX, removeAgyWorkspace } from './antigravity-guard.js';
 import { withoutPaths } from './reply-checks.js';
 import { asRecord, asText, linksIn, parseJsonRecord, type ToolCall, type ToolStep } from './tool-use.js';
+import { isSince } from './versions.js';
 
 /**
  * How Antigravity is limited: rules in a settings file, a check before every tool call
@@ -22,17 +23,6 @@ const UPDATE_FIX = 'Run `agy update` on your Mac, then `npm run doctor -- --chec
 /** The first version whose changelog names `agy login --status`. */
 const LOGIN_STATUS_SINCE = [1, 5, 28] as const;
 
-/** Null when the version is unknown. */
-function isSince(versionLine: string | undefined, since: readonly number[]): boolean | null {
-  const match = /(\d+)\.(\d+)\.(\d+)/.exec(versionLine ?? '');
-  if (!match) return null;
-  for (const [i, wanted] of since.entries()) {
-    const part = Number(match[i + 1]);
-    if (part !== wanted) return part > wanted;
-  }
-  return true;
-}
-
 /** Null when the version is unknown, which is treated like a current one. */
 export const agyTakesSettings = (versionLine: string | undefined): boolean | null => isSince(versionLine, SETTINGS_SINCE);
 
@@ -41,15 +31,20 @@ export const agyTellsLogin = (versionLine: string | undefined): boolean => isSin
 
 export const AGY_TOO_OLD_MESSAGE = `This version of Antigravity cannot be limited to one folder or to web search. ${UPDATE_FIX}`;
 
+/** The choice under which agy refuses whatever no rule allows, because nobody is there to answer. */
+const AGY_ASKS = 'request-review';
+
 /** In a rule these characters could stand for other folders too. */
 const UNSAFE_IN_RULES = /[*?[\]{}()\\,\p{Cc}]/u;
 
 export const AGY_FOLDER_NAME_MESSAGE =
   'Antigravity cannot be limited to this project folder, because its path contains brackets, a comma, * or ?. Rename the folder, or leave files off for Antigravity.';
 
+/** `connected`: the turn has tools, which agy finds in the folder it starts in. */
 export function agyAccessSettings(
   access: TurnAccess | undefined,
   sandboxDir: string,
+  connected = false,
 ): Record<string, unknown> {
   const folder = access?.projectDir ?? null;
   if (folder && UNSAFE_IN_RULES.test(folder)) throw new Error(AGY_FOLDER_NAME_MESSAGE);
@@ -59,16 +54,19 @@ export function agyAccessSettings(
     // The mode that asks before it acts. Without this, agy starts in Auto mode since 1.5.7 and
     // decides for itself what it runs and reads.
     agentMode: '',
+    // What no rule allows is refused, also when the owner chose something else for their own use of agy.
+    ...(connected ? { toolPermission: AGY_ASKS } : {}),
     permissions: {
       allow: [
         ...(folder ? [`read_file(${folder})`] : []),
+        ...(connected ? [`mcp(${AGY_GATEWAY}/*)`] : []),
       ],
       ask: [],
       deny: [
         'command(*)',
         'unsandboxed(*)',
         'write_file(*)',
-        'mcp(*)',
+        ...(connected ? [] : ['mcp(*)']),
         'read_url(*)',
         'execute_url(*)',
         'download_url(*)',
@@ -90,8 +88,9 @@ function settingsFileFor(
   agyHomeDir: string,
   access: TurnAccess | undefined,
   sandboxDir: string,
+  connected: boolean,
 ): { filePath: string; content: string } {
-  const content = `${JSON.stringify(agyAccessSettings(access, sandboxDir), null, 2)}\n`;
+  const content = `${JSON.stringify(agyAccessSettings(access, sandboxDir, connected), null, 2)}\n`;
   // One file per set of limits, so turns that run side by side never change each other's.
   const id = crypto.createHash('sha256').update(content).digest('hex').slice(0, 12);
   return { filePath: path.join(agyHomeDir, `ai-collab-limits-${id}.json`), content };
@@ -102,8 +101,9 @@ export function writeAgyAccessSettings(
   agyHomeDir: string,
   access: TurnAccess | undefined,
   sandboxDir: string,
+  connected = false,
 ): string {
-  const { filePath, content } = settingsFileFor(agyHomeDir, access, sandboxDir);
+  const { filePath, content } = settingsFileFor(agyHomeDir, access, sandboxDir, connected);
   try {
     if (fs.lstatSync(filePath).isFile() && fs.readFileSync(filePath, 'utf8') === content) {
       fs.chmodSync(filePath, 0o600);
@@ -121,14 +121,17 @@ export function writeAgyAccessSettings(
 
 /** Every copy of a project folder has a path of its own, so what was written for it is of no use later. */
 export const forgetAgyFolder: ForgetAgyFolder = ({ homeDir, sandboxDir, projectDir }) => {
-  // The adapter names both files after the real paths of the two folders.
+  // The adapter names these files after the real paths of the two folders.
   if (!fs.existsSync(homeDir) || !fs.existsSync(sandboxDir)) return;
   const [home, sandbox] = [fs.realpathSync.native(homeDir), fs.realpathSync.native(sandboxDir)];
   for (const web of [false, true]) {
     const access: TurnAccess = { web, projectDir, changes: false };
     removeAgyWorkspace(home, sandbox, access);
     // For a folder with such a name no settings file is ever written.
-    if (!UNSAFE_IN_RULES.test(projectDir)) fs.rmSync(settingsFileFor(home, access, sandbox).filePath, { force: true });
+    if (UNSAFE_IN_RULES.test(projectDir)) continue;
+    for (const connected of [false, true]) {
+      fs.rmSync(settingsFileFor(home, access, sandbox, connected).filePath, { force: true });
+    }
   }
 };
 
@@ -147,13 +150,16 @@ export function agyLimitsRejected(stderr: string): string | null {
 }
 
 /** The message to show when agy's first event says that it works without asking, or null. */
-export function agyModeProblem(line: string, access: TurnAccess | undefined): string | null {
+export function agyModeProblem(line: string, access: TurnAccess | undefined, connected = false): string | null {
   const obj = parseJsonRecord(line);
   if (!obj || String(obj.event ?? obj.type).toLowerCase() !== 'init') return null;
   const init = asRecord(obj.init) ?? obj;
   const modes = [init.permission_mode, init.agent_mode, init.mode].map((m) => String(m ?? '').toLowerCase());
   if (modes.includes('auto')) {
     return `Antigravity started in Auto mode, which ignores AI-Collab's choice, so its answer was stopped. ${UPDATE_FIX}`;
+  }
+  if (connected && modes[0] !== AGY_ASKS) {
+    return `Antigravity did not take over the limits AI-Collab sets for a turn with connected services, so its answer was stopped. ${UPDATE_FIX}`;
   }
   // The deny rules still hold in this mode, but nothing would stop it from reading other folders.
   if (access?.projectDir && modes.includes('always-proceed')) {
@@ -233,6 +239,10 @@ export class AgyToolReader {
   /** Finished steps without any output. The last event tells whether those were refused. */
   private unproven: Array<Omit<ToolCall, 'outcome'>> = [];
   private sawRefusal = false;
+  /** Whether any tool was tried, also one of the gateway. */
+  sawTool = false;
+
+  constructor(private readonly connected = false) {}
 
   read(line: string): ToolStep[] {
     const obj = parseJsonRecord(line);
@@ -243,9 +253,12 @@ export class AgyToolReader {
     const step = asRecord(obj.step_update) ?? asRecord(obj.step) ?? obj;
     const name = toolName(step);
     if (!name) return [];
+    this.sawTool = true;
     const state = asText(step.state) ?? asText(step.status) ?? '';
     const output = outputText(step);
     if (RUNNING_RE.test(state)) return [{ type: 'started' }];
+    // The gateway itself notes what its tools do.
+    if (this.connected && name.startsWith(AGY_TOOL_PREFIX)) return [];
 
     const kindOfTool = kindOf(name);
     const call = {
@@ -273,6 +286,7 @@ export class AgyToolReader {
 
   private end(result: Record<string, unknown>): ToolStep[] {
     const denied = Array.isArray(result.denied_actions) ? result.denied_actions : [];
+    if (denied.length > 0) this.sawTool = true;
     const outcome = denied.length > 0 ? 'refused' : 'used';
     const steps = this.unproven.map((call): ToolStep => ({ type: 'call', call: { ...call, outcome } }));
     if (steps.length === 0 && !this.sawRefusal) {

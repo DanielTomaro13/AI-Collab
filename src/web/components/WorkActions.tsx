@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProviderId } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import type { ActiveStep } from '../../shared/workload.js';
 import { api } from '../lib/api.js';
-import { AGENT_META } from '../lib/format.js';
+import { agentMeta } from '../lib/format.js';
 import { describeAssignError, formatCount, type Helper } from '../lib/work.js';
 import { AgentMark } from './AgentMark.js';
 
@@ -48,7 +49,7 @@ export function WorkActions({
     (asking ? box : box?.querySelector('button'))?.focus({ preventScroll: true });
   }, [asking]);
 
-  const { name } = AGENT_META[agentId];
+  const { name } = agentMeta(agentId);
   const working = state === 'working';
   const canStop = state !== 'waiting';
   const canGive = part !== null && helpers.length > 0;
@@ -71,7 +72,7 @@ export function WorkActions({
   const give = (to: ProviderId) =>
     act(async () => {
       await api.assignWork(runId, part!.id, to);
-      const taker = AGENT_META[to].name;
+      const taker = agentName(to);
       if (!working) return `${taker} will do “${part!.title}”.`;
       const mayWait = helpers.some((helper) => helper.agentId === to && helper.busy);
       return `${taker} takes over “${part!.title}”${mayWait ? ' as soon as a place is free' : ''}.`;
@@ -119,7 +120,7 @@ export function WorkActions({
   const without = working ? soFar : 'it';
   const question = {
     who: `Who should do “${part?.title}”?`,
-    give: asking.what === 'give' ? `Give “${part?.title}” to ${AGENT_META[asking.to].name}?` : '',
+    give: asking.what === 'give' ? `Give “${part?.title}” to ${agentName(asking.to)}?` : '',
     stop: part ? `Stop ${name} working on “${part.title}”?` : `Stop ${name}?`,
   }[asking.what];
 
@@ -140,7 +141,7 @@ export function WorkActions({
             >
               <AgentMark agentId={helper.agentId} size={24} />
               <span className="work-helper-text">
-                <span className="agent-name-tag">{AGENT_META[helper.agentId].name}</span>
+                <span className="agent-name-tag">{agentName(helper.agentId)}</span>
                 <span className="option-card-desc">{helper.note}</span>
               </span>
             </button>
@@ -149,7 +150,7 @@ export function WorkActions({
       )}
       {asking.what === 'give' && (
         <p className="option-card-desc">
-          {name} stops. {AGENT_META[asking.to].name} gets {soFar} and finishes the part.
+          {name} stops. {agentName(asking.to)} gets {soFar} and finishes the part.
         </p>
       )}
       {asking.what === 'stop' && (
@@ -169,7 +170,7 @@ export function WorkActions({
             disabled={busy}
             onClick={() => void give(asking.to)}
           >
-            Give it to {AGENT_META[asking.to].name}
+            Give it to {agentName(asking.to)}
           </button>
         )}
         {asking.what === 'stop' && (

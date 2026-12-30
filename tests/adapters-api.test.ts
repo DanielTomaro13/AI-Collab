@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TurnBill } from '../src/server/orchestrator/spend.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
-import type { ProviderId } from '../src/shared/types.js';
+import type { BuiltInId } from '../src/shared/types.js';
 import { answerOf, only, removeTempDirs, setupCli } from './adapters-harness.js';
 
-type ApiProvider = Exclude<ProviderId, 'codex'>;
+type ApiProvider = Exclude<BuiltInId, 'codex'>;
 const API_PROVIDERS: ApiProvider[] = ['claude', 'antigravity', 'grok'];
 const KEYS = { claude: 'ANTHROPIC_API_KEY', antigravity: 'GEMINI_API_KEY', grok: 'XAI_API_KEY' };
 

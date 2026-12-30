@@ -45,10 +45,11 @@ import {
   writeAgyAccessSettings,
 } from './antigravity-access.js';
 import { apiHttpError, apiModelId, howReplyEnded } from './api-replies.js';
-import { ensureAgyWorkspace, withoutFileMentions } from './antigravity-guard.js';
+import { ensureAgyWorkspace, makeAgyTurnFolder, withoutFileMentions } from './antigravity-guard.js';
 import type { StreamTurnRuntimeOptions } from './claude.js';
 import { describeFolderFiles } from './folder-list.js';
 import { asRecord, TOOL_TURN_MAX_STDOUT_BYTES, ToolLog, withFolderNote } from './tool-use.js';
+import { LONGEST_CALL_SECONDS, reachesThisMac, runsWithTools } from './turn-gateway.js';
 
 const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -527,6 +528,14 @@ export function agyCliEnv(opts: AgyCliEnvOptions = {}): Record<string, string> {
   return env;
 }
 
+/** What is left of a run that ended well without a word: the turn goes on where it was. */
+interface Silence {
+  spentMs: number;
+  emittedInit: boolean;
+  /** Spaces and line breaks that were already passed on. */
+  blank: string;
+}
+
 export class AntigravityCliAdapter implements ProviderAdapter {
   readonly id = 'antigravity' as const;
   readonly transport = 'cli-oneshot' as const;
@@ -589,10 +598,24 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     return answer ?? true;
   }
 
+  /** Now and then agy ends as if all were well and has not said a word. Asked once more, it answers. */
   async *streamTurn(
     req: AdapterTurnRequest,
     runtimeOpts?: StreamTurnRuntimeOptions,
   ): AsyncGenerator<AdapterEvent, void, void> {
+    const silence = yield* this.runOnce(req, runtimeOpts);
+    if (silence) yield* this.runOnce(req, runtimeOpts, silence);
+  }
+
+  /**
+   * Runs the CLI once. `before` is what the first run left behind, when this is the second one. Returns that when it is
+   * worth a second one: nothing is reported then.
+   */
+  private async *runOnce(
+    req: AdapterTurnRequest,
+    runtimeOpts: StreamTurnRuntimeOptions | undefined,
+    before?: Silence,
+  ): AsyncGenerator<AdapterEvent, Silence | void, void> {
     if (req.attachments && req.attachments.length > 0) {
       yield {
         type: 'error',
@@ -635,10 +658,13 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     }
 
     const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
+    const spentMs = before?.spentMs ?? 0;
     const quietLimitMs = QUIET_FACTOR * (req.stallTimeoutMs ?? this.config.stallTimeoutMs);
-    const printTimeoutSec = Math.max(10, Math.ceil(wallTimeoutMs / 1000));
+    // agy counts the time in which it waits for a tool as well. The app's own limit ends the turn earlier.
+    const printTimeoutSec =
+      Math.max(10, Math.ceil(wallTimeoutMs / 1000)) + (req.gateway ? LONGEST_CALL_SECONDS : 0);
 
-    const usesTools = Boolean(req.access?.web || req.access?.projectDir);
+    const usesTools = Boolean(req.access?.web || req.access?.projectDir || req.gateway);
     const withSettings = await this.supportsSettings(resolvedBinary);
     if (usesTools && !withSettings) {
       yield {
@@ -651,13 +677,18 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     }
 
     let wrapped;
-    let workspace: string;
+    let workspace = '';
+    const removeTurnFolder = (): void => {
+      if (req.gateway && workspace) fs.rmSync(workspace, { recursive: true, force: true });
+    };
     try {
       const agyHomeDir = ensureIsolatedProviderDir(
         this.config.paths.antigravityHomeDir,
         'antigravity',
       );
-      workspace = ensureAgyWorkspace(agyHomeDir, sandboxDir, req.access);
+      workspace = req.gateway
+        ? makeAgyTurnFolder(agyHomeDir, sandboxDir, req.access, req.gateway)
+        : ensureAgyWorkspace(agyHomeDir, sandboxDir, req.access);
       // Strictly uses `agy --print=<prompt>` one-shot CLI — NEVER calls Antigravity.app ConversationService.
       const cliArgs = buildAgyCliArgs({
         model,
@@ -671,7 +702,9 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         ),
         ...(req.jsonSchema ? { jsonSchema: req.jsonSchema } : {}),
         limits: {
-          settingsPath: withSettings ? writeAgyAccessSettings(agyHomeDir, req.access, sandboxDir) : null,
+          settingsPath: withSettings
+            ? writeAgyAccessSettings(agyHomeDir, req.access, sandboxDir, req.gateway !== undefined)
+            : null,
         },
       });
       wrapped = await wrapWithSeatbelt({
@@ -688,6 +721,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         projectDir: req.access?.projectDir,
       });
     } catch (err) {
+      removeTurnFolder();
       yield {
         type: 'error',
         code: ERROR_CODES.SANDBOX_ERROR,
@@ -697,8 +731,8 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       return;
     }
 
-    let emittedInit = false;
-    let fullText = '';
+    let emittedInit = before?.emittedInit ?? false;
+    let fullText = before?.blank ?? '';
     let thinking = '';
     let ttftMs: number | undefined;
     let usage: TokenUsage = {};
@@ -706,14 +740,16 @@ export class AntigravityCliAdapter implements ProviderAdapter {
     const unread = new UnreadEventTally();
     let sawRateLimited = false;
     let limitedResetsAtMs: number | undefined;
-    const reader = new AgyToolReader();
+    const reader = new AgyToolReader(req.gateway !== undefined);
     const tools = new ToolLog('Antigravity', req.access, {
-      structured: Boolean(req.access && req.jsonSchema),
+      structured: Boolean((req.access || req.gateway) && req.jsonSchema),
       needsPaths: true,
+      connected: req.gateway !== undefined,
     });
+    const extraEnv = { ...this.config.cliEnv.antigravity, ...agyCliEnv() };
     const answer = (text: string): AdapterEvent[] => {
       if (!text) return [];
-      if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
+      if (ttftMs === undefined) ttftMs = spentMs + Date.now() - startedAt;
       fullText += text;
       return [{ type: 'text_delta', text }];
     };
@@ -724,6 +760,7 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       retryable: false,
     });
 
+    try {
     for await (const ev of runNdjsonProcess({
       command: wrapped.command,
       args: wrapped.args,
@@ -733,15 +770,17 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       messageId: runtimeOpts?.messageId,
       provider: 'antigravity',
       cmdBasename: wrapped.sandboxed ? 'sandbox-exec' : path.basename(resolvedBinary),
-      extraEnv: { ...this.config.cliEnv.antigravity, ...agyCliEnv() },
-      wallTimeoutMs,
+      // Without the key: agy hands its environment to the owner's own tool servers.
+      extraEnv: { ...extraEnv, ...(req.gateway ? reachesThisMac(extraEnv) : {}) },
+      wallTimeoutMs: wallTimeoutMs > 0 ? Math.max(1, wallTimeoutMs - spentMs) : wallTimeoutMs,
       stallTimeoutMs: quietLimitMs,
       signal: req.signal,
       lifecycle: runtimeOpts?.lifecycle,
       ...(usesTools ? { maxStdoutBytes: TOOL_TURN_MAX_STDOUT_BYTES } : {}),
+      ...runsWithTools(req.gateway),
     })) {
       if (ev.type === 'line') {
-        const modeProblem = agyModeProblem(ev.line, req.access);
+        const modeProblem = agyModeProblem(ev.line, req.access, req.gateway !== undefined);
         if (modeProblem) {
           yield stop(modeProblem);
           return;
@@ -884,6 +923,11 @@ export class AntigravityCliAdapter implements ProviderAdapter {
       }
 
       if (fullText.trim().length === 0) {
+        // Whatever the owner has seen, or a service has got, is not done a second time.
+        if (!before && !thinking.trim() && !reader.sawTool && !req.gateway?.used()) {
+          this.logger?.warn('antigravity_silent', { durationMs: ev.durationMs, unreadEvents: unread.counts });
+          return { spentMs: Date.now() - startedAt, emittedInit, blank: fullText };
+        }
         yield blankCliReply('antigravity', 'Antigravity', unread, this.logger);
         return;
       }
@@ -897,10 +941,13 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         type: 'done',
         fullText,
         thinking,
-        durationMs: ev.durationMs,
+        durationMs: spentMs + ev.durationMs,
         ...(ttftMs !== undefined ? { ttftMs } : {}),
         ...(Object.keys(usage).length > 0 ? { usage } : {}),
       };
+    }
+    } finally {
+      removeTurnFolder();
     }
   }
 }

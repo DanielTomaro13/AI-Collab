@@ -44,7 +44,7 @@ export async function passesOnChanges(o: {
       ...(o.access ? { access: o.access } : {}),
     }),
   )) {
-    expect(event.type).not.toBe('error');
+    expect(event.type, JSON.stringify(event)).not.toBe('error');
     if (event.type === 'text_delta') shown += filter.push(event.text);
     if (event.type === 'done') fullText = event.fullText;
   }

@@ -8,6 +8,7 @@ import type {
   PlanDecision,
   ProfileRecord,
   ProviderHealth,
+  LinkedId,
   ProviderId,
   QualityTier,
   RelayStepConfig,
@@ -22,7 +23,9 @@ import type {
   WorkItemRecord,
 } from '../../shared/types.js';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
+import { linkedHealth, type AnswerStage, type LinkedView, type ProvidersAnswer } from '../../shared/linked.js';
 import type { ChangeRows, ChangeSet, FileProblem, FileRef, LookAtChange } from '../../shared/changes.js';
+import type { AnswerResult, ConnectionCode, TaskYes } from '../../shared/connections.js';
 import type { AccountProblem, ApiErrorEnvelope } from '../../shared/errors.js';
 import type { LibraryChoice } from '../../shared/library.js';
 import type { LibraryCode } from '../../shared/library-words.js';
@@ -30,8 +33,9 @@ import type { SavedTeam, TeamSettings, ThreadTeam } from '../../shared/saved-tea
 import type { SearchAnswer } from '../../shared/search.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import type { MessageForLater, QueueMessage, WaitingMessage } from '../../shared/waiting.js';
-import type { TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
+import type { ActiveStep, AgentWork, TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
 import type { ConversationExtras } from './conversation-extras.js';
+import { readProviders } from './linked.js';
 
 export class ApiClientError extends Error {
   readonly code: string;
@@ -44,7 +48,13 @@ export class ApiClientError extends Error {
   readonly files?: FileProblem[];
   readonly reason?: AccountProblem;
   /** What is wrong with something from the library. */
-  readonly problem?: LibraryCode;
+  readonly problem?: LibraryCode | ConnectionCode;
+  /** What became of an answer to an agent's question. */
+  readonly result?: AnswerResult;
+  /** With the problem `needs_yes`: what the owner has to say yes to. */
+  readonly needsYes?: TaskYes;
+  /** With the code `AI_ASK_FIRST`: whom Auto would ask now for money. */
+  readonly companies?: LinkedId[];
 
   constructor(opts: {
     code: string;
@@ -56,7 +66,10 @@ export class ApiClientError extends Error {
     activeRunId?: string;
     files?: FileProblem[];
     reason?: AccountProblem;
-    problem?: LibraryCode;
+    problem?: LibraryCode | ConnectionCode;
+    result?: AnswerResult;
+    needsYes?: TaskYes;
+    companies?: LinkedId[];
   }) {
     super(opts.message);
     this.name = 'ApiClientError';
@@ -69,6 +82,9 @@ export class ApiClientError extends Error {
     this.files = opts.files;
     this.reason = opts.reason;
     this.problem = opts.problem;
+    this.result = opts.result;
+    this.needsYes = opts.needsYes;
+    this.companies = opts.companies;
   }
 }
 
@@ -147,7 +163,7 @@ export async function apiFetch<T>(
 
   if (!res.ok) {
     const env = (body && typeof body === 'object' ? body : null) as
-      | (Partial<ApiErrorEnvelope> & { activeRunId?: string; message?: string })
+      | (Partial<ApiErrorEnvelope> & { activeRunId?: string; message?: string; result?: AnswerResult; needsYes?: TaskYes })
       | null;
     const errObj = env?.error;
     // The account of this device is not let in any more, for example after it was changed in Tailscale.
@@ -162,6 +178,9 @@ export async function apiFetch<T>(
       files: errObj?.files,
       reason: errObj?.reason,
       problem: errObj?.problem,
+      result: env?.result,
+      needsYes: env?.needsYes,
+      companies: errObj?.companies,
       activeRunId:
         env?.activeRunId ??
         (errObj && 'activeRunId' in errObj
@@ -247,6 +266,8 @@ export interface ThreadDetailResponse extends Partial<ConversationExtras> {
   waiting?: WaitingMessage | null;
   /** Changes to files that agents suggest, without the texts of the files. */
   changeSets?: ChangeSet[];
+  /** What linked AIs do before the first word of an answer, by message. */
+  stages?: Record<string, AnswerStage>;
 }
 
 export interface StartRunInput {
@@ -260,6 +281,8 @@ export interface StartRunInput {
   attachments?: AttachmentInput[];
   /** Ids of skills for this message only. */
   skills?: string[];
+  /** Companies that the screen named, so that Auto asks no other one. */
+  shownCompanies?: LinkedId[];
 }
 
 export interface StartRunResponse {
@@ -286,8 +309,32 @@ interface ThreadChoiceInput {
   team?: ThreadTeam | null;
 }
 
-function toAccessOverview(res: Partial<AccessOverview>): AccessOverview {
-  return { agents: res.agents ?? [], projects: res.projects ?? [] };
+// The Mac keeps linked AIs in lists of their own, because older apps know only the four. Here everybody is in one list.
+
+function toAccessOverview({ agents = [], linked = [], projects = [] }: Partial<AccessOverview>): AccessOverview {
+  return { agents: [...agents, ...linked], projects };
+}
+
+const toUsageOverview = ({ providers = [], linked = [] }: Partial<UsageOverview>): UsageOverview => ({
+  providers: [...providers, ...linked],
+});
+
+const STEP_STATES: ActiveStep['state'][] = ['working', 'queued', 'waiting'];
+
+/** Linked AIs bring along how much they should do. */
+type WorkloadAnswer = Omit<WorkloadOverview, 'linked'> & { linked?: Array<AgentWork & { share?: WorkShare }> };
+
+function toWorkloadOverview({ linked = [], ...overview }: WorkloadAnswer): WorkloadOverview {
+  const inTurn = (steps: ActiveStep[]) =>
+    steps.sort((a, b) => STEP_STATES.indexOf(a.state) - STEP_STATES.indexOf(b.state));
+  return {
+    ...overview,
+    agents: [...overview.agents, ...linked],
+    shares: { ...overview.shares, ...Object.fromEntries(linked.map(({ agentId, share = 'normal' }) => [agentId, share])) },
+    now: overview.now.map(({ linkedSteps, ...run }) =>
+      linkedSteps ? { ...run, steps: inTurn([...run.steps, ...linkedSteps]) } : run
+    ),
+  };
 }
 
 // ============================================================================
@@ -301,19 +348,27 @@ export const api = {
   },
 
   async getProvidersHealth(): Promise<ProviderHealth[]> {
-    const res = await apiFetch<{ providers: ProviderHealth[] } | ProviderHealth[]>(
-      '/api/providers/health'
-    );
-    return Array.isArray(res) ? res : res.providers ?? [];
+    const res = await apiFetch<ProvidersAnswer | ProviderHealth[]>('/api/providers/health');
+    return Array.isArray(res) ? res : readProviders(res);
   },
 
   async resetProvider(provider: ProviderId): Promise<ProviderHealth> {
-    const res = await apiFetch<{ health: ProviderHealth }>(`/api/providers/${provider}/reset`, {
+    const path = `/api/providers/${encodeURIComponent(provider)}/reset`;
+    const res = await apiFetch<{ health: ProviderHealth } | { linked: LinkedView }>(path, {
       method: 'POST',
       body: JSON.stringify({}),
       timeoutMs: SLOW_TIMEOUT_MS,
     });
-    return res.health;
+    return 'linked' in res ? linkedHealth(res.linked) : res.health;
+  },
+
+  /** Everything else about a linked AI can only be changed on the Mac. */
+  async setLinkedOn(id: LinkedId, isOn: boolean): Promise<LinkedView> {
+    const res = await apiFetch<{ linked: LinkedView }>(`/api/linked/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isOn }),
+    });
+    return res.linked;
   },
 
   // Access and usage
@@ -336,14 +391,14 @@ export const api = {
       `/api/usage${refresh ? '?refresh=1' : ''}`,
       refresh ? { timeoutMs: SLOW_TIMEOUT_MS } : {}
     );
-    return { providers: res.providers ?? [] };
+    return toUsageOverview(res);
   },
 
   // Who does what
-  getWorkload(scope: { days: WorkloadDays } | { threadId: string }): Promise<WorkloadOverview> {
+  async getWorkload(scope: { days: WorkloadDays } | { threadId: string }): Promise<WorkloadOverview> {
     const query =
       'days' in scope ? `days=${scope.days}` : `threadId=${encodeURIComponent(scope.threadId)}`;
-    return apiFetch(`/api/workload?${query}`);
+    return toWorkloadOverview(await apiFetch<WorkloadAnswer>(`/api/workload?${query}`));
   },
 
   async setWorkShare(provider: ProviderId, share: WorkShare): Promise<WorkloadOverview['shares']> {
@@ -425,6 +480,8 @@ export const api = {
     relayConfig?: RelayStepConfig[];
     profileId?: string | null;
     useUserProfile?: boolean;
+    /** Ids of connections that this device was just allowed to begin with. */
+    connections?: string[];
   } & ThreadChoiceInput & LibraryChoice): Promise<ThreadRecord> {
     const res = await apiFetch<{ thread: ThreadRecord } | ThreadRecord>('/api/threads', {
       method: 'POST',
@@ -839,6 +896,8 @@ const CONNECT_TIMEOUT_MS = 8_000;
 const PATIENT_CONNECT_TIMEOUT_MS = 20_000;
 const PROBE_TIMEOUT_MS = 4_500;
 
+const hasNoNetwork = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
+
 /** What is behind a lost stream: a hiccup, a Mac that does not answer, or a device it signed out. */
 async function probeServer(): Promise<'ok' | 'unreachable' | 'signed-out'> {
   const controller = new AbortController();
@@ -888,6 +947,7 @@ export class ThreadEventStream {
   private connectTimeoutMs = CONNECT_TIMEOUT_MS;
   private stalenessTimer: number | null = null;
   private retryDelayMs = 1000;
+  private hadNoNetwork = false;
   private state: ConnectionState = 'reconnecting';
   private readonly opts: ThreadEventStreamOptions;
 
@@ -928,18 +988,19 @@ export class ThreadEventStream {
     }
   }
 
-  private connect(): void {
+  /** `isThere`: the Mac was reached a moment ago, although there is no network. */
+  private connect(isThere = false): void {
     if (this.closed) return;
     this.clearTimers();
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      this.setState('offline');
-      return;
-    }
-
     if (this.source) {
       this.source.close();
       this.source = null;
     }
+    if (hasNoNetwork() && !isThere) {
+      void this.lookWithoutNetwork();
+      return;
+    }
+    this.hadNoNetwork = false;
 
     // A Mac that did not answer stays "not reachable" until it does. Every new try would
     // otherwise make the message on screen jump between the two.
@@ -1000,6 +1061,7 @@ export class ThreadEventStream {
       'round.completed',
       'message.started',
       'message.place',
+      'message.stage',
       'message.thinking',
       'message.delta',
       'message.activity',
@@ -1013,6 +1075,7 @@ export class ThreadEventStream {
       'usage.updated',
       'waiting.updated',
       'changes.updated',
+      'tools.updated',
       'workflow.updated',
       'schedule.updated',
       'run.paused',
@@ -1042,15 +1105,29 @@ export class ThreadEventStream {
     es.onerror = drop;
   }
 
+  /** Without a network the Mac cannot be reached, unless this page is open on the Mac itself. */
+  private async lookWithoutNetwork(): Promise<void> {
+    const found = await probeServer();
+    // What happens when it is back is decided there.
+    if (this.closed || !hasNoNetwork()) return;
+    if (found === 'signed-out') {
+      this.close();
+      authLostListener?.();
+      return;
+    }
+    if (found === 'ok') {
+      if (!this.source) this.connect(true);
+      return;
+    }
+    this.source?.close();
+    this.source = null;
+    this.setState('offline');
+  }
+
   private async handleDisconnect(): Promise<void> {
     if (this.closed) return;
 
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      this.setState('offline');
-      return;
-    }
-
-    if (this.state !== 'unreachable') this.setState('reconnecting');
+    if (this.state !== 'unreachable' && !hasNoNetwork()) this.setState('reconnecting');
 
     const found = await probeServer();
     // Waking up may have opened a new stream in the meantime.
@@ -1061,7 +1138,7 @@ export class ThreadEventStream {
       return;
     }
     if (found === 'unreachable') {
-      this.setState(navigator.onLine === false ? 'offline' : 'unreachable');
+      this.setState(hasNoNetwork() ? 'offline' : 'unreachable');
     }
     if (found === 'ok' && (await isThreadGone(this.threadId))) {
       // Loading it again tells the page.
@@ -1085,12 +1162,8 @@ export class ThreadEventStream {
     if (this.closed) return;
     if (document.visibilityState === 'hidden') return;
 
-    if (navigator.onLine === false) {
-      this.setState('offline');
-      return;
-    }
-
-    const isStale = Date.now() - this.lastEventAt > VISIBILITY_STALE_MS;
+    // A phone that changed its network keeps a stream in which nothing arrives any more.
+    const isStale = this.hadNoNetwork || Date.now() - this.lastEventAt > VISIBILITY_STALE_MS;
     const isDisconnected = !this.source || this.source.readyState !== EventSource.OPEN;
 
     if (isDisconnected || isStale) {
@@ -1101,22 +1174,17 @@ export class ThreadEventStream {
 
   private handleOffline = (): void => {
     if (this.closed) return;
-    if (this.source) {
-      this.source.close();
-      this.source = null;
-    }
-    this.setState('offline');
+    this.hadNoNetwork = true;
+    void this.lookWithoutNetwork();
   };
 
   private startStalenessMonitor(): void {
     this.stalenessTimer = window.setInterval(() => {
       if (this.closed || document.visibilityState === 'hidden') return;
-      if (navigator.onLine === false) {
-        this.setState('offline');
-        return;
-      }
       if (this.state === 'connected' && Date.now() - this.lastEventAt > STALE_THRESHOLD_MS) {
         this.connect();
+      } else if (this.state !== 'connected' && hasNoNetwork()) {
+        void this.lookWithoutNetwork();
       }
     }, 10_000);
   }

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openList } from './list.js';
 import { expectSavedOnDevice } from './saved.js';
 import { startProxy, type Proxy } from './servers.js';
 
@@ -67,7 +68,7 @@ test('the list tells which conversations open without the Mac', async ({ page })
   await ask(page, 'For the train');
   await page.goto(proxy.url);
   const row = (title: string) => page.locator('.thread-item').filter({ hasText: title });
-  await page.getByRole('button', { name: 'Open conversations' }).click();
+  await openList(page);
   await expect(row(other)).toBeVisible();
   await expect(page.getByText('Only on your Mac')).toHaveCount(0);
 

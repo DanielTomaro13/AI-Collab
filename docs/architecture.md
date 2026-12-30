@@ -2,7 +2,7 @@
 
 AI-Collab is one local server that runs several agent CLIs and an app for phone and Mac. It is built on Node.js (`>=22.16.0`, with its own `node:sqlite`), Hono, and a React/Vite PWA. For what the app does, start with the [README](../README.md).
 
-**On this page:** [Harness layers](#1-harness-layers) · [Runs and ways of working](#2-orchestration-state-machine) · [Prompt security](#3-cross-agent-prompt-security--anti-sycophancy) · [File changes](#suggested-file-changes) · [Saved teams](#saved-teams) · [Library](#library) · [Workflows](#workflows) · [Scheduled tasks](#scheduled-tasks) · [Messages for later](#messages-for-later) · [Context budget](#4-three-tier-static-to-volatile-context-budgeting) · [macOS sandbox](#5-macos-targeted-deny-seatbelt-sandboxing) · [Database](#6-nodejs-nodesqlite-wal--crash-recovery-reconcileonboot) · [Search](#search) · [Hooks and traces](#7-lifecycle-hooks--metadata-only-jsonl-traces) · [The web app](#8-the-web-app) · [Tests](#9-tests) · [Roadmap](#10-v2-roadmap-warm-pool-acp-agentclientprotocolsdk)
+**On this page:** [Harness layers](#1-harness-layers) · [Runs and ways of working](#2-orchestration-state-machine) · [Prompt security](#3-cross-agent-prompt-security--anti-sycophancy) · [File changes](#suggested-file-changes) · [Saved teams](#saved-teams) · [Library](#library) · [Workflows](#workflows) · [Scheduled tasks](#scheduled-tasks) · [Connections](#connections) · [Linked AIs](#linked-ais) · [Messages for later](#messages-for-later) · [Context budget](#4-three-tier-static-to-volatile-context-budgeting) · [macOS sandbox](#5-macos-targeted-deny-seatbelt-sandboxing) · [Database](#6-nodejs-nodesqlite-wal--crash-recovery-reconcileonboot) · [Search](#search) · [Hooks and traces](#7-lifecycle-hooks--metadata-only-jsonl-traces) · [The web app](#8-the-web-app) · [Tests](#9-tests) · [Roadmap](#10-v2-roadmap-warm-pool-acp-agentclientprotocolsdk)
 
 ---
 
@@ -34,6 +34,16 @@ flowchart TB
         SB["macOS Seatbelt (sandbox-exec)\n+ ProcessRunner (-pgid reaping)"]
     end
 
+    subgraph Conn["Connections (src/server/connections/)"]
+        Gate["Gateway of one turn\n(own port and key)"]
+        Out["Services over HTTPS\nPrograms in a sandbox of their own"]
+    end
+
+    subgraph Own["Linked AIs (src/server/linked/)"]
+        Ask["askServer()\n(one address, one key)"]
+        Srv["Own computers, or a company\n(Ollama, or like OpenAI)"]
+    end
+
     subgraph Store["Local Persistence (src/server/db/)"]
         DB["node:sqlite WAL (0600)\ndata/ai-collab.db"]
     end
@@ -42,6 +52,8 @@ flowchart TB
     Engine <--> Bus
     Engine --> Trace
     Engine --> Reg --> Adp --> SB
+    SB -->|"tools of this turn"| Gate --> Out
+    Reg -->|"text only"| Ask --> Srv
     Bus <--> DB
     Reg <--> DB
     Engine <--> DB
@@ -55,7 +67,9 @@ flowchart TB
 5. **Adapter & Sandbox Layer (`src/server/adapters/`, `src/server/sandbox/`):** Enforces global (`MAX_CONCURRENT_CHILDREN`, default `6`) and per-provider (`MAX_CONCURRENT_PER_PROVIDER`, default `2`) semaphores, consults SQLite-backed circuit breakers, wraps CLIs in macOS Seatbelt, and manages detached `-pgid` process lifecycles.
 6. **File changes (`src/server/changes/`):** The only code that copies a project folder or writes to one. The engine opens a copy for a run and hands it the answers; the routes look, apply, undo, and throw away. See [Suggested File Changes](#suggested-file-changes).
 7. **Library, workflows, and scheduled tasks (`src/server/library/`, `workflows/`, `schedules/`):** Texts that the owner chooses, and what starts runs of the engine one after the other or at a time. They add nothing to a run that they do not start or that nothing was chosen for. See [Library](#library), [Workflows](#workflows), and [Scheduled Tasks](#scheduled-tasks).
-8. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, runs (`plan_json`, `artifact_md`), rounds, messages, `work_items`, attachments, suggested file changes, saved teams, waiting messages, the owner's part of the library, workflows, scheduled tasks, the search index, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions. Pictures and added text files are files in `data/attachments/` (`src/server/attachments.ts`). Schema upgrades ship as numbered migrations in `src/server/db/migrations/`.
+8. **Connections (`src/server/connections/`):** The only way from an agent to a service or a program that the owner connected. The engine opens a gateway for a turn; nothing here runs for a conversation without a connection. See [Connections](#connections).
+9. **Linked AIs (`src/server/linked/`):** AIs besides the four, which the owner linked on the Mac. Each is an adapter of its own in the registry that speaks HTTP and starts no program. Without a linked AI nothing of it takes part. See [Linked AIs](#linked-ais).
+10. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, runs (`plan_json`, `artifact_md`), rounds, messages, `work_items`, attachments, suggested file changes, saved teams, waiting messages, the owner's part of the library, workflows, scheduled tasks, connections and the steps in them, the search index, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions. Pictures and added text files are files in `data/attachments/` (`src/server/attachments.ts`), and the sign-ins and keys of connections files in `data/connections/`. Schema upgrades ship as numbered migrations in `src/server/db/migrations/`.
 
 ---
 
@@ -128,7 +142,7 @@ stateDiagram-v2
 
 ### Access, Plan Check, and Retries
 
-- **Access (`src/shared/access.ts`, `src/server/access.ts`):** web search, reading one project folder, and suggesting changes to its files. An agent gets something only when the owner's limit, the conversation's switch, and the transport all allow it; for changes the folder has to be open for them as well. A run stores what each agent may use when it starts (`configSnapshot.access`). Before every turn the engine checks this again against the current limits, so access can be taken away during a run but never added. Routing, title, and summary calls get none, and a turn that moves to the paid API loses it.
+- **Access (`src/shared/access.ts`, `src/server/access.ts`):** web search, reading one project folder, suggesting changes to its files, and connections. An agent gets something only when the owner's limit, the conversation's switch, and the transport all allow it; for changes the folder has to be open for them as well. For a connection the limit is set on the Mac, with **Who may use it?**. A run stores what each agent may use when it starts (`configSnapshot.access`). Before every turn the engine checks this again against the current limits, so access can be taken away during a run but never added. Routing, title, and summary calls get none, and a turn that moves to the paid API loses it.
 - **Activity and sources:** adapters report `activity` and `citation` events. `turn-sources.ts` checks, limits, and cleans them before they are stored or shown. Links go along with an agent's text to its teammates, and the final answer lists its own links together with the ones it was given.
 - **Plan check:** after `team.plan` a run can go to `waiting_steer` and publish `team.plan.waiting` with a deadline. The wait ends exactly once: by the user's answer, the deadline, or a stop. The deadline goes away for good once the owner starts to work on the plan (`plan/hold`); the plan then waits for an answer or a stop. An answer that arrived before the deadline wins, even if its note is still being checked. The wait lives in memory, so a restart ends the run as `interrupted`.
 - **Retries:** a retry of a team step is rebuilt from the stored plan, the newest version of each part, the reviews, and the user's notes, with the same prompt builders as the run itself. A step that cannot be rebuilt is refused with `409`.
@@ -190,7 +204,7 @@ flowchart LR
 `src/server/workflows/` does up to six steps one after the other. Every part is an ordinary Parallel run of the engine, so what holds for a run holds for it: retries, limits, the trace.
 
 - **The plan is a copy** (`plan.ts`). When a workflow begins, the texts of its steps and roles, who does which step, and the most each agent may use are stored in `workflow_runs`. A later change in the library does not reach it, and file changes are never part of it. At most 4 agents work on a step, and at most 12 answers belong to one workflow.
-- **Who does what** is worked out by the same function in the app and on the server (`castWorkflow` in `src/shared/workflows.ts`), so the names under the box are the ones that are asked. An agent that works over a paid API takes part only when its name was shown.
+- **Who does what** is worked out by the same function in the app and on the server (`castWorkflow` in `src/shared/workflows.ts`), so the names under the box are the ones that are asked. When the workflow needs a connection, the app puts the agents that may use it first (`castNow` in `src/web/lib/workflows.ts`), and the server keeps that order. An agent that works over a paid API takes part only when its name was shown.
 - **What a step reads** is set by the step: the conversation before the question, or results of earlier steps (`configSnapshot.extras.reads`), always with the question itself. Later messages in the conversation see the question and the newest result, not the texts on the way.
 - **The runner** (`runner.ts`) looks every two seconds and at every start of the server. Before a run starts it is written down as a try in `workflow_tries`, so a stop of the Mac in between neither loses nor doubles a step.
 - **When an agent fails,** another one that is ready steps in for it. If nobody can, the workflow waits (`stuck`) until the owner taps, or begins another workflow.
@@ -202,12 +216,47 @@ flowchart LR
 - **The time** (`watch.ts`): while a task is on, it looks every 20 seconds. Times count in the zone in which the task was set up, over changes to summer and winter time as well (`nextTimes` in `src/shared/schedules.ts`). A gap of more than 90 seconds means that the Mac was asleep; a gap between two starts of the server means that it was off, updated, or that AI-Collab was not running. A clock that is set back does nothing twice.
 - **Too late:** the newest time that was missed still runs while it is useful (`usefulMinutes`) and at least 30 minutes before the next one. Older ones are kept as missed. After waking up the Mac gets three minutes to find its network, or less when the owner opens the app.
 - **Whether it may start** (`gate.ts`): one task at a time, and never beside another answer in its conversation. It waits while there is no internet, and while each agent that it may ask is at its limit, signed out, or on a plan that is more than 85% used, which leaves the rest to the owner. Otherwise it takes one that is ready: one of the agents the owner picked for it, or any agent if none was picked. All tasks together ask at most 30 questions in 24 hours.
-- **What it may use** is the lower of two things: what the screen showed when the owner switched it on, and what is allowed now. Raising a limit later does not reach a task that is on. It never gets the paid API, file changes, or a question back to the owner. If something it needs is switched off or gone, it pauses and says why.
+- **What it may use** is the lower of two things: what the screen showed when the owner switched it on, and what is allowed now. Raising a limit later does not reach a task that is on. It never gets the paid API, file changes, or a question back to the owner. With connections, the ceiling names each tool together with what the service says about it, only tools that run without asking are in it, and the owner signs exactly this ceiling (`forTask` in `src/server/routes/connections.ts`). If something it needs is switched off or gone, it pauses and says why. An answer of it that somebody asks for again by hand is like any other in its conversation: tools ask there as usual.
 - **What it knows** (`briefing.ts`): its question, the date, the wishes of the owner, its last results, the first words of up to 60 older ones, and what the owner wrote below the last result. The rest of the conversation is not sent.
-- **When it stops by itself:** after three failures in a row, after ten results that nobody opened, when its conversation is put away, and when the device that switched it on is signed out. A device stays signed in for 30 days. When the same browser is connected again after that, with the same account, its tasks go on (`goOnFor`), and the switches of their conversations stay as they are.
+- **When it stops by itself:** after three failures in a row, after ten results that nobody opened, when its conversation is put away, and when the device to which it belongs is signed out: the one that changed it last, or, with connections, the one that gave the yes. A device stays signed in for 30 days. When the same browser is connected again after that, with the same account, its tasks go on (`goOnFor`), except those with a connection, and the switches of their conversations stay as they are.
 - **Long rows:** after 90 results a task goes on in a new conversation, and the old one is archived. 100 times are kept for each task.
 - **Notifications** (`notices.ts`) name the time, never the task. Several times that were missed make one notification, and a task that is missed again and again stops telling.
 - **Tests** give the server a clock of their own (`clock` in `StartServerOptions`), so days pass in milliseconds.
+
+### Connections
+
+`src/server/connections/` lets agents use services over the web (MCP over HTTPS) and programs from npm (MCP over their input and output). With no connection nothing of it takes part in a run, and the prompts stay as they were.
+
+- **Who may allow what.** Everything that gives agents more is in one class, `Widen` (`store-widen.ts`). Only the page on the Mac uses it, and the routes that check a proof of the owner. Everybody else can only take away (`ConnectionStore.lower`). A test reads the imports.
+- **The page on the Mac** (`mac-page*.ts`) is a program of its own, `npm run connections`, at `127.0.0.1:8786`. It works without scripts. Its address has a random part that is new at each start, and it ends after 30 minutes without use. The server reads what it stored at the next call.
+- **What a tool may do** is a rule of its own: `off`, `ask`, or `free`. Each tool is remembered with a hash of everything that the service says about it (`digest.ts`). When a service offers something else under the name, the tool is `off` until the owner has looked at it. The lists are compared each time a turn first reaches the service. Whether a tool only looks things up is taken from the service and from its name (`tools.ts`), and corrected by the owner.
+- **The gateway** (`gateway.ts`) listens on `127.0.0.1` at a random port, only while turns with connections run and a minute after them. Each turn has a key of its own, which ends with it. It takes `POST /mcp` alone, and refuses requests with an `Origin`, with another `Host`, or with the headers of a proxy. The [adapters guide](adapters.md#connections-adapterturnrequestgateway) says how the four programs are told about it.
+- **Which tools a turn gets** (`turn-tools.ts`): those that are not off, of connections that are on in the conversation and that this agent may use, at most 60. Tools that change something are there only when one agent works alone: a single answer, also in a workflow, a step of a Relay, or a part of a team. In all other turns, such as side by side, Work It Out, the plan, the reviews, and the final answer, there are only those that look things up.
+- **One call** (`calls.ts`) is one row in `tool_calls`, which is the question, the live line, and the record in one. Before it goes out, everything is looked at again: is it still on, is it the same tool, does it need a yes. Also a `free` tool asks when the text looks like a password, holds a mail address (for looking something up, any address) that is neither in the owner's question nor of the service (`addresses.ts`), is very long for looking something up, or when something from another connection or from project files was already read for the same question, also in an earlier part of a workflow. What a linked AI wrote for it counts in the same way (`run-facts.ts`). Earlier questions of the conversation do not count, whoever answered them. The owner can answer for ten minutes (`TOOL_YES_TIMEOUT_MS`). When that time ran out once, the run asks nothing more until the owner has answered something.
+- **A change is made once.** The same change in the same conversation always asks again. A scheduled task makes it anew each time it comes; there it is left out only when it was made for the same time already, or when nobody knows whether an earlier one was made. When the connection breaks after a change went out, its state is `unknown`, and nothing sends it again: not the gateway, not a retry over the paid API, and not the server after a restart. A step whose end could not be written down, as on a full disk, ends with its run by the same rule as at the next start (`endRun` in `src/server/connections/store.ts`).
+- **The yes** (`src/server/security/owner-yes.ts`) is a WebAuthn signature of the device over exactly one act: this connection in this conversation, or this step with these values. It counts for one signed-in device, once, and for 5 to 10 minutes. A device becomes able to do it with six digits from the page on the Mac.
+- **Services** are reached through `safe-fetch.ts`: only `https://`, only public addresses, and never a port of the app itself. The one exception is an address in the home network that the owner named. Signing in is OAuth with PKCE (`sign-in.ts`); the pages of the sign-in have to belong to the service.
+- **Programs** (`program*.ts`) are packages from npm in one exact version. They are installed without running any script of them (`npm ci --ignore-scripts`), and everything has to come from the registry with a checksum. They run under `connection.sb`, see [below](#5-macos-targeted-deny-seatbelt-sandboxing). A program starts with the first call and ends five minutes after the last one, or right after it when its connection is switched off.
+- **What comes back** is cleaned of keys and of signs that nobody can see, marked as material and not instructions, and cut at 200,000 characters. An agent gets it in parts that its program takes whole. It is deleted after 90 days.
+- **Skills and plugins from elsewhere** (`parcel*.ts`) come in through a bare clone in an empty folder of its own, with a `git` that knows no settings of this Mac. Only texts are read out of it; nothing is unpacked or started.
+- **Tests:** `tests/stand-in-service.ts` is a service with a sign-in, a key, and tools that misbehave on request. `tests/connections-*.test.ts` have the calls, the gateway, and the store, `tests/connection-sandbox*.test.ts` the profile for programs.
+
+### Linked AIs
+
+`src/server/linked/` makes other AIs take part: Ollama, everything that speaks like OpenAI (`/chat/completions`) on the owner's computers, and companies with a key. The [guide](other-ais.md) is for the owner; this is for whoever works on the code.
+
+- **An id** is `own:` and ten signs (`ProviderId = BuiltInId | LinkedId` in `src/shared/types.ts`). It never changes and is never given out again. People and prompts see the name and the short name behind the `@` (`names.ts`). Those of removed ones stay known, so that old answers keep their author.
+- **A row and a file.** `linked_ais` (`016_linked_ais.sql`) holds what everybody may know. `data/linked/<id>.json` holds the address once more, the place, and the key (`permit.ts`). `openLink()` (`link.ts`) gives an AI only when both agree, and reads both each time. So a change on the Mac counts for the next question, and a second later also for an answer that is being written.
+- **Who may change what** is the same as for connections. `WidenAis` (`widen.ts`) adds, changes, and removes; only the page on the Mac uses it. `LinkedStore` can switch on and off and learn how a server counts. `tests/linked-doors.test.ts` reads the imports, and looks for addresses and keys in what a device gets.
+- **The place** (`place.ts`) follows from the address: `this-mac`, `own-network`, or `company`. The owner can only make it stricter, for a program at home that passes questions on. `askServer()` (`ask.ts`) is the only function that sends something. It follows no redirect, and `refusesFor()` looks at the number behind the name before the connection stands.
+- **One question** (`asking.ts`): ask Ollama whether the model is loaded and load it if not, send, read the stream (`stream.ts`), and end with `done` or one error. What went wrong is told by `problems.ts`, in words for the owner, with those of the server as a quotation. An answer has begun once its first word came; after that nothing is asked again. Two on one server take turns.
+- **Ollama** is asked through its own `/api/chat`, because only there it refuses a question that is too long, and with `:local` behind the name of the model, so that it refuses to pass the question on.
+- **Nothing is cut in silence.** `fit.ts` counts more carefully than the rest of the app, and learns from what each server says that it counted. `roomFor()` says how much one AI takes in. The engine builds a prompt of its own for each linked reader; the four share theirs, as before. What had no room is kept in the run (`missed`) and shown below the answer.
+- **Who is asked:** `chosenByItself()` in `src/shared/linked.ts` decides alone whom the app takes without being told, on the server and in the app: one of the four if any can answer, else own computers that may, else, for Auto, a company that may. `tests/unchanged-without-extras.test.ts` holds that without a linked AI every prompt and every choice stays as it was.
+- **Money** (`money.ts`): the adapter counts itself while it writes, and stops at what the run and the day still allow. A price that is not known counts high. The sum of the day gets the cost every ten seconds and is corrected at the end (`SpendSoFar` in `src/server/orchestrator/spend.ts`), so that a crash loses little.
+- **The page on the Mac** (`mac-page-ais.ts`, `mac-page-ai-views.ts`) is part of the one for connections, at `/ais`. What a person chose stays in memory until the last step (`Draft`). `lists.ts` reads the lists of models, `known-ais.ts` has the ready choices with their dated prices. Nothing is switched on before `tryOut()` got an answer.
+- **Going back to a copy** switches all of them off (`scripts/restored-ais.ts`).
+- **Tests:** `tests/stand-in-chat.ts` is a server that answers, and misbehaves on request, in both forms; `tests/stand-in-lists.ts` has the lists of models. `tests/linked-*.test.ts` have the rest.
 
 ### Messages for Later
 
@@ -330,6 +379,7 @@ Implemented in `src/server/sandbox/seatbelt.ts` and `src/server/sandbox/cli-chat
   - `strict` *(recommended under `launchd`)* — refuses to spawn if `probeSeatbelt()` fails (`SANDBOX_ERROR`).
   - `auto` *(default for dev)* — probes Seatbelt and runs the CLIs without it if it is nested or the host is not a Mac. The log then has `sandbox_unavailable`, and Settings → General says so for each agent.
   - `off` — disables Seatbelt wrapping.
+- **Programs of connections** have a profile of their own, `connection.sb`, and there everything is closed at first (`(deny default)`). It opens macOS and Node for reading, the code of the program, its own folder for writing, the one folder that the owner chose for reading, and ports 443 and 80 if the internet was allowed. No other program can be started from inside. `SANDBOX_MODE` does not count here: without a working sandbox no such program starts (`src/server/sandbox/connection.ts`). `cli-chat.sb` closes the folder with these programs and `data/` with the keys to all agents.
 
 ---
 
@@ -352,7 +402,7 @@ AI-Collab uses Node's built-in synchronous `node:sqlite` (`DatabaseSync`) with z
 - **Backups (`src/server/db/backup.ts`):** `npm run db:backup` writes a snapshot with `VACUUM INTO` while the server runs. The file is called `.partial` until it is complete.
 - **A copy before every upgrade:** the same function copies a database that holds conversations to `data/backups/before-upgrade-….db` before migrations run, and keeps the newest three. If the copy fails, no migration runs and the server says why. Migrations that rebuild tables need up to four times the used size of the database for a short time, so the free space is checked first.
 - **Pictures and added files** are written to `data/attachments/` (`0600`) and removed with their conversation. At start, files that have belonged to no message for 7 days are removed. The database notes the full path from when a file was stored; the app uses only the file name and looks in the current `data/attachments/`, so a moved or copied data folder works.
-- **Restoring a backup** leaves project folders as they are, except that writing which was cut off is put back first. Changes that were being written when the backup was made wait for the owner again (`scripts/restore-db.ts`).
+- **Restoring a backup** leaves project folders as they are, except that writing which was cut off is put back first. Changes that were being written when the backup was made wait for the owner again (`scripts/restore-db.ts`). Of the switch, the agents, and the rules of each connection, the lower of then and now counts, which tools only look things up is as it is now, and steps that were under way are over (`scripts/restored-connections.ts`). In each conversation connections are off, with every "always", and scheduled tasks with connections wait for a new yes. What agents may use, and which folders are there and open for changes, is never more than now, as long as both databases began as the same one (`scripts/restored-limits.ts`). Linked AIs are off, and nothing chooses them by itself (`scripts/restored-ais.ts`).
 - **Room for branches (`001_init.sql`):** `runs.parent_turn_id` can hold the turn that a run branches from. The app does not use it yet. `threads.workspace_id` holds the project folder, and `runs.forked_from_run_id` the run that was handed to the team.
 
 ### Search
@@ -433,9 +483,10 @@ The app is in `src/web/`: `App.tsx` holds the state, `components/` the screens, 
 - **Real CLIs** (`.github/workflows/real-clis.yml`), when the adapters, the sandbox, or these tests change, and on demand: a Mac installs the current `claude`, `codex`, and `agy`, and `grok` in versions 1 and 2, and runs them through the adapters, in the real sandbox and without accounts. Small local servers stand in for the models (`tests/stand-in-models.ts`, `tests/stand-in-gemini.ts`) and ask for tools that the turn does not allow.
   - Claude and Grok (`tests/real-clis.test.ts`) answer, read a file in the project folder, and get neither a file outside it, a file with passwords, nor a command. Both versions of Grok are also asked to read, list, and search around folders with unusual names, and must leave no text of a turn on the disk.
   - ChatGPT answers and reads no file.
+  - With connections (`tests/real-gateway.test.ts`) all four see exactly the tools of the turn, call them, wait for a slow one, and get nothing else.
   - Antigravity (`tests/real-agy.test.ts`) answers, is refused every tool in a chat, reads only in the project folder, searches the web only when that is on, and keeps its limits when it is started in Auto mode. This runs with and without the sandbox.
 
-**Not covered:** real accounts, what real models do with the prompts, a real iPhone or Android phone, and the delivery of notifications through Apple or Google. `npm run doctor -- --check-access` tests the limits on your own Mac with your own accounts.
+**Not covered:** real accounts, also at the services that can be connected and at the companies that can be linked, a linked AI on a Mac, what real models do with the prompts, a real iPhone or Android phone, and the delivery of notifications through Apple or Google. `npm run doctor -- --check-access` tests the limits on your own Mac with your own accounts.
 
 ---
 

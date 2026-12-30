@@ -11,12 +11,11 @@ import type {
   ThreadRecord,
   WorkItemRecord,
 } from '../shared/types.js';
-import { describeDissent } from '../shared/wording.js';
+import { agentName, describeDissent } from '../shared/wording.js';
 import type { TeamQuestion } from '../shared/workload.js';
 import { collectCitations, toSafeLinks } from '../web/lib/access.js';
 import { withPeerNames } from '../web/lib/council.js';
 import {
-  AGENT_META,
   CONSENSUS_WORDS,
   MODE_LABELS,
   STANCE_WORDS,
@@ -273,7 +272,7 @@ function withoutRetried(messages: MessageRecord[]): MessageRecord[] {
   );
 }
 
-const nameOf = (id: ProviderId | null) => (id ? (AGENT_META[id]?.name ?? id) : '');
+const nameOf = (id: ProviderId | null) => (id ? agentName(id) : '');
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 

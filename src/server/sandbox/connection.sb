@@ -1,0 +1,244 @@
+;; AI-Collab macOS Seatbelt profile for the programs that the owner connected
+;;
+;; Everything is closed, and the rules below open what such a program needs:
+;; macOS and Node for reading, its own code for reading, its own folder for
+;; writing, one folder of the owner for reading, and the internet if chosen.
+;; npm installs a program inside the same profile. sandbox/connection.ts starts
+;; both, and it tries the profile before each start.
+;;
+;; The last rule that matches decides, but only among rules that name the same
+;; operation: a rule for `file-read-data` beats every rule for `file-read*`.
+;;
+;; All parameters are canonical paths and come over `sandbox-exec -D KEY=VALUE`.
+
+(version 1)
+(deny default)
+
+;; 1. Node, and no other program. Nothing may be started from inside.
+(allow process-exec
+  (literal (param "NODE_BINARY")))
+(allow process-info* (target self))
+(allow signal (target self))
+
+;; 2. What Node needs to know about this Mac. The names are listed one by one,
+;;    because others tell which programs run and how they were started. No
+;;    keychain, no clipboard, no other apps.
+(allow sysctl-read
+  (sysctl-name-prefix "hw.")
+  (sysctl-name "machdep.cpu.brand_string")
+  (sysctl-name "kern.argmax")
+  (sysctl-name "kern.boottime")
+  (sysctl-name "kern.hostname")
+  (sysctl-name "kern.maxfilesperproc")
+  (sysctl-name "kern.maxproc")
+  (sysctl-name "kern.osproductversion")
+  (sysctl-name "kern.osrelease")
+  (sysctl-name "kern.ostype")
+  (sysctl-name "kern.osvariant_status")
+  (sysctl-name "kern.osversion")
+  (sysctl-name "kern.secure_kernel")
+  (sysctl-name "kern.usrstack64")
+  (sysctl-name "kern.version")
+  (sysctl-name "sysctl.proc_cputype")
+  (sysctl-name "vm.loadavg"))
+(allow mach-lookup
+  (global-name "com.apple.logd")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.system.opendirectoryd.libinfo"))
+(allow ipc-posix-shm-read-data
+  (ipc-posix-name "apple.shm.notification_center"))
+
+;; 3. Reading: macOS itself, Node with the libraries it is linked to, and the
+;;    program's own two folders.
+(allow file-read* file-test-existence
+  (literal "/")
+  (literal "/etc")
+  (literal "/tmp")
+  (literal "/var")
+  (subpath "/System/Library")
+  (subpath "/System/Cryptexes")
+  (subpath "/System/iOSSupport")
+  (subpath "/System/Volumes/Preboot/Cryptexes")
+  (subpath "/Library/Apple")
+  (subpath "/usr/lib")
+  (subpath "/usr/share")
+  (subpath "/private/var/db/dyld")
+  (subpath "/private/var/db/timezone")
+  (literal "/private/etc/hosts")
+  (literal "/private/etc/localtime")
+  (literal "/private/etc/passwd")
+  (literal "/private/etc/protocols")
+  (literal "/private/etc/resolv.conf")
+  (literal "/private/etc/services")
+  (subpath "/private/etc/ssl")
+  (literal "/private/var/run/resolv.conf")
+  (literal "/dev/null")
+  (literal "/dev/random")
+  (literal "/dev/urandom")
+  (literal "/dev/zero")
+  (literal "/dev/dtracehelper")
+  (subpath "/dev/fd"))
+(allow file-read* file-test-existence file-map-executable
+  (literal (param "NODE_BINARY"))
+  (subpath (param "NODE_LIB_DIR"))
+  (subpath "/opt/homebrew/Cellar")
+  (subpath "/opt/homebrew/lib")
+  (subpath "/opt/homebrew/opt")
+  (subpath "/usr/local/Cellar")
+  (subpath "/usr/local/lib")
+  (subpath "/usr/local/opt")
+  (subpath "/opt/local/lib")
+  (subpath "/nix/store")
+  (subpath (param "CODE_DIR")))
+(allow file-map-executable
+  (subpath "/System/Library")
+  (subpath "/System/Cryptexes")
+  (subpath "/System/iOSSupport")
+  (subpath "/System/Volumes/Preboot/Cryptexes")
+  (subpath "/Library/Apple")
+  (subpath "/usr/lib"))
+(allow file-read* file-test-existence
+  (subpath "/opt/homebrew/etc/ca-certificates")
+  (subpath "/opt/homebrew/etc/openssl@3")
+  (subpath "/usr/local/etc/ca-certificates")
+  (subpath "/usr/local/etc/openssl@3")
+  (subpath (param "STATE_DIR")))
+
+;;    Node looks up every folder on the way to a file. Their contents stay
+;;    closed.
+(allow file-read-metadata file-test-existence
+  (path-ancestors (param "NODE_BINARY"))
+  (path-ancestors (param "CODE_DIR"))
+  (path-ancestors (param "STATE_DIR"))
+  (path-ancestors (param "FOLDER")))
+
+;; 4. The one folder that the owner chose, only for reading. Files with
+;;    passwords or keys stay closed in it, also when their names have capital
+;;    letters. This repeats the lists in secret-files.ts.
+(allow file-read* file-test-existence
+  (subpath (param "FOLDER")))
+(deny file-read-data file-read-xattr
+  (require-all
+    (subpath (param "FOLDER"))
+    (require-any
+      (regex #"/\.[eE][nN][vV]$")
+      (regex #"/\.[eE][nN][vV]\.[^/]*$")
+      (regex #"/\.[eE][nN][vV]-[^/]*$")
+      (regex #"/\.[eE][nN][vV]_[^/]*$")
+      (regex #"/\.[eE][nN][vV]~$")
+      (regex #"/[^/]*\.[eE][nN][vV]$")
+      (regex #"/\.[eE][nN][vV][rR][cC]$")
+      (regex #"/[^/]*\.[pP][eE][mM]$")
+      (regex #"/[^/]*\.[kK][eE][yY]$")
+      (regex #"/[^/]*\.[pP]12$")
+      (regex #"/[^/]*\.[pP][fF][xX]$")
+      (regex #"/[^/]*\.[pP]8$")
+      (regex #"/[^/]*\.[pP][pP][kK]$")
+      (regex #"/[^/]*\.[jJ][kK][sS]$")
+      (regex #"/[^/]*\.[kK][eE][yY][sS][tT][oO][rR][eE]$")
+      (regex #"/[^/]*\.[kK][dD][bB][xX]$")
+      (regex #"/[iI][dD]_[rR][sS][aA][^/]*$")
+      (regex #"/[iI][dD]_[dD][sS][aA][^/]*$")
+      (regex #"/[iI][dD]_[eE][cC][dD][sS][aA][^/]*$")
+      (regex #"/[iI][dD]_[eE][dD]25519[^/]*$")
+      (regex #"/\.[nN][pP][mM][rR][cC]$")
+      (regex #"/\.[nN][eE][tT][rR][cC]$")
+      (regex #"/_[nN][eE][tT][rR][cC]$")
+      (regex #"/\.[pP][yY][pP][iI][rR][cC]$")
+      (regex #"/\.[pP][gG][pP][aA][sS][sS]$")
+      (regex #"/\.[hH][tT][pP][aA][sS][sS][wW][dD]$")
+      (regex #"/\.[gG][iI][tT]-[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]$")
+      (regex #"/\.[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]$")
+      (regex #"/\.[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[^/]*$")
+      (regex #"/[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]$")
+      (regex #"/[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[jJ][sS][oO][nN]$")
+      (regex #"/[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[yY][mM][lL]$")
+      (regex #"/[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[yY][aA][mM][lL]$")
+      (regex #"/[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[tT][oO][mM][lL]$")
+      (regex #"/[sS][eE][cC][rR][eE][tT][sS]\.[jJ][sS][oO][nN]$")
+      (regex #"/[sS][eE][cC][rR][eE][tT][sS]\.[yY][mM][lL]$")
+      (regex #"/[sS][eE][cC][rR][eE][tT][sS]\.[yY][aA][mM][lL]$")
+      (regex #"/[sS][eE][cC][rR][eE][tT][sS]\.[tT][oO][mM][lL]$")
+      (regex #"/[^/]*\.[tT][fF][sS][tT][aA][tT][eE]$")
+      (regex #"/[^/]*\.[tT][fF][sS][tT][aA][tT][eE]\.[^/]*$")
+      (regex #"/\.[mM][yY]\.[cC][nN][fF]$")
+      (regex #"/\.[sS]3[cC][fF][gG]$")
+      (regex #"/\.[bB][oO][tT][oO]$")
+      (regex #"/\.[dD][oO][cC][kK][eE][rR][cC][fF][gG]$")
+      (regex #"/\.[vV][aA][uU][lL][tT]-[tT][oO][kK][eE][nN]$")
+      (regex #"/\.[vV][aA][uU][lL][tT]_[pP][aA][sS][sS]$")
+      (regex #"/[^/]*\.[tT][fF][vV][aA][rR][sS]$")
+      (regex #"/[^/]*\.[tT][fF][vV][aA][rR][sS]\.[jJ][sS][oO][nN]$")
+      (regex #"/[kK][uU][bB][eE][cC][oO][nN][fF][iI][gG]$")
+      (regex #"/[cC][lL][iI][eE][nN][tT]_[sS][eE][cC][rR][eE][tT][^/]*\.[jJ][sS][oO][nN]$")
+      (regex #"/[sS][eE][rR][vV][iI][cC][eE]-[aA][cC][cC][oO][uU][nN][tT][^/]*\.[jJ][sS][oO][nN]$")
+      (regex #"/[sS][eE][rR][vV][iI][cC][eE]_[aA][cC][cC][oO][uU][nN][tT][^/]*\.[jJ][sS][oO][nN]$")
+      (regex #"/[sS][eE][rR][vV][iI][cC][eE][aA][cC][cC][oO][uU][nN][tT][^/]*\.[jJ][sS][oO][nN]$")
+      (regex #"/[sS][eE][rR][vV][iI][cC][eE]A[cC][cC][oO][uU][nN][tT][^/]*\.[jJ][sS][oO][nN]$")
+      (regex #"/[^/]*[fF][iI][rR][eE][bB][aA][sS][eE]-[aA][dD][mM][iI][nN][sS][dD][kK][^/]*\.[jJ][sS][oO][nN]$")
+      (regex #"/[^/]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[jJ][sS][oO][nN]$")
+      (regex #"/[^/]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[jJ][sS][oO][nN]\.[bB][aA][kK]$")
+      (regex #"/[^/]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[jJ][sS][oO][nN]\.[oO][lL][dD]$")
+      (regex #"/[aA][wW][sS]_[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]$")
+      (regex #"/[gG][cC][pP]_[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]$")
+      (regex #"/[gG][oO][oO][gG][lL][eE]_[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]$")
+      (regex #"/[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[cC][sS][vV]$")
+      (regex #"/[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[tT][xX][tT]$")
+      (regex #"/[pP][aA][sS][sS][wW][oO][rR][dD]\.[tT][xX][tT]$")
+      (regex #"/[pP][aA][sS][sS][wW][oO][rR][dD][sS]\.[tT][xX][tT]$")
+      (regex #"/[pP][aA][sS][sS][wW][oO][rR][dD][sS]\.[cC][sS][vV]$")
+      (regex #"/[pP][aA][sS][sS][wW][oO][rR][dD][sS]\.[jJ][sS][oO][nN]$")
+      (regex #"/[wW][pP]-[cC][oO][nN][fF][iI][gG]\.[pP][hH][pP]$")
+      (regex #"/\.[bB][aA][sS][hH]_[hH][iI][sS][tT][oO][rR][yY]$")
+      (regex #"/\.[zZ][sS][hH]_[hH][iI][sS][tT][oO][rR][yY]$")
+      (regex #"/\.[pP][yY][tT][hH][oO][nN]_[hH][iI][sS][tT][oO][rR][yY]$")
+      (regex #"/\.[pP][sS][qQ][lL]_[hH][iI][sS][tT][oO][rR][yY]$")
+      (regex #"/\.[mM][yY][sS][qQ][lL]_[hH][iI][sS][tT][oO][rR][yY]$")
+      (regex #"/\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG]$")
+      (regex #"/\.[sS][sS][hH](/|$)")
+      (regex #"/\.[aA][wW][sS](/|$)")
+      (regex #"/\.[gG][nN][uU][pP][gG](/|$)")
+      (regex #"/\.[dD][oO][cC][kK][eE][rR](/|$)")
+      (regex #"/\.[kK][uU][bB][eE](/|$)"))))
+
+;; 5. Writing: only its own folder. The folder itself cannot be replaced by a
+;;    link, which would move this rule to another place at the next start.
+(allow file-write*
+  (subpath (param "STATE_DIR")))
+(deny file-write-unlink file-write-create
+  (literal (param "STATE_DIR")))
+(allow file-write-data
+  (literal "/dev/null")
+  (literal "/dev/zero")
+  (literal "/dev/dtracehelper"))
+(allow file-ioctl
+  (literal "/dev/dtracehelper"))
+
+;; 6. The internet, if the owner chose it: web addresses, and looking up their
+;;    names. Programs on this Mac listen on other ports, so those stay closed
+;;    under every address of this Mac. Nothing may be opened for others.
+(if (string=? (param "INTERNET") "TRUE")
+  (begin
+    (allow network-outbound
+      (literal "/private/var/run/mDNSResponder")
+      (remote tcp "*:443")
+      (remote tcp "*:80"))
+    (allow system-socket
+      (require-all
+        (socket-domain AF_SYSTEM)
+        (socket-protocol 2)))
+    ;; Which addresses this Mac has. Without it no name can be looked up.
+    (allow sysctl-read
+      (sysctl-name-prefix "net.routetable."))
+    (allow mach-lookup
+      (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+      (global-name "com.apple.SystemConfiguration.configd"))))
+(deny network-outbound
+  (remote ip "localhost:*"))
+
+;; 7. AI-Collab's own data stays closed, whatever is open above.
+(deny file-read* file-read-data file-read-metadata file-read-xattr file-test-existence file-map-executable
+  (subpath (param "APP_DATA_DIR")))
+(deny file-write* file-write-create file-write-data file-write-unlink
+  (subpath (param "APP_DATA_DIR")))

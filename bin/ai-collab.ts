@@ -5,21 +5,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/server/config.js';
+import { chosenByItself, linkedHealth, mentionsOf, type ProvidersAnswer } from '../src/shared/linked.js';
 import {
   COUNCIL_LENSES,
   PROVIDER_IDS,
   QUALITY_TIERS,
+  type BuiltInId,
   type CouncilLens,
   type MessageRecord,
   type ProviderId,
   type QualityTier,
   type RunMode,
 } from '../src/shared/types.js';
+import { promptName, setLinkedNames } from '../src/shared/wording.js';
 
 interface ParsedArgs {
   command: string;
   positionals: string[];
-  agents?: ProviderId[];
+  /** As they were typed: one of the four, or what `@` calls a linked AI by. */
+  agents?: string[];
   quality?: QualityTier;
   lens?: CouncilLens;
   threadId?: string;
@@ -37,6 +41,7 @@ Usage:
   ai-collab export  <threadId>
 
 A conversation that is continued with --thread keeps its own agents and settings unless you name others.
+An AI that you linked with "npm run ais" is called by what stands behind its @ in the app, for example: -a study
 
 Tips:
   - Pipe context via stdin: pbpaste | ai-collab council "critique this"
@@ -44,33 +49,45 @@ Tips:
     Pass --cancel-on-exit to abort the run on Ctrl+C instead.
 `;
 
-function parseAgentsList(raw: string): ProviderId[] {
-  const aliasMap: Record<string, ProviderId> = {
-    agy: 'antigravity',
-    antigravity: 'antigravity',
-    claude: 'claude',
-    grok: 'grok',
-    codex: 'codex',
-    chatgpt: 'codex',
-  };
-  const parts = raw
+function parseAgentsList(raw: string): string[] {
+  const names = raw
     .split(',')
-    .map((s) => s.trim().toLowerCase())
+    .map((s) => s.trim().toLowerCase().replace(/^@/, ''))
     .filter(Boolean);
-  if (parts.length === 0) {
+  if (names.length === 0) {
     throw new Error('At least one agent must be specified with -a/--agents.');
   }
-  const resolved: ProviderId[] = [];
-  for (const part of parts) {
-    const mapped = aliasMap[part];
-    if (!mapped || !PROVIDER_IDS.includes(mapped)) {
-      throw new Error(`Unknown agent "${part}". Valid agents: ${PROVIDER_IDS.join(', ')} (or agy, chatgpt).`);
-    }
-    if (!resolved.includes(mapped)) {
-      resolved.push(mapped);
-    }
-  }
-  return resolved;
+  return names;
+}
+
+const CALLED: Record<string, BuiltInId> = {
+  agy: 'antigravity',
+  antigravity: 'antigravity',
+  claude: 'claude',
+  grok: 'grok',
+  codex: 'codex',
+  chatgpt: 'codex',
+};
+
+/** The agents that were meant. `linked`: what the app says about those that the owner linked. */
+function findAgents(names: readonly string[], linked: ProvidersAnswer['linked']): ProviderId[] {
+  const others = mentionsOf(linked?.ais ?? []);
+  const found = names.map((name) => {
+    const id = (Object.hasOwn(CALLED, name) ? CALLED[name] : undefined) ?? others.find(({ short }) => short === name)?.id;
+    if (id) return id;
+    const valid = [...PROVIDER_IDS, ...(linked?.ais ?? []).map(({ short }) => short)].join(', ');
+    throw new Error(`Unknown agent "${name}". Valid agents: ${valid} (or agy, chatgpt).`);
+  });
+  return [...new Set(found)];
+}
+
+const USUAL_AGENTS: readonly ProviderId[] = ['antigravity', 'claude', 'grok'];
+
+/** Of a new conversation without `-a`. Linked AIs only when none of the four can answer, as in the app. */
+function usualAgents({ providers, linked }: ProvidersAnswer): ProviderId[] {
+  if (!linked) return [...USUAL_AGENTS];
+  const chosen = chosenByItself([...providers, ...linked.ais.map((view) => linkedHealth(view))], 'auto').map(({ provider }) => provider);
+  return chosen.length > 0 && !chosen.some((id) => PROVIDER_IDS.includes(id as BuiltInId)) ? chosen : [...USUAL_AGENTS];
 }
 
 function parseCliArgs(argv: string[]): ParsedArgs {
@@ -325,7 +342,7 @@ async function streamRunSse(opts: {
         process.stdout.write(`\n--- Round ${round.roundIndex ?? '?'}: ${round.roundKind ?? 'round'} ---\n`);
       } else if (evType === 'message.started') {
         const msg = (payload.message ?? {}) as { id?: string; agentId?: string; kind?: string };
-        const agent = msg.agentId ?? 'agent';
+        const agent = msg.agentId ? promptName(msg.agentId) : 'agent';
         printer.start(String(msg.id), msg.kind === 'synthesis' ? `${agent} (synthesis)` : agent);
       } else if (evType === 'message.delta') {
         printer.add(String(payload.messageId), typeof payload.delta === 'string' ? payload.delta : '');
@@ -479,7 +496,11 @@ async function main(): Promise<void> {
 
   // A conversation that goes on keeps its own settings, so only what was asked for is sent.
   const isNew = !args.threadId;
-  const agents = args.agents ?? (isNew ? (['antigravity', 'claude', 'grok'] as ProviderId[]) : undefined);
+  // Only the app that runs knows which AIs are linked, and what they are called.
+  const asksForLinked = !args.agents?.every((name) => Object.hasOwn(CALLED, name));
+  const known = asksForLinked ? await apiJson<ProvidersAnswer>(localUrl, cliToken, '/api/providers/health') : null;
+  if (known?.linked) setLinkedNames([...known.linked.ais, ...known.linked.gone]);
+  const agents = args.agents ? findAgents(args.agents, known?.linked) : isNew ? usualAgents(known!) : undefined;
   const quality = args.quality ?? (isNew ? 'fast' : undefined);
   const lens = args.lens ?? (isNew ? 'balanced' : undefined);
   const councilConfig = mode === 'council' && lens ? { lens } : undefined;
@@ -547,8 +568,14 @@ async function main(): Promise<void> {
   });
 }
 
+/** Nobody listens at the address of the app. `fetch` itself only says that it failed. */
+const isNobodyThere = (err: unknown): boolean =>
+  err instanceof TypeError && (err.cause as NodeJS.ErrnoException | undefined)?.code === 'ECONNREFUSED';
+
 main().catch((err: unknown) => {
-  const msg = err instanceof Error ? err.message : String(err);
+  const msg = isNobodyThere(err)
+    ? 'AI-Collab does not answer on this Mac. In its folder, npm run doctor says whether it is running.'
+    : err instanceof Error ? err.message : String(err);
   print(process.stderr, `ai-collab error: ${msg}\n`);
   process.exit(1);
 });

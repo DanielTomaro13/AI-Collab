@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ProviderId } from '../../shared/types.js';
-import { AGENT_META, joinNames } from '../lib/format.js';
+import { agentName } from '../../shared/wording.js';
+import { joinNames } from '../lib/format.js';
 import type { PendingPdf } from '../lib/pending-pdfs.js';
 import { CloseIcon, FileIcon } from './Icons.js';
 
@@ -55,7 +56,7 @@ function PictureOffer({
   onDraw,
 }: Pick<PdfCardProps, 'pdf' | 'lookers' | 'roomForPictures' | 'onDraw'>) {
   const count = Math.min(pdf.pages, roomForPictures);
-  const names = joinNames(lookers.others.map((id) => AGENT_META[id].name), 'or');
+  const names = joinNames(lookers.others.map((id) => agentName(id)), 'or');
   let advice = 'You can send its pages as pictures instead.';
   if (lookers.chosen.length === 0) {
     advice = names

@@ -5,19 +5,22 @@ import type {
   ProviderHealth,
   ThreadSummary,
 } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import {
-  AGENT_META,
   formatRelativeTime,
   getProviderChipBadge,
   isRunActive,
   joinNames,
   listAvailableAgents,
 } from '../lib/format.js';
+import { pickerWords } from '../lib/linked.js';
 import { TabStrip } from './Choices.js';
 import { SearchField, SearchResults } from './ConversationSearch.js';
 import { useArchivedThreads } from '../lib/archived.js';
 import { describeAge } from '../lib/find.js';
+import { useHeldOrder } from '../lib/held-order.js';
 import { findOpener } from '../lib/hooks.js';
+import { LinkedPill } from './LinkedPill.js';
 import {
   ArchiveIcon,
   CloseIcon,
@@ -151,10 +154,12 @@ export function ThreadDrawer({
       : filter === 'active'
         ? attention
         : threads;
+  const timeInList = useHeldOrder(open);
   const visibleThreads = listed.slice().sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    return b.updatedAt - a.updatedAt;
+    return timeInList(b) - timeInList(a);
   });
+  const ageOf = (t: ThreadSummary) => describeAge({ pinned: t.pinned, updatedAt: timeInList(t) });
 
   const healthByProvider = useMemo(() => {
     const map = new Map(providers.map((p) => [p.provider, p]));
@@ -310,7 +315,7 @@ export function ThreadDrawer({
                 {filter === 'active'
                   ? 'Nothing is new, running or waiting for you.'
                   : `Start one to ask ${joinNames(
-                      agents.map((id) => AGENT_META[id].name),
+                      agents.map((id) => agentName(id)),
                       'or'
                     )}.`}
               </div>
@@ -318,10 +323,12 @@ export function ThreadDrawer({
                 <div className="readiness-strip">
                   {agents.map((id) => {
                     const badge = getProviderChipBadge(healthByProvider.get(id));
+                    const linked = pickerWords(id, providers);
+                    if (linked) return <LinkedPill key={id} id={id} line={linked.line} />;
                     return (
                       <span key={id} className="readiness-pill">
                         <span className={`chip-status-dot ${badge.statusClass}`} />
-                        <span>{AGENT_META[id].name}</span>
+                        <span>{agentName(id)}</span>
                       </span>
                     );
                   })}
@@ -330,8 +337,8 @@ export function ThreadDrawer({
             </div>
           ) : (
             visibleThreads.slice(0, rows).flatMap((thread, i) => {
-              const age = describeAge(thread);
-              const isFirst = i === 0 || describeAge(visibleThreads[i - 1]!) !== age;
+              const age = ageOf(thread);
+              const isFirst = i === 0 || ageOf(visibleThreads[i - 1]!) !== age;
               const isSelected = thread.id === activeThreadId;
               const onlyOnMac = saved !== null && !isSelected && !saved.has(thread.id);
               const row = (

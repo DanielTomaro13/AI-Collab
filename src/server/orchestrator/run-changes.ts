@@ -1,6 +1,7 @@
 import type { RunAccessSnapshot } from '../../shared/access.js';
 import { CHANGE_LIMITS, type FileRef } from '../../shared/changes.js';
 import type { MessageRecord, ProviderId, TeamReview, TokenUsage } from '../../shared/types.js';
+import { agentName } from '../../shared/wording.js';
 import { createBlockFilter, parseBlocks } from '../changes/blocks.js';
 import { plainPath } from '../changes/rules.js';
 import type {
@@ -15,7 +16,6 @@ import type {
 } from '../changes/types.js';
 import type { ProjectRecord } from '../db/repo.js';
 import type { Logger } from '../logger.js';
-import { PROVIDER_DISPLAY_NAMES } from './prompts.js';
 import { NO_CHANGE_KEPT } from './turn-sources.js';
 
 /** With less time than this another round could only fail. */
@@ -228,7 +228,7 @@ function describeCopyProblem(problem: CopyProblem, folder: string): string {
 }
 
 function describeChangeProblem(problem: NonNullable<ChangeResult['problem']>, agent: ProviderId): string {
-  const name = PROVIDER_DISPLAY_NAMES[agent];
+  const name = agentName(agent);
   switch (problem) {
     case 'too_many':
       return `${name} changed too much at once: ${CHANGE_LIMITS.files} files at most can wait for you. None of these changes were kept.`;
@@ -264,6 +264,12 @@ export function describeResult({ changed, failed, problem }: ChangeResult): stri
 export function joinTexts(before: string, next: string): string {
   if (!before.trim()) return next;
   return next.trim() ? `${before.trimEnd()}\n\n${next.trimStart()}` : before;
+}
+
+/** A small model that is asked once more often begins with all that it has said before. It is not shown twice. */
+export function joinRounds(before: string, next: string): string {
+  const words = (text: string) => `${text.replace(/\s+/g, ' ').trim()} `;
+  return words(next).startsWith(words(before)) ? next : joinTexts(before, next);
 }
 
 /** An agent may try its changes out while it thinks. They are left out there as well. */

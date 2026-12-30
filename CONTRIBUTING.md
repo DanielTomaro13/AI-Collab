@@ -48,6 +48,10 @@ Run the full local verification suite before opening a pull request:
 
 CI also runs the unit tests with the real sandbox on a Mac, installs and removes the login service there, and runs the real programs of the agents against stand-ins for their models. [Tests](docs/architecture.md#9-tests) describes what each run covers.
 
+**Connections** need no account either. `tests/stand-in-service.ts` is a service with a sign-in, a key, and tools, and `[[tool notes_search {"query":"offsite"}]]` in a message makes the mock agent call a tool. Never use a real service in a test. What gives agents more may only go through the page on the Mac or a proof of the owner; `tests/connections-store.test.ts` checks who uses that code.
+
+**Linked AIs** need no account and no model. `npx tsx tests/stand-in-chat.ts --port 11499` is a server that answers like Ollama and like a company, and misbehaves with `--habit`. Link it with `npm run ais` in a copy that has its own `data/`.
+
 ---
 
 ## Secret & Privacy Hygiene Checklist

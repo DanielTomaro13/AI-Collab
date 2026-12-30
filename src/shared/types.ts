@@ -1,22 +1,45 @@
 import { z } from 'zod';
 import type { AgentAccess, Citation, ToolActivity, TurnAccess } from './access.js';
+import type { TurnGateway } from './connections.js';
+import type { AnswerStage, LinkedView } from './linked.js';
 import type { ThreadTeam } from './saved-teams.js';
 import type { UsageWindow } from './usage.js';
 
 export const PROVIDER_IDS = ['antigravity', 'claude', 'grok', 'codex'] as const;
-export type ProviderId = (typeof PROVIDER_IDS)[number];
+/** The agents that come with the app. What only their programs have is a table with these keys. */
+export type BuiltInId = (typeof PROVIDER_IDS)[number];
+/** An AI that the owner linked. The app makes the id, and it never comes back. */
+export type LinkedId = `own:${string}`;
+export type ProviderId = BuiltInId | LinkedId;
 
-export const ProviderIdSchema = z.enum(PROVIDER_IDS);
+export const LinkedIdSchema = z.templateLiteral(['own:', z.string().regex(/^[a-z0-9]{10}$/)]);
+export const ProviderIdSchema = z.union([z.enum(PROVIDER_IDS), LinkedIdSchema]);
+export const isBuiltIn = (id: ProviderId): id is BuiltInId => (PROVIDER_IDS as readonly string[]).includes(id);
+/** Not one of an agent that only a later version of the app has. */
+export const isAgentId = (id: string | null): id is ProviderId => ProviderIdSchema.safeParse(id).success;
+
+/** Something for each agent that has it. */
+export type AgentMap<T> = { [id: string]: T | undefined };
+/** What is there, with the agent it belongs to. */
+export const entriesOf = <T>(map: AgentMap<T>): [ProviderId, T][] =>
+  Object.entries(map).filter((entry): entry is [ProviderId, T] => entry[1] !== undefined);
+export const valuesOf = <T>(map: AgentMap<T>): T[] => entriesOf(map).map(([, value]) => value);
+
+/** Each of them once: the four in their usual order, then linked ones as they come. */
+export function inOrder(ids: Iterable<ProviderId>): ProviderId[] {
+  const all = new Set(ids);
+  return [...PROVIDER_IDS.filter((id) => all.has(id)), ...[...all].filter((id) => !isBuiltIn(id))];
+}
 
 /** Most agents one run can use. */
-export const MAX_AGENTS_PER_RUN = PROVIDER_IDS.length;
+export const MAX_AGENTS_PER_RUN = 4;
 
 /** When a team shows its plan and waits for the owner before working. */
 export const PLAN_CHECKS = ['never', 'deep', 'always'] as const;
 export type PlanCheck = (typeof PLAN_CHECKS)[number];
 export const PlanCheckSchema = z.enum(PLAN_CHECKS);
 
-export const TRANSPORT_MODES = ['cli-oneshot', 'acp-stdio', 'api', 'mock'] as const;
+export const TRANSPORT_MODES = ['cli-oneshot', 'acp-stdio', 'api', 'linked', 'mock'] as const;
 export type TransportMode = (typeof TRANSPORT_MODES)[number];
 
 export const RUN_MODES = ['parallel', 'council', 'relay', 'collaborate'] as const;
@@ -239,6 +262,8 @@ export interface ThreadRecord {
   webAccess: boolean;
   /** Agents may suggest changes to the files of that folder. */
   changeFiles: boolean;
+  /** Ids of the connections that are on here. Absent: none. */
+  connections?: string[];
   planCheck: PlanCheck;
   /** The saved team that was chosen here, as it was then. */
   team?: ThreadTeam | null;
@@ -255,6 +280,8 @@ export interface ThreadSummary extends ThreadRecord {
   hasPendingDecision: boolean;
   /** Files that wait for the owner's yes. */
   changedFiles: number;
+  /** Steps in connections that wait for the owner's yes. Absent: none. */
+  waitingCalls?: number;
   messageCount: number;
 }
 
@@ -387,7 +414,22 @@ export const RouteDecisionTeamPlanItemSchema = z.object({
 });
 export type RouteDecisionTeamPlanItem = z.infer<typeof RouteDecisionTeamPlanItemSchema>;
 
-export const NOT_READY_REASONS = ['limit', 'login', 'rest', 'missing', 'broken', 'pictures', 'paid'] as const;
+export const NOT_READY_REASONS = [
+  'limit',
+  'login',
+  'rest',
+  'missing',
+  'broken',
+  'pictures',
+  'paid',
+  // Of linked AIs. `company`: nothing may be spent, and its answers cost nothing by now. `too_small`: for teamwork.
+  'company',
+  'gone',
+  'off',
+  'not_here',
+  'away',
+  'too_small',
+] as const;
 
 /** An agent that was asked for or chosen but does not answer, and why. */
 export const LeftOutSchema = z.object({
@@ -508,6 +550,8 @@ export interface ProviderCapabilities {
   supportsJsonSchema: boolean;
   /** What this transport can be allowed to use. Absent means chat only. */
   access?: AgentAccess;
+  /** Whether it can use connections. Absent: this transport cannot. `too_old`: a newer version of the program could. */
+  connections?: 'yes' | 'too_old';
   models: {
     fast: string;
     deep: string;
@@ -530,6 +574,8 @@ export interface ProviderHealth {
   lastCheckedAt: number;
   lastErrorCode?: string;
   detail?: string;
+  /** Only of a linked AI, and missing when it is not linked here any more. */
+  linked?: LinkedView;
 }
 
 export interface TokenUsage {
@@ -539,10 +585,14 @@ export interface TokenUsage {
   thinkingTokens?: number;
   cachedTokens?: number;
   costUsd?: number;
+  /** The price is not known. `costUsd` then counts for the spending limits only and is not shown. */
+  costIsAssumed?: true;
 }
 
 export type AdapterEvent =
   | { type: 'init'; provider: ProviderId; transport: TransportMode; model: string }
+  /** What a linked AI does before its first word. */
+  | { type: 'stage'; stage: AnswerStage }
   | { type: 'thinking_delta'; text: string }
   | { type: 'text_delta'; text: string }
   | { type: 'rate_limit'; status: 'allowed' | 'limited'; rateLimitType?: string; resetsAtMs?: number; message?: string; utilization?: number }
@@ -574,7 +624,15 @@ export interface AdapterTurnRequest {
   changeRules?: string;
   /** Never moved to the paid API: when the plan cannot answer, the turn fails. */
   planOnly?: boolean;
+  /** The way to the connections of this turn. It holds a key, so it is never logged or stored. */
+  gateway?: TurnGateway;
+  /**
+   * The same question in less room, counted like the room of the reader. Null when nothing is left that can go. Only a
+   * linked AI has this: its server may count more tokens than the app did, and then the question is built again.
+   */
+  shorter?(room: number): Pick<AdapterTurnRequest, 'systemPrompt' | 'prompt' | 'projectText' | 'changeRules'> | null;
   maxOutputTokens?: number;
+  /** Absent: no limit. At 0 nothing may be spent. */
   maxBudgetUsd?: number;
   wallTimeoutMs?: number;
   stallTimeoutMs?: number;
@@ -609,6 +667,8 @@ export interface ThreadSSEEvent {
     | 'message.delta'
     | 'message.done'
     | 'message.activity'
+    /** `MessageStage`: what a linked AI does before its first word, and what it did not get to read. */
+    | 'message.stage'
     | 'steer.queued'
     | 'steer.applied'
     | 'decision.resolved'
@@ -631,6 +691,8 @@ export interface ThreadSSEEvent {
     | 'team.converged'
     /** `{files}`: how many wait for the owner. The page then loads the sets; no text is in an event. */
     | 'changes.updated'
+    /** `{ messageId, waiting }`: a step in a connection began, ended or waits for the owner. */
+    | 'tools.updated'
     /** `{id, state}` and nothing: only a reason to load the conversation's workflows and task again. */
     | 'workflow.updated'
     | 'schedule.updated'

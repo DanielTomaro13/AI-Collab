@@ -3,8 +3,8 @@ set -euo pipefail
 
 # AI-Collab macOS LaunchAgent uninstaller
 # Unloads com.ai-collab.server, removes the LaunchAgent plist, optionally
-# disables only AI-Collab's Tailscale Serve port, and preserves data/ unless
-# --purge-data is passed.
+# disables only AI-Collab's Tailscale Serve port, and preserves data/ and the
+# programs of connections unless --purge-data is passed.
 
 LABEL="com.ai-collab.server"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,6 +23,7 @@ Options:
                         (from AI_COLLAB_PUBLIC_URL, default 443). Never runs
                         global 'tailscale serve off'.
   --purge-data          Delete local data/ directory (SQLite DB, traces, logs, backups)
+                        and the programs that were installed for connections
   -h, --help            Show this help message
 EOF
 }
@@ -136,7 +137,22 @@ if [ "${DISABLE_TAILSCALE}" -eq 1 ]; then
   fi
 fi
 
+# Where the app installs the programs of connections: `programsDirFor` in src/server/connections/programs-dir.ts.
+resolve_programs_dir() {
+  local sandbox=""
+  sandbox="$(env_get AI_COLLAB_SANDBOX_DIR)"
+  case "${sandbox}" in
+    "") sandbox="${HOME}/.local/state/ai-collab/sandbox" ;;
+    "~") sandbox="${HOME}" ;;
+    "~/"*) sandbox="${HOME}/${sandbox#"~/"}" ;;
+    /*) ;;
+    *) sandbox="${REPO_DIR}/${sandbox}" ;;
+  esac
+  printf '%s/programs-%s' "$(dirname "${sandbox}")" "$(basename "${sandbox}")"
+}
+
 DATA_DIR="${REPO_DIR}/data"
+PROGRAMS_DIR="$(resolve_programs_dir)"
 if [ "${PURGE_DATA}" -eq 1 ]; then
   if [ -n "${DATA_DIR}" ] && [ "${DATA_DIR}" != "/" ] && [ "${DATA_DIR}" != "${HOME}" ] && [ -d "${DATA_DIR}" ]; then
     echo "==> Purging ${DATA_DIR}..."
@@ -145,6 +161,17 @@ if [ "${PURGE_DATA}" -eq 1 ]; then
   else
     echo "[ok] No data directory to purge at ${DATA_DIR}"
   fi
+  if [ -d "${PROGRAMS_DIR}" ]; then
+    echo "==> Purging ${PROGRAMS_DIR}..."
+    if ! rm -rf "${PROGRAMS_DIR}" 2>/dev/null; then
+      # A program may have closed a folder of its own for everybody.
+      find "${PROGRAMS_DIR}" -type d -exec chmod 700 {} \;
+      rm -rf "${PROGRAMS_DIR}"
+    fi
+    echo "[ok] Deleted ${PROGRAMS_DIR}"
+  fi
+elif [ -d "${PROGRAMS_DIR}" ]; then
+  echo "[ok] Preserved ${DATA_DIR} and ${PROGRAMS_DIR} (pass --purge-data to delete them)"
 else
   echo "[ok] Preserved ${DATA_DIR} (pass --purge-data to delete it)"
 fi

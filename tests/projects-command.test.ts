@@ -75,6 +75,17 @@ describe('npm run projects', () => {
     expect((await command('remove', 'Büro'.normalize('NFC'))).ok).toBe(true);
   });
 
+  it('finds a folder in upper and lower case, and of two that differ in nothing else the one that was meant', async () => {
+    t.repo.setProjectChanges(t.shop.id, false);
+    expect((await command('changes', 'SHOP', 'on')).text).toContain('Agents may now suggest changes in "shop".');
+    t.repo.db.run("UPDATE projects SET name = 'Shop' WHERE id = ?", t.blog.id);
+    expect((await command('changes', 'SHOP', 'off')).text).toContain('Several folders have that name.');
+    expect((await command('changes', 'shop', 'off')).ok).toBe(true);
+    expect(t.repo.getProject(t.shop.id)!.changes).toBe(false);
+    expect((await command('remove', 'Shop')).ok).toBe(true);
+    expect(t.repo.listProjects().map(({ id }) => id)).toEqual([t.shop.id]);
+  });
+
   it('refuses what is not clear, and a folder that is not there', async () => {
     t.repo.setProjectChanges(t.shop.id, false);
     for (const args of [['changes'], ['changes', 'shop'], ['changes', 'on'], ['changes', 'shop', 'yes'], ['changes', 'shops', 'on']]) {

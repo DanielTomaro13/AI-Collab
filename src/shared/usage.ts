@@ -16,7 +16,7 @@ export interface ProviderUsage {
   provider: ProviderId;
   windows: UsageWindow[];
   /** What this app sent and received in the last seven days. */
-  last7Days: { messages: number; inputTokens: number; outputTokens: number };
+  last7Days: { messages: number; inputTokens: number; outputTokens: number; costUsd?: number };
   /** True when "refresh" can ask the provider's CLI for current figures. */
   canRefresh: boolean;
   /** Why there are no figures, in plain words. */
@@ -25,6 +25,8 @@ export interface ProviderUsage {
 
 export interface UsageOverview {
   providers: ProviderUsage[];
+  /** Linked AIs, in a list of their own because older apps know only the four. They have no windows. */
+  linked?: ProviderUsage[];
 }
 
 /** Auto avoids making a provider the lead above this share of any window. */

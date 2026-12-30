@@ -1,12 +1,16 @@
 import { useMemo, useState } from 'react';
-import type {
-  MessageRecord,
-  ProviderHealth,
-  ProviderId,
-  RunRecord,
+import {
+  MAX_AGENTS_PER_RUN,
+  type MessageRecord,
+  type ProviderHealth,
+  type ProviderId,
+  type RunRecord,
 } from '../../shared/types.js';
-import { AGENT_META, isRunActive, listAvailableAgents, readRunRouteDecision } from '../lib/format.js';
+import { agentName } from '../../shared/wording.js';
+import { isRunActive, readRunRouteDecision } from '../lib/format.js';
+import { canAskNow, sayOfButton } from '../lib/linked.js';
 import { AgentMark } from './AgentMark.js';
+import { AskingCosts } from './AskingCosts.js';
 import { TabStrip } from './Choices.js';
 import type { FullscreenContent } from './MarkdownView.js';
 import { MessageCard } from './MessageCard.js';
@@ -70,11 +74,15 @@ export function ParallelTurnView({
   }, [run.selectedAgents, messages]);
 
   const missingAgents = useMemo(
-    () => listAvailableAgents(providers).filter((id) => !participatingAgents.includes(id)),
+    () =>
+      participatingAgents.length < MAX_AGENTS_PER_RUN
+        ? canAskNow(providers).filter((id) => !participatingAgents.includes(id))
+        : [],
     [participatingAgents, providers]
   );
 
   const completedCount = messages.filter((m) => m.status === 'completed').length;
+  const asksAgain = completedCount >= 2 ? sayOfButton('Work It Out', participatingAgents, providers) : null;
   // A retry writes a new answer, so the attempt before it that did not work is not shown any more.
   const answers = messages.filter(
     (m, i) =>
@@ -106,7 +114,7 @@ export function ParallelTurnView({
               label: (
                 <>
                   <AgentMark agentId={id} size={20} />
-                  <span>{AGENT_META[id].name}</span>
+                  <span>{agentName(id)}</span>
                 </>
               ),
             })),
@@ -144,7 +152,7 @@ export function ParallelTurnView({
               onClick={() => onAddAgent(run.id, agentId)}
             >
               <AgentMark agentId={agentId} size={20} />
-              + Ask {AGENT_META[agentId].name}
+              + Ask {agentName(agentId)}
             </button>
           ))}
 
@@ -157,6 +165,8 @@ export function ParallelTurnView({
               Work It Out →
             </button>
           )}
+          <AskingCosts agents={missingAgents} providers={providers} />
+          {asksAgain && <span className="option-card-desc asking-costs">{asksAgain}</span>}
         </div>
       )}
     </div>

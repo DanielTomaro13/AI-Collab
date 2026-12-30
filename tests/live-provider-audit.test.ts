@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import type {
+  BuiltInId,
   MessageRecord,
   ProviderId,
   RouteDecision,
@@ -108,7 +109,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 4000): Promise<void
 
 function disableProviders(
   adapters: Record<ProviderId, MockProviderAdapter>,
-  ids: ProviderId[],
+  ids: BuiltInId[],
 ): void {
   for (const id of ids) {
     adapters[id].setFaultOptions({ ready: false, authStatus: 'missing' });

@@ -1,12 +1,16 @@
 import { z } from 'zod';
+import { linkedOnes } from '../../shared/linked.js';
 import {
+  PROVIDER_IDS,
   DecisionOptionSchema,
   ProviderIdSchema,
+  isBuiltIn,
   TeamPlanSchema,
   TeamPlanSubtaskSchema,
   TeamReviewSchema,
   type ProviderId,
 } from '../../shared/types.js';
+import { agentName, promptName } from '../../shared/wording.js';
 
 const PlanQuestionSchema = TeamPlanSchema.shape.questions.unwrap().element;
 const FileProblemSchema = TeamReviewSchema.shape.files.unwrap().element;
@@ -455,7 +459,7 @@ export function removeSpans(text: string, spans: readonly TextSpan[]): string {
 
 /** Names the app itself uses for a provider. Anything else is not a provider. */
 const PROVIDER_ALIASES = new Map<string, ProviderId>([
-  ...ProviderIdSchema.options.map((id): [string, ProviderId] => [id, id]),
+  ...PROVIDER_IDS.map((id): [string, ProviderId] => [id, id]),
   ['agy', 'antigravity'],
   ['gemini', 'antigravity'],
   ['google antigravity', 'antigravity'],
@@ -463,6 +467,19 @@ const PROVIDER_ALIASES = new Map<string, ProviderId>([
   ['openai', 'codex'],
   ['gpt', 'codex'],
 ]);
+
+/** What the linked AIs of a run may be called in a trailer, in small letters. */
+export type AgentAliases = ReadonlyMap<string, ProviderId>;
+
+/** Only those who take part count, so a trailer cannot bring in anybody else. */
+export const aliasesOf = (participants: Iterable<ProviderId>): AgentAliases =>
+  new Map(
+    linkedOnes(participants).flatMap((id) =>
+      [agentName(id), promptName(id)].map((name): [string, ProviderId] => [name.toLowerCase(), id]),
+    ),
+  );
+
+const NO_ALIASES: AgentAliases = new Map();
 
 const FIELD_ALIASES: Record<string, readonly string[]> = {
   owner: ['agent', 'assignee', 'assignedto'],
@@ -487,6 +504,23 @@ const PLACEHOLDERS = new Set(['', 'none', 'null', 'n/a', 'na', 'undefined', '...
 const NOTED_TRUNCATION_MIN = 1000;
 const TRUNCATION_NOTE_ROOM = 40;
 
+/** An entry as the example in the prompt has it. A small model can repeat that, and then nothing was said. */
+const isLeftOut = (value: unknown): boolean =>
+  typeof value === 'string' && /^(?:[\w-]{1,20}:)?\s*(?:\.{3}|…)$/.test(value.trim());
+
+/** What was said besides the example. No trailer is `levels` deep. */
+function withoutExample(value: unknown, levels = 8): unknown {
+  const inner = (entry: unknown): unknown => withoutExample(entry, levels - 1);
+  if (levels === 0) return value;
+  if (Array.isArray(value)) return value.filter((entry) => !isLeftOut(entry)).map(inner);
+  if (!isPlainObject(value)) return value;
+  const said = Object.entries(value).filter(([, entry]) => !isLeftOut(entry));
+  const { goal, execution } = value;
+  // That one agent is enough was said all the same.
+  if (isLeftOut(goal) && /^(?:solo|single)$/i.test(String(execution))) said.push(['goal', 'One good answer']);
+  return Object.fromEntries(said.map(([name, entry]) => [name, inner(entry)]));
+}
+
 const canonical = (name: string) => name.toLowerCase().replace(/[\s_-]+/g, '');
 
 const isPlaceholder = (value: unknown) =>
@@ -508,18 +542,30 @@ function arrayLimit(schema: z.ZodArray, check: 'min_length' | 'max_length'): num
 }
 
 /** Converts `value` towards `schema`. Returns undefined when nothing usable is left. */
-function coerce(schema: unknown, value: unknown, field: string): unknown {
+const namesAgent = (schema: unknown): boolean => schema === ProviderIdSchema;
+const isChoice = (schema: unknown): boolean => schema instanceof z.ZodEnum || namesAgent(schema);
+
+function coerceAgent(value: unknown, field: string, aliases: AgentAliases): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const written = value.trim().toLowerCase();
+  // Dissenters may be named by the label their draft carried in the prompt.
+  const name = field === 'dissent_by' ? written.replace(/_round[12]$/, '') : written;
+  return PROVIDER_ALIASES.get(name) ?? aliases.get(name);
+}
+
+function coerce(schema: unknown, value: unknown, field: string, aliases: AgentAliases): unknown {
   if (value === undefined || value === null) return undefined;
   if (schema instanceof z.ZodOptional) {
-    return isPlaceholder(value) ? undefined : coerce(schema.unwrap(), value, field);
+    return isPlaceholder(value) ? undefined : coerce(schema.unwrap(), value, field, aliases);
   }
-  if (schema instanceof z.ZodDefault) return coerce(schema.unwrap(), value, field);
+  if (schema instanceof z.ZodDefault) return coerce(schema.unwrap(), value, field, aliases);
   if (schema instanceof z.ZodString) return coerceString(schema, value);
   if (schema instanceof z.ZodNumber) return coerceNumber(schema, value);
   if (schema instanceof z.ZodBoolean) return coerceBoolean(value);
+  if (namesAgent(schema)) return coerceAgent(value, field, aliases);
   if (schema instanceof z.ZodEnum) return coerceEnum(schema, value, field);
-  if (schema instanceof z.ZodArray) return coerceArray(schema, value, field);
-  if (schema instanceof z.ZodObject) return isPlainObject(value) ? coerceObject(schema, value) : undefined;
+  if (schema instanceof z.ZodArray) return coerceArray(schema, value, field, aliases);
+  if (schema instanceof z.ZodObject) return isPlainObject(value) ? coerceObject(schema, value, { aliases }) : undefined;
   return value;
 }
 
@@ -561,11 +607,6 @@ function coerceBoolean(value: unknown): boolean | undefined {
 
 function coerceEnum(schema: z.ZodEnum, value: unknown, field: string): string | undefined {
   if (typeof value !== 'string') return undefined;
-  if (schema === (ProviderIdSchema as unknown)) {
-    const name = value.trim().toLowerCase();
-    // Dissenters may be named by the label their draft carried in the prompt.
-    return PROVIDER_ALIASES.get(field === 'dissent_by' ? name.replace(/_round[12]$/, '') : name);
-  }
   const word = canonical(value);
   const exact = schema.options.find((option) => canonical(String(option)) === word);
   if (exact !== undefined) return String(exact);
@@ -573,11 +614,16 @@ function coerceEnum(schema: z.ZodEnum, value: unknown, field: string): string | 
   return aliases && Object.hasOwn(aliases, word) ? aliases[word] : undefined;
 }
 
-function coerceArray(schema: z.ZodArray, value: unknown, field: string): unknown[] | undefined {
+function coerceArray(
+  schema: z.ZodArray,
+  value: unknown,
+  field: string,
+  aliases: AgentAliases,
+): unknown[] | undefined {
   const element: unknown = schema.element;
   let items: unknown[];
   if (Array.isArray(value)) items = value;
-  else if (typeof value === 'string' && element instanceof z.ZodEnum) items = value.split(',');
+  else if (typeof value === 'string' && isChoice(element)) items = value.split(',');
   else items = [value];
 
   const usable: unknown[] = [];
@@ -588,10 +634,10 @@ function coerceArray(schema: z.ZodArray, value: unknown, field: string): unknown
     const item = element === FileProblemSchema && typeof entry === 'string' ? { problem: entry } : entry;
     const coerced =
       element instanceof z.ZodObject && isPlainObject(item)
-        ? coerceObject(element, item, index)
-        : coerce(element, item, field);
+        ? coerceObject(element, item, { index, aliases })
+        : coerce(element, item, field, aliases);
     if (coerced === undefined) continue;
-    if (element instanceof z.ZodEnum && usable.includes(coerced)) continue;
+    if (isChoice(element) && usable.includes(coerced)) continue;
     usable.push(coerced);
   }
   return usable.length >= (arrayLimit(schema, 'min_length') ?? 0) ? usable : undefined;
@@ -605,8 +651,7 @@ function listsItems(value: unknown): boolean {
 function coerceObject(
   schema: z.ZodObject,
   value: Record<string, unknown>,
-  index = 0,
-  deriveMissing = true,
+  { index = 0, deriveMissing = true, aliases }: { index?: number; deriveMissing?: boolean; aliases: AgentAliases },
 ): Record<string, unknown> | undefined {
   const byName = new Map<string, unknown>();
   for (const [key, entry] of Object.entries(value)) {
@@ -619,7 +664,7 @@ function coerceObject(
     const names = [canonical(field), ...(FIELD_ALIASES[field] ?? [])];
     const exact = Object.hasOwn(value, field) ? value[field] : undefined;
     const raw = exact ?? byName.get(names.find((name) => byName.has(name)) ?? '');
-    const coerced = coerce(fieldSchema, raw, field);
+    const coerced = coerce(fieldSchema, raw, field, aliases);
     if (coerced !== undefined) result[field] = coerced;
     if (schema === (TeamPlanSchema as z.ZodObject) && field === 'subtasks') {
       lostSubtasks = listsItems(raw) && !listsItems(coerced);
@@ -682,18 +727,19 @@ export function hasExactRequiredFields(value: Record<string, unknown>, schema: u
 /**
  * Validates a trailer object after normalising it: null and unusable optional fields are
  * dropped, casing and known aliases are mapped, over-long strings and lists are shortened,
- * and list items that stay invalid are removed one by one.
+ * and list items that stay invalid are removed one by one. `writer`: one of the four never only repeats the example.
  */
 export function normalizeTrailer<T>(
-  value: Record<string, unknown>,
+  written: Record<string, unknown>,
   schema: z.ZodType<T>,
-  opts: { deriveMissing: boolean },
+  { deriveMissing, aliases = NO_ALIASES, writer }: { deriveMissing: boolean; aliases?: AgentAliases; writer?: ProviderId },
 ): T | null {
   if (!(schema instanceof z.ZodObject)) return null;
+  const value = writer && isBuiltIn(writer) ? written : (withoutExample(written) as typeof written);
   const entries = Object.values(value);
   const candidates = [value, ...(entries.length === 1 && isPlainObject(entries[0]) ? [entries[0]] : [])];
   for (const candidate of candidates) {
-    const coerced = coerceObject(schema, candidate, 0, opts.deriveMissing);
+    const coerced = coerceObject(schema, candidate, { deriveMissing, aliases });
     const validated = coerced ? schema.safeParse(coerced) : undefined;
     if (validated?.success) return validated.data as T;
   }

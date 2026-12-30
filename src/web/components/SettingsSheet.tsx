@@ -1,15 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
+import type { ConnectionsOverview } from '../../shared/connections.js';
 import { getLoginCommand } from '../../shared/errors.js';
-import type { ProviderHealth, ProviderId, TransportMode } from '../../shared/types.js';
+import {
+  isBuiltIn,
+  type LinkedId,
+  type ProviderHealth,
+  type ProviderId,
+  type TransportMode,
+} from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
+import { agentName } from '../../shared/wording.js';
 import {
   api,
   type PairingOfferResponse,
 } from '../lib/api.js';
 import {
-  AGENT_META,
+  agentMeta,
   formatRelativeTime,
   getProviderChipBadge,
   isSetUp,
@@ -24,6 +32,7 @@ import { TabStrip } from './Choices.js';
 import { ConfirmButton } from './ConfirmButton.js';
 import { BrokenPanel, ErrorBoundary } from './ErrorBoundary.js';
 import { CloseIcon, CopyIcon, TrashIcon } from './Icons.js';
+import { LinkedAis } from './LinkedAis.js';
 import { ProviderReconnect } from './ProviderReconnect.js';
 import { UsageCard } from './UsageCard.js';
 
@@ -49,6 +58,7 @@ const TRANSPORT_WORDS: Record<TransportMode, string> = {
   'cli-oneshot': 'Your subscription',
   'acp-stdio': 'Your subscription',
   api: 'Paid API',
+  linked: 'Linked by you',
   mock: 'Practice answers',
 };
 
@@ -66,10 +76,13 @@ interface SettingsSheetProps {
   onRefreshUsage?: () => Promise<void>;
   /** Absent while there is nothing to connect. */
   onOpenConnections?: () => void;
+  /** What is connected, for the limits of each agent. */
+  connections?: ConnectionsOverview | null;
   onChangeTheme: (pref: ThemePref) => void;
   /** Resolves to whether the Mac answered. */
   onRefreshHealth: () => Promise<boolean>;
   onReconnectProvider: (provider: ProviderId) => Promise<void>;
+  onSwitchLinked?: (id: LinkedId, isOn: boolean) => Promise<void>;
   onSignOut: () => Promise<void>;
   onClose: () => void;
   onToast: (msg: string) => void;
@@ -126,9 +139,11 @@ export function SettingsSheet({
   onReloadAccess = () => {},
   onRefreshUsage = async () => {},
   onOpenConnections,
+  connections = null,
   onChangeTheme,
   onRefreshHealth,
   onReconnectProvider,
+  onSwitchLinked = async () => {},
   onSignOut,
   onClose,
   onToast,
@@ -239,8 +254,10 @@ export function SettingsSheet({
   };
 
   const available = listAvailableAgents(providers);
-  const setUp = providers.filter(isSetUp);
-  const notSetUp = providers.filter((h) => !isSetUp(h));
+  const four = providers.filter((h) => isBuiltIn(h.provider));
+  const setUp = four.filter(isSetUp);
+  const notSetUp = four.filter((h) => !isSetUp(h));
+  const hasLinked = four.length < providers.length;
 
   return (
     <dialog
@@ -278,6 +295,9 @@ export function SettingsSheet({
             overview={access}
             loadFailed={accessFailed}
             agents={available}
+            providers={providers}
+            connections={connections}
+            onOpenConnections={onOpenConnections}
             onChangeLimit={onChangeAccessLimit}
             onRetry={onReloadAccess}
           />
@@ -306,7 +326,10 @@ export function SettingsSheet({
             {onOpenConnections && (
               <div className="settings-card">
                 <div className="settings-row">
-                  <div className="option-card-title">Connections</div>
+                  <div>
+                    <div className="option-card-title">Connections</div>
+                    <div className="option-card-desc">Services that your agents may use</div>
+                  </div>
                   <button type="button" className="btn-secondary" onClick={onOpenConnections}>
                     Open
                   </button>
@@ -377,7 +400,7 @@ export function SettingsSheet({
                   <div key={h.provider} className="settings-row">
                     <span className="agent-status-name">
                       <AgentMark agentId={h.provider} />
-                      <strong>{AGENT_META[h.provider].name}</strong>
+                      <strong>{agentName(h.provider)}</strong>
                       <span className="option-card-desc">{TRANSPORT_WORDS[h.transport]}</span>
                     </span>
                     <span className="role-pill">
@@ -396,20 +419,24 @@ export function SettingsSheet({
                   <h4>Not set up</h4>
                   {notSetUp.map((h) => (
                     <div key={h.provider} className="not-set-up-row">
-                      <span>{AGENT_META[h.provider].name}</span>
+                      <span>{agentName(h.provider)}</span>
                       <span className="option-card-desc">
-                        To add it, install <code>{AGENT_META[h.provider].cliName}</code> on the Mac
+                        To add it, install <code>{agentMeta(h.provider).cliName}</code> on the Mac
                         and run <code>{getLoginCommand(h.provider)}</code>.
                       </span>
                     </div>
                   ))}
                 </div>
               )}
+              {/* On the page only while somebody looks. */}
+              {open && !hasLinked && <LinkedAis providers={providers} onSwitch={onSwitchLinked} />}
             </div>
+
+            {hasLinked && <LinkedAis providers={providers} onSwitch={onSwitchLinked} />}
 
             {usage && (
               <ErrorBoundary fallback={<BrokenPanel />} drawn={usage}>
-                <UsageCard usage={usage} agents={available} onRefresh={onRefreshUsage} />
+                <UsageCard usage={usage} agents={available} providers={providers} onRefresh={onRefreshUsage} />
               </ErrorBoundary>
             )}
 

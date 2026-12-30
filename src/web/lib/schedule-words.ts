@@ -1,4 +1,5 @@
 import type { AccessOverview } from '../../shared/access.js';
+import type { ConnectionsOverview, TaskYes } from '../../shared/connections.js';
 import { becauseOf, sayProblem, shortProblem, type WordFacts } from '../../shared/library-words.js';
 import {
   isWorkdays,
@@ -17,8 +18,11 @@ import {
   type ScheduleView,
   type TimeRule,
 } from '../../shared/schedules.js';
-import { AGENT_META, joinNames } from './format.js';
+import { agentName } from '../../shared/wording.js';
+import { joinNames } from './format.js';
 import { likeQuestions } from './library.js';
+import { onlyLinked } from './schedule-draft.js';
+import { REST_IS_LEFT_OUT, sayLacks, sayMixing, sayNeeds, usesOf } from './task-connections.js';
 
 /** Times stand in the zone of the task, because that is where they count. */
 
@@ -153,29 +157,43 @@ export function usefulChoices({ rule, usefulMinutes }: Pick<ScheduledTask, 'rule
 // What it does
 // ---------------------------------------------------------------------------
 
-function sayMay({ web, projectId }: ScheduledTask, access: AccessOverview | null): string {
-  const folder = access?.projects.find(({ id }) => id === projectId)?.name ?? 'your project folder';
-  const may = [web ? 'search the web' : '', projectId ? `read the files in ${folder}` : ''].filter(Boolean);
-  const never = 'change files, send anything or use a paid API';
+function sayMay({ web, projectId, connections }: ScheduledTask, folder: string, names: string[]): string {
+  const services = connections ? `use ${joinNames(names) || 'what you have connected'}` : '';
+  const may = [web ? 'search the web' : '', projectId ? `read the files in ${folder}` : '', services].filter(Boolean);
+  const never = `change files${connections ? '' : ', send anything'} or use a paid API`;
   if (may.length === 0) return `It cannot search the web, ${never}.`;
-  const both = web && projectId ? ' With web search and files both on, text from files could end up in searches.' : '';
+  const both = web && projectId && !connections ? ' With web search and files both on, text from files could end up in searches.' : '';
   return `It may ${joinNames(may)}. It cannot ${never}.${both}`;
 }
 
 /** "What will happen", in full sentences. */
-export function sayWhatWillHappen(task: ScheduledTask, access: AccessOverview | null, now = Date.now()): string[] {
-  const { rule, zone, remembers } = task;
+export function sayWhatWillHappen(
+  task: ScheduledTask,
+  access: AccessOverview | null,
+  now = Date.now(),
+  services: ConnectionsOverview | null = null,
+): string[] {
+  const { rule, zone, remembers, projectId, web } = task;
+  const folder = access?.projects.find(({ id }) => id === projectId)?.name ?? 'your project folder';
+  const uses = usesOf(task, services);
   const next = nextTimes(rule, zone, now, 3).map((at) => shortDay(at, zone));
   const count = questionsPerMonth(rule, questionsEachTime(task));
   const often = rule.every === 'once' ? '' : ' a month';
   const results = remembers > 0 ? ', its last results and what you wrote below the last one' : ' and what you wrote below the last result';
   return [
-    `${sayRule(rule)}, time in ${cityOf(zone)}. ${likeQuestions(count).replace(/^l/, 'L')}${often} from your plans.`,
+    `${sayRule(rule)}, time in ${cityOf(zone)}. ${likeQuestions(count).replace(/^l/, 'L')}${often}${onlyLinked(task) ? '' : ' from your plans'}.`,
     next.length > 0 ? `Next: ${next.join(' · ')}.` : 'This time is over. Choose another one.',
-    sayMay(task, access),
+    sayMay(task, folder, uses.map(({ name }) => name)),
+    ...sayInConnections({ uses, web, folder: projectId && folder }),
     'Your Mac has to be on and signed in. A MacBook sleeps when its lid is closed or when it runs on battery.',
     `Each time starts fresh. It knows your question, your wishes${results}.`,
   ];
+}
+
+function sayInConnections(what: Omit<TaskYes, 'challenge'>): string[] {
+  if (what.uses.length === 0) return [];
+  const mixing = sayMixing(what);
+  return [REST_IS_LEFT_OUT, ...(mixing ? [mixing] : [])];
 }
 
 /** `On. The first one comes on Monday at 6:50.` */
@@ -191,7 +209,7 @@ export function sayFirst({ task, nextDueAt }: ScheduleView, now = Date.now()): s
 function factsOf(about: ProblemFacts | undefined, now: number): WordFacts {
   if (!about) return {};
   const { agent, until, need, last } = about;
-  const name = agent && AGENT_META[agent].name;
+  const name = agent && agentName(agent);
   const day = until && daysAhead(until, zoneHere(), now) !== 0 ? `${sayWhichDay(until, zoneHere(), now).replace('on ', '')}, ` : '';
   return {
     agent: name,
@@ -202,15 +220,17 @@ function factsOf(about: ProblemFacts | undefined, now: number): WordFacts {
 }
 
 /** The whole sentence for a problem, with names and times. */
-export const sayWhy = ({ why, about }: { why: string | null; about?: ProblemFacts }, now = Date.now()): string =>
-  why ? sayProblem(why, factsOf(about, now)) : '';
+export function sayWhy({ why, about }: { why: string | null; about?: ProblemFacts }, now = Date.now()): string {
+  if (why === 'not_allowed' && about?.lacks) return sayNeeds(about.lacks);
+  return why ? sayProblem(why, factsOf(about, now)) : '';
+}
 
 /** The Mac slept through the last times, so another time of day would help more than waiting. */
 export const isAlwaysAsleep = ({ state, history }: ScheduleView): boolean =>
   state === 'on' && history[0]?.why === 'asleep' && missedInARow(history) + (history[0].times - 1) >= ALWAYS;
 
 export interface TaskState {
-  /** `Weekdays, 6:50 · next tomorrow` */
+  /** `Weekdays, 6:50 · next tomorrow`, or `Weekdays, 6:50 · cannot run: Notes is switched off now` */
   words: string;
   /** Something the owner should know. */
   isProblem: boolean;
@@ -235,6 +255,7 @@ export function sayState(view: ScheduleView, now = Date.now()): TaskState {
     return { words: `${sayPast(newest.dueAt, zone, now)} waits. ${sayWhy(newest, now)}`, isProblem: true, ...act };
   }
   if (state === 'paused') return { words: sayWhy(view, now), isProblem: view.why !== 'paused_by_you' };
+  if (view.lacks) return { words: `${rule} · cannot run: ${sayLacks(view.lacks)}`, isProblem: true };
   const next = sayNext(view, now);
   if (isAlwaysAsleep(view)) {
     return { words: `Your Mac is always asleep at ${sayTimeOfDay(task.rule.at)}.`, isProblem: true, change: 'Choose another time' };
@@ -292,12 +313,25 @@ export function sayRun(run: ScheduledRun, zone: string, now = Date.now()): strin
 
 const isLate = ({ dueAt, startedAt }: ScheduledRun): boolean => startedAt !== null && startedAt - dueAt > ON_TIME_MS;
 
-/** `Tuesday 5 January, 6:50`, and why it came later than that, or that there was nothing to tell. */
+/** Nobody was there to say yes to these steps in connections. */
+const sayLeftOut = (steps: number): string =>
+  steps === 1 ? '1 step needed your yes and was left out' : `${steps} steps needed your yes and were left out`;
+
+/** The answer of the service was lost. The step below the result says what to do. */
+const sayUnsure = (steps: number): string => `not known if ${steps === 1 ? '1 step was' : `${steps} steps were`} done`;
+
+/** `Tuesday 5 January, 6:50`, and why it came later than that, that there was nothing to tell, or what is missing. */
 export function sayHeading(dueAt: number, zone: string, run: ScheduledRun | undefined): { when: string; more: string } {
   const when = `${longDay(dueAt, zone)}, ${sayClock(dueAt, zone)}`;
   const because = run?.why ? `, ${becauseOf(run.why)}` : '';
   const late = run && isLate(run) ? `ran at ${sayClock(run.startedAt!, zone)}${because}` : '';
-  return { when, more: [late, run?.state === 'nothing_new' ? 'nothing new' : ''].filter(Boolean).join(' · ') };
+  const facts = [
+    late,
+    run?.state === 'nothing_new' ? 'nothing new' : '',
+    run?.leftOut ? sayLeftOut(run.leftOut) : '',
+    run?.unsure ? sayUnsure(run.unsure) : '',
+  ];
+  return { when, more: facts.filter(Boolean).join(' · ') };
 }
 
 /** `Morning briefing · ready since 6:53`, told on this device and therefore in its time. */

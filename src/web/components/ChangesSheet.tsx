@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangedFile, ChangeSet, FileRef } from '../../shared/changes.js';
+import { agentName } from '../../shared/wording.js';
 import {
   authorsOf,
   countLines,
@@ -18,7 +19,6 @@ import {
   shortName,
   type Misfit,
 } from '../lib/changes.js';
-import { AGENT_META } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import type { LoadRows } from '../lib/use-changes.js';
 import { formatCount } from '../lib/work.js';
@@ -423,14 +423,14 @@ function Misfits({ misfits }: { misfits: Misfit[] }) {
   return (
     <details className="changes-more">
       <summary>
-        {formatCount(misfits.length, 'change')} by {agents.length === 1 ? AGENT_META[agents[0]!].name : 'the agents'} did
+        {formatCount(misfits.length, 'change')} by {agents.length === 1 ? agentName(agents[0]!) : 'the agents'} did
         not fit
       </summary>
       <p className="option-card-desc">These are not part of the changes. The files stayed as they were.</p>
       <ul>
         {misfits.map((misfit, i) => (
           <li key={i}>
-            {AGENT_META[misfit.agent].name}: <bdi dir="ltr">{misfit.detail || 'a file'}</bdi>
+            {agentName(misfit.agent)}: <bdi dir="ltr">{misfit.detail || 'a file'}</bdi>
           </li>
         ))}
       </ul>

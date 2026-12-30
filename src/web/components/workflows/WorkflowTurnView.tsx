@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
 import { readExtras } from '../../../shared/run-extras.js';
 import type { MessageRecord, ProviderHealth, RunRecord } from '../../../shared/types.js';
+import { agentName } from '../../../shared/wording.js';
 import type { WorkflowView, WorkflowViewStep } from '../../../shared/workflows.js';
 import type { WorkflowAct } from '../../lib/api-workflows.js';
-import { AGENT_META } from '../../lib/format.js';
 import { formatCount } from '../../lib/work.js';
 import { describeEnd, describeGaps, describeSeats, earlierTexts, stepNow, textsOf } from '../../lib/workflows.js';
 import { ChevronIcon, StopIcon } from '../Icons.js';
@@ -44,6 +44,7 @@ function Texts({ messages, step, wide = false, providers, ...actions }: TextsPro
           key={message.id}
           message={message}
           roleOverride={step}
+          isStep={step !== undefined}
           providerHealth={providers.find(({ provider }) => provider === message.agentId)}
           {...actions}
         />
@@ -152,7 +153,7 @@ function Workflow({ view, runs, messages, busy, onAct, ...cards }: WorkflowTurnV
                   disabled={sending || busy}
                   onClick={() => act({ do: 'from', part, agent: nextAgent })}
                 >
-                  Go on with {AGENT_META[nextAgent].name}
+                  Go on with {agentName(nextAgent)}
                 </button>
               )}
               <button

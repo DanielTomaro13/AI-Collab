@@ -29,6 +29,9 @@ interface Words {
 /** For a time that was still waiting when its task was paused. */
 const TASK_PAUSED = { because: 'the task was paused', short: 'task paused' };
 
+/** Goes on after the reason: a yes to connections has ended with it. */
+const waitsForYes = (need?: string): string => (need ? ` It uses ${need}, so it waits for a new yes from you.` : '');
+
 const PROBLEMS = {
   // A time that did not run, or not yet
   asleep: { say: () => 'Your Mac was asleep at this time.', because: 'your Mac was asleep', short: 'Mac asleep' },
@@ -89,7 +92,7 @@ const PROBLEMS = {
     short: 'cut off',
   },
   restored: {
-    say: () => 'An older backup was restored.',
+    say: ({ need }) => `An older backup was restored.${waitsForYes(need)}`,
     because: 'an older backup was restored',
     short: 'older backup restored',
   },
@@ -117,7 +120,7 @@ const PROBLEMS = {
     ...TASK_PAUSED,
   },
   device_signed_out: {
-    say: () => 'Paused, because the device that switched it on was signed out.',
+    say: ({ need }) => `Paused, because the device that switched it on was signed out.${waitsForYes(need)}`,
     because: 'the device was signed out',
     short: 'device signed out',
   },
@@ -126,7 +129,7 @@ const PROBLEMS = {
   changed_elsewhere: {
     say: () => 'This was changed on another device a moment ago. Here is the newer version.',
   },
-  nobody_ready: { say: () => 'No agent is ready to answer.', because: 'no agent was ready', short: 'no agent ready' },
+  nobody_ready: { say: ({ agent }) => (agent ? `${agent} is not ready to answer.` : 'No agent is ready to answer.'), because: 'no agent was ready', short: 'no agent ready' },
   too_few_agents: {
     say: ({ title = 'This workflow', need = 'more agents', agent = 'one' }) => `${title} needs ${need}. Only ${agent} can answer now.`,
   },

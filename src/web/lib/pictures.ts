@@ -1,8 +1,9 @@
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
-import { AGENT_META, joinNames, listReadyProviders, type ComposerIntent } from './format.js';
+import { agentName } from '../../shared/wording.js';
+import { joinNames, listReadyProviders, type ComposerIntent } from './format.js';
 
 const names = (ids: ProviderId[], word: 'and' | 'or' = 'and') =>
-  joinNames(ids.map((id) => AGENT_META[id].name), word);
+  joinNames(ids.map((id) => agentName(id)), word);
 
 function canLookAtPictures(id: ProviderId, providers: ProviderHealth[]): boolean {
   const health = providers.find((p) => p.provider === id);

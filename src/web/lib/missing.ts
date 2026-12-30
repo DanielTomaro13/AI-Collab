@@ -1,12 +1,7 @@
-import {
-  PROVIDER_IDS,
-  type MessageRecord,
-  type ProviderId,
-  type RunRecord,
-  type WorkItemRecord,
-} from '../../shared/types.js';
+import { isAgentId, isBuiltIn, type MessageRecord, type ProviderId, type RunRecord, type WorkItemRecord } from '../../shared/types.js';
 import { FOLDER_AWAY } from '../../shared/errors.js';
-import { AGENT_META, describeFailure, joinNames } from './format.js';
+import { agentName, nameAgents } from '../../shared/wording.js';
+import { describeFailure, joinNames } from './format.js';
 import { plainDetail } from './readable.js';
 import { buildTeamSections, isGivenUp } from './team.js';
 
@@ -18,15 +13,12 @@ interface Gap {
   then: string;
 }
 
-const nameOf = (id: ProviderId) => AGENT_META[id].name;
-const named = (ids: ProviderId[]) => joinNames(PROVIDER_IDS.filter((id) => ids.includes(id)).map(nameOf));
-
 /** `You stopped Grok.`, or what kept it from its work. */
 function describeEnd(message: MessageRecord): string {
-  const name = nameOf(message.agentId!);
+  const name = agentName(message.agentId!);
   if (message.status === 'aborted') return `You stopped ${name}.`;
   if (message.status === 'interrupted') return `${name} was cut off by a restart.`;
-  const why = describeFailure(message.errorCode, name);
+  const why = describeFailure(message.errorCode, name, !isBuiltIn(message.agentId!));
   return why === describeFailure(null, name) ? `${name} could not finish.` : why;
 }
 
@@ -43,14 +35,14 @@ const listDone = (messages: readonly MessageRecord[], kind: Kind): ProviderId[] 
 /** Work that every agent does, and that goes on with the ones that got through. */
 function sharedGaps(messages: MessageRecord[], kind: Kind, did: string): Gap[] {
   const done = listDone(messages, kind);
-  const then = done.length > 0 ? `Only ${named(done)} ${did}.` : `Nobody ${did}.`;
+  const then = done.length > 0 ? `Only ${nameAgents(done)} ${did}.` : `Nobody ${did}.`;
   return listGivenUp(messages, kind).map((message) => ({ message, then }));
 }
 
 /** Work that one agent does, and another one when that did not work. */
 function singleGaps(messages: MessageRecord[], kind: Kind, did: string, nobody: string): Gap[] {
   const done = listDone(messages, kind).at(-1);
-  const then = done ? `${nameOf(done)} ${did} instead.` : nobody;
+  const then = done ? `${agentName(done)} ${did} instead.` : nobody;
   return listGivenUp(messages, kind).map((message) => ({ message, then }));
 }
 
@@ -59,7 +51,7 @@ function partGaps(messages: MessageRecord[], workItems: WorkItemRecord[]): Gap[]
     const takers = listDone(drafts, 'subtask');
     return listGivenUp(drafts, 'subtask').map((message) => ({
       message,
-      then: takers[0] ? `${nameOf(takers[0])} wrote “${title}” instead.` : `“${title}” is missing.`,
+      then: takers[0] ? `${agentName(takers[0])} wrote “${title}” instead.` : `“${title}” is missing.`,
     }));
   });
 }
@@ -91,7 +83,7 @@ export function describeMissing(
   workItems: WorkItemRecord[] = [],
 ): string | null {
   if (run.status !== 'completed_degraded') return null;
-  const own = messages.filter((m) => m.agentId && AGENT_META[m.agentId]);
+  const own = messages.filter((m) => isAgentId(m.agentId));
   const gaps =
     run.mode === 'council'
       ? [

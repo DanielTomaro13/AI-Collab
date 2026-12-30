@@ -13,6 +13,8 @@ export const DEFAULT_KILL_GRACE_MS = 3_000;
 const DRAIN_AFTER_EXIT_MS = 1_500;
 /** How long helpers get between being asked to stop and being killed. */
 const HELPER_KILL_GRACE_MS = 1_000;
+/** While a tool is at work the time that is left does not shrink, so the limits are looked at this seldom. */
+const MIN_LOOK_MS = 100;
 export const DEFAULT_FALLBACK_PATH = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin';
 
 const ALLOWLISTED_BASE_ENV_KEYS = ['PATH', 'HOME', 'USER', 'LANG', 'TMPDIR'] as const;
@@ -39,6 +41,14 @@ export type ProcessStreamEvent =
       spawnErrorMessage?: string;
     };
 
+/** The waiting of a whole turn so far. It may have begun before the program that is running now. */
+export interface TurnClocks {
+  /** With at least one tool at work. The limit on silence does not count it. */
+  heldMs(): number;
+  /** The part of it that waited for the owner. The limit on the whole answer does not count that. */
+  ownerMs(): number;
+}
+
 export interface RunNdjsonProcessOptions {
   command: string;
   args: string[];
@@ -54,6 +64,7 @@ export interface RunNdjsonProcessOptions {
   extraEnv?: Record<string, string | undefined>;
   wallTimeoutMs: number;
   stallTimeoutMs: number;
+  clocks?: TurnClocks;
   maxStdoutBytes?: number;
   maxStderrBytes?: number;
   killGraceMs?: number;
@@ -377,12 +388,13 @@ export async function* runNdjsonProcess(
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
   let sigkillTimer: ReturnType<typeof setTimeout> | null = null;
   let drainTimer: ReturnType<typeof setTimeout> | null = null;
+  let lookTimer: ReturnType<typeof setTimeout> | null = null;
 
   const clearAllTimers = (): void => {
-    for (const timer of [wallTimer, stallTimer, sigkillTimer, drainTimer]) {
+    for (const timer of [wallTimer, stallTimer, sigkillTimer, drainTimer, lookTimer]) {
       if (timer !== null) clearTimeout(timer);
     }
-    wallTimer = stallTimer = sigkillTimer = drainTimer = null;
+    wallTimer = stallTimer = sigkillTimer = drainTimer = lookTimer = null;
   };
 
   const terminateGroup = (reason: ProcessTerminationReason): void => {
@@ -408,7 +420,31 @@ export async function* runNdjsonProcess(
     sigkillTimer.unref();
   };
 
+  const { clocks } = opts;
+  const ownerAtStart = clocks?.ownerMs() ?? 0;
+  /** Like a timer, it does not mind when the time of day is set. */
+  const beganAt = performance.now();
+  let lastOutput = { at: beganAt, heldMs: clocks?.heldMs() ?? 0 };
+
+  /** Both limits in one, for a turn with tools: a timer that was set once would count the waiting too. */
+  const lookAtLimits = (turn: TurnClocks): void => {
+    const now = performance.now();
+    const left = (limitMs: number, spentMs: number) => (limitMs > 0 ? limitMs - spentMs : Infinity);
+    const wallLeft = left(opts.wallTimeoutMs, now - beganAt - (turn.ownerMs() - ownerAtStart));
+    const stallLeft = left(opts.stallTimeoutMs, now - lastOutput.at - (turn.heldMs() - lastOutput.heldMs));
+    if (wallLeft <= 0) return terminateGroup('wall_timeout');
+    if (stallLeft <= 0) return terminateGroup('stall_timeout');
+    const next = Math.min(wallLeft, stallLeft);
+    if (next === Infinity) return;
+    lookTimer = setTimeout(() => lookAtLimits(turn), Math.max(MIN_LOOK_MS, next));
+    lookTimer.unref();
+  };
+
   const armStallTimer = (): void => {
+    if (clocks) {
+      lastOutput = { at: performance.now(), heldMs: clocks.heldMs() };
+      return;
+    }
     if (exited || terminating || opts.stallTimeoutMs <= 0) return;
     if (stallTimer !== null) {
       clearTimeout(stallTimer);
@@ -420,7 +456,9 @@ export async function* runNdjsonProcess(
     stallTimer.unref();
   };
 
-  if (opts.wallTimeoutMs > 0) {
+  if (clocks) {
+    lookAtLimits(clocks);
+  } else if (opts.wallTimeoutMs > 0) {
     wallTimer = setTimeout(() => {
       wallTimer = null;
       terminateGroup('wall_timeout');

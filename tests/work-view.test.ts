@@ -1,13 +1,16 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { ToolCallView } from '../src/shared/connections.js';
 import type { MessageRecord, ProviderId, RunRecord, WorkItemRecord } from '../src/shared/types.js';
 import type { ActiveRun, AgentWork } from '../src/shared/workload.js';
 import { MessageCard } from '../src/web/components/MessageCard.js';
+import { TeamProgressCard } from '../src/web/components/TeamProgressCard.js';
 import { WorkActions } from '../src/web/components/WorkActions.js';
 import { WorkAmounts } from '../src/web/components/WorkAmounts.js';
 import { WorkStrip } from '../src/web/components/WorkView.js';
 import { ApiClientError } from '../src/web/lib/api.js';
+import { withWaiting } from '../src/web/lib/tool-calls.js';
 import {
   barLabel,
   buildRunSteps,
@@ -125,6 +128,59 @@ describe('the steps of a run', () => {
       message('c', 'claude', 30, 5),
     ]);
     expect(stackSteps(steps, at(60)).map((line) => line.map((s) => s.id))).toEqual([['a', 'c'], ['b']]);
+  });
+});
+
+describe('a wait for a yes of the owner', () => {
+  const writing = message('a', 'claude', 0, null);
+  const asked = (from: number, until?: number): ToolCallView =>
+    ({
+      id: `call-${from}`,
+      messageId: 'a',
+      state: until === undefined ? 'waiting' : 'done',
+      askedAt: at(from),
+      untilAt: at(from + 600),
+      ...(until === undefined ? {} : { decidedAt: at(until) }),
+    }) as ToolCallView;
+  const stepsWith = (...calls: ToolCallView[]) => buildRunSteps(run(), withWaiting([writing, message('b', 'grok', 0, 30)], calls));
+  const shareOf = (steps: ReturnType<typeof stepsWith>, now: number) => describeAmounts(measureRun(steps, ['claude', 'grok'], now), 'time');
+
+  it('is no work, already while it waits', () => {
+    const steps = stepsWith(asked(30));
+    expect(measureRun(steps, ['claude', 'grok'], at(430)).map((a) => a.workingMs)).toEqual([30 * SECOND, 30 * SECOND]);
+    expect(shareOf(steps, at(430))).toBe('Both did about the same.');
+    expect(describeRows(run(), steps, { live: true, now: at(430) })[0]).toMatchObject({ detail: 'Waits for your yes', time: '0:30' });
+    // The bar stands still, and behind it there is the thin line of an agent that waits.
+    expect(endOf(steps[0]!, at(430))).toBe(at(30));
+  });
+
+  it('stays left out when the agent goes on', () => {
+    const steps = stepsWith(asked(30, 430), asked(440, 450));
+    expect(describeLength(steps[0]!, at(460))).toBe('50 s');
+    expect(describeRows(run(), steps, { live: true, now: at(460) })[0]).toMatchObject({ time: '0:50' });
+  });
+
+  it('is not taken off once more when the answer is done', () => {
+    const [step] = buildRunSteps(run(), withWaiting([message('a', 'claude', 0, 50)], [asked(30, 430)]));
+    expect(describeLength(step!, at(9000))).toBe('50 s');
+  });
+
+  it('is not on the clock of a team either', () => {
+    const show = (calls: ToolCallView[]) => {
+      vi.setSystemTime(at(460));
+      return renderToStaticMarkup(
+        createElement(TeamProgressCard, {
+          run: run(), rounds: [], messages: withWaiting([writing], calls), workItems: [item('w1', 'claude', 'Budget', { messageId: 'a' })], onExpand: () => {},
+        }),
+      );
+    };
+    vi.useFakeTimers();
+    try {
+      expect(show([])).toMatch(/team-agent-row-time[^>]*>7:40</);
+      expect(show([asked(30, 430)])).toMatch(/team-agent-row-time[^>]*>1:00</);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -387,13 +443,18 @@ describe('the words', () => {
     const active = (over: Partial<ActiveRun>) => describeRun({ mode: 'collaborate', status: 'running', steps: [], ...over } as ActiveRun);
     expect(active({ status: 'waiting_steer' }).needsYou).toMatch(/plan/);
     expect(active({ status: 'running' })).toEqual({ mode: 'Team', needsYou: null });
+    const step = { agentId: 'claude', kind: 'part', title: 'Budget', state: 'working' } as ActiveRun['steps'][number];
+    expect(active({ steps: [step] }).needsYou).toBeNull();
+    expect(active({ steps: [step, { ...step, agentId: 'grok', waitsForYes: true }] }).needsYou).toBe('Grok waits for your yes');
+    expect(active({ steps: (['claude', 'grok'] as const).map((agentId) => ({ ...step, agentId, waitsForYes: true })) }).needsYou).toBe('Claude and Grok wait for your yes');
+    expect(describeDoing({ ...step, waitsForYes: true })).toBe('Writing “Budget” · Waits for your yes');
     expect(active({ mode: 'parallel', agentCount: 1 }).mode).toBe('One agent');
     expect(active({ mode: 'parallel', agentCount: 4 }).mode).toBe('Ask Selected');
     expect(active({ team: 'Newsletter' }).mode).toBe('Newsletter · Team');
   });
 
   it('puts runs that wait for the owner first and keeps the order of the others', () => {
-    const active = (runId: string, status: ActiveRun['status']) => ({ runId, status, mode: 'relay' }) as ActiveRun;
+    const active = (runId: string, status: ActiveRun['status']) => ({ runId, status, mode: 'relay', steps: [] as ActiveRun['steps'] }) as ActiveRun;
     const runs = [active('a', 'running'), active('b', 'paused_on_error'), active('c', 'queued'), active('d', 'waiting_steer')];
     expect(sortRuns(runs).map((r) => r.runId)).toEqual(['b', 'd', 'a', 'c']);
   });

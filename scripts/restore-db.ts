@@ -5,11 +5,16 @@ import { keepAttachmentsAfterRestore } from '../src/server/attachments.js';
 import { acquirePidLock, findRunningServer, releasePidLock } from '../src/server/boot.js';
 import { FileChanges } from '../src/server/changes/service.js';
 import { loadConfig, type AppConfig } from '../src/server/config.js';
-import { backupDatabase, backupTimestamp, ensureBackupsDir } from '../src/server/db/backup.js';
+import { ConnectionStore } from '../src/server/connections/store.js';
+import type { ConnectionRecord } from '../src/server/connections/types.js';
+import { backupDatabase, backupTimestamp, ensureBackupsDir, isDamaged } from '../src/server/db/backup.js';
 import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
 import type { LibraryCode } from '../src/shared/library-words.js';
-import { nextTimes, type ScheduledTask } from '../src/shared/schedules.js';
+import { nextTimes, type ProblemFacts, type ScheduledTask } from '../src/shared/schedules.js';
+import { keepAisOff, readAis } from './restored-ais.js';
+import { keepConnectionsLow } from './restored-connections.js';
+import { keepLimitsLow, readLimits } from './restored-limits.js';
 
 /** What was there before an older backup was restored. */
 const SAFETY_COPY = 'pre-restore-';
@@ -76,6 +81,18 @@ function assertSqliteFile(filePath: string): void {
   }
 }
 
+const damaged = (sourcePath: string, problem = 'unreadable'): Error =>
+  new Error(`This backup is damaged and was not used: ${sourcePath} (${problem})`);
+
+/** A file that was cut off while it was copied can often not even be opened. */
+function openBackup(copyPath: string, sourcePath: string): DbClient {
+  try {
+    return new DbClient(copyPath, { autoMigrate: false });
+  } catch (err) {
+    throw isDamaged(err) ? damaged(sourcePath, (err as Error).message) : err;
+  }
+}
+
 /** Refuses a damaged file, and one that is no AI-Collab database. Any older version is fine. */
 function assertUsableBackup(client: DbClient, sourcePath: string): void {
   let problem: string | undefined;
@@ -84,9 +101,7 @@ function assertUsableBackup(client: DbClient, sourcePath: string): void {
   } catch (err) {
     problem = err instanceof Error ? err.message : String(err);
   }
-  if (problem !== 'ok') {
-    throw new Error(`This backup is damaged and was not used: ${sourcePath} (${problem ?? 'unreadable'})`);
-  }
+  if (problem !== 'ok') throw damaged(sourcePath, problem);
   const tables = new Set(
     client.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map((t) => t.name),
   );
@@ -95,9 +110,18 @@ function assertUsableBackup(client: DbClient, sourcePath: string): void {
   }
 }
 
+/** A second restore within the same second does not replace the copy of the first one. */
+function freeSafetyPath(backupsDir: string): string {
+  const wish = path.join(backupsDir, `${SAFETY_COPY}${backupTimestamp()}`);
+  for (let n = 1; ; n += 1) {
+    const safetyPath = `${wish}${n === 1 ? '' : `-${n}`}.db`;
+    if (!fs.existsSync(safetyPath)) return safetyPath;
+  }
+}
+
 /** Keeps what is there now, also when it is too damaged to be read. Throws when it cannot be kept. */
 function keepCurrentDatabase(dbPath: string, backupsDir: string): void {
-  const safetyPath = path.join(backupsDir, `${SAFETY_COPY}${backupTimestamp()}.db`);
+  const safetyPath = freeSafetyPath(backupsDir);
   try {
     const live = new DbClient(dbPath, { autoMigrate: false });
     try {
@@ -190,21 +214,35 @@ interface TasksNow {
   allPaused: boolean;
 }
 
+/** When a restore is taken back, the current database is the older one. */
+const isTakenBack = (sourcePath: string): boolean => path.basename(sourcePath).startsWith(SAFETY_COPY);
+
 const TASKS_ON = "SELECT id, task_json FROM scheduled_tasks WHERE state = 'on'";
 
-/** Null as well when a restore is taken back: the current database is the older one then. */
 const readTasksNow = (dbPath: string, sourcePath: string): TasksNow | null =>
-  path.basename(sourcePath).startsWith(SAFETY_COPY)
+  isTakenBack(sourcePath)
     ? null
     : askCurrent(dbPath, (live) => ({
         on: live.all<{ id: string }>(TASKS_ON).map(({ id }) => id),
         allPaused: Boolean(live.get('SELECT 1 FROM schedule_state WHERE all_paused = 1')),
       }));
 
+/** Nobody has said yes any more to what a task does in connections. Returns how many of these were on. */
+function endYesOfTasks(backup: DbClient): number {
+  const isConnected = "json_type(task_json, '$.connections') = 'array'";
+  backup.run(`UPDATE scheduled_tasks SET on_session_id = NULL, on_device = NULL WHERE ${isConnected}`);
+  const { changes } = backup.run(
+    `UPDATE scheduled_tasks SET state = 'paused', why = ?, about_json = ?, next_due_at = NULL WHERE state = 'on' AND ${isConnected}`,
+    RESTORED,
+    JSON.stringify({ need: 'connection' } satisfies ProblemFacts),
+  );
+  return Number(changes);
+}
+
 /**
  * The times until now are over, also those that have not run in this copy. What the owner has paused or
- * deleted since does not begin again. Returns what they have to know: that some are paused, which on
- * another Mac can be all of them, or that nobody can tell which ones were.
+ * deleted since does not begin again, nor does what takes a new yes. Returns what they have to know: that
+ * some are paused, which on another Mac can be all of them, or that nobody can tell which ones were.
  */
 function keepTasksPaused(backup: DbClient, tasksNow: TasksNow | null, now: number): string[] {
   if (!hasTable(backup, 'scheduled_tasks')) return [];
@@ -216,6 +254,11 @@ function keepTasksPaused(backup: DbClient, tasksNow: TasksNow | null, now: numbe
     now,
   );
   if (tasksNow?.allPaused) backup.run('UPDATE schedule_state SET all_paused = 1');
+  const waitForYes = endYesOfTasks(backup);
+  const notes =
+    waitForYes > 0
+      ? [`Scheduled tasks that wait for a new yes from you, because they use a connection: ${waitForYes}. Open them in the Library of the app.\n`]
+      : [];
   const isPaused = Boolean(backup.get('SELECT 1 FROM schedule_state WHERE all_paused = 1'));
   const wereOn = backup.all<{ id: string; task_json: string }>(TASKS_ON);
   let paused = 0;
@@ -237,14 +280,18 @@ function keepTasksPaused(backup: DbClient, tasksNow: TasksNow | null, now: numbe
   }
   if (paused > 0) {
     return [
+      ...notes,
       `Paused scheduled tasks: ${paused}. The data that was replaced did not have them switched on. ` +
         'Look through them in the Library of the app.\n',
     ];
   }
   return tasksNow || isPaused || wereOn.length === 0
-    ? []
-    : ['Scheduled tasks are on again as they were when this backup was made. Look through them in the Library of the app.\n'];
+    ? notes
+    : [...notes, 'Scheduled tasks are on again as they were when this backup was made. Look through them in the Library of the app.\n'];
 }
+
+const readConnectionsNow = (dbPath: string, sourcePath: string): ConnectionRecord[] | null =>
+  isTakenBack(sourcePath) ? null : askCurrent(dbPath, (live) => new ConnectionStore(live).list());
 
 const hasChanges = (client: DbClient): boolean => hasTable(client, 'change_sets');
 
@@ -389,7 +436,7 @@ async function main(): Promise<void> {
     fs.chmodSync(sourceCopy, 0o600);
 
     // Everything that can fail comes before the current database is touched.
-    const sourceClient = new DbClient(sourceCopy, { autoMigrate: false });
+    const sourceClient = openBackup(sourceCopy, sourcePath);
     try {
       assertUsableBackup(sourceClient, sourcePath);
       notes = await endWritingToFolders(config, sourceClient);
@@ -401,6 +448,9 @@ async function main(): Promise<void> {
       const now = Date.now();
       keepWorkflowsStill(sourceClient, now);
       notes.push(...keepTasksPaused(sourceClient, readTasksNow(dbPath, sourcePath), now));
+      notes.push(...keepConnectionsLow(sourceClient, config, readConnectionsNow(dbPath, sourcePath), now));
+      const [limitsNow, aisNow] = isTakenBack(sourcePath) ? [null, null] : [askCurrent(dbPath, readLimits), askCurrent(dbPath, readAis)];
+      notes.push(...keepLimitsLow(sourceClient, limitsNow), ...keepAisOff(sourceClient, aisNow));
       keepProjectFiles(sourceClient);
       backupDatabase(sourceClient.db, restoredTmp);
     } finally {

@@ -1,9 +1,11 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import type { ConnectionsOverview } from '../../../shared/connections.js';
 import { LIBRARY_LIMITS, type LibraryEntry, type LibraryItem, type LibraryKind } from '../../../shared/library.js';
+import { linkedOnes } from '../../../shared/linked.js';
 import type { ProviderHealth } from '../../../shared/types.js';
 import type { UsageOverview } from '../../../shared/usage.js';
 import { generateIdempotencyKey } from '../../lib/api.js';
-import { listReadyProviders } from '../../lib/format.js';
+import { listByItself, listReadyProviders } from '../../lib/format.js';
 import { useSheet } from '../../lib/hooks.js';
 import { KIND_NAMES, completeItem, emptyItem } from '../../lib/library.js';
 import { copyName } from '../../lib/saved-teams.js';
@@ -23,6 +25,8 @@ interface LibrarySheetProps {
   library: LibraryState;
   providers: ProviderHealth[];
   usage: UsageOverview | null;
+  /** What is connected and who may use it, once the Mac has said it. */
+  connected?: ConnectionsOverview | null;
   /** The scheduled tasks that are set up, with their switches. */
   tasks?: ReactNode;
   onUse: (entry: LibraryEntry) => void;
@@ -44,7 +48,7 @@ const isTyped = (edited: EditedItem | null) => Boolean(edited?.progress.typed);
 
 /** The one place for everything that is ready to go, for what the owner makes of it, and for connections. */
 export function LibrarySheet(props: LibrarySheetProps) {
-  const { sheet, library, providers, usage, tasks, onUse, onPutInBox, onNewSchedule, onTeams, onToast, connections } = props;
+  const { sheet, library, providers, usage, connected, tasks, onUse, onPutInBox, onNewSchedule, onTeams, onToast, connections } = props;
   const { open, tab, about, making, editing, close } = sheet;
   const { entries, notes, save, remove } = library;
   // The button in a notice, or the card that was tapped, may be gone by then.
@@ -84,7 +88,8 @@ export function LibrarySheet(props: LibrarySheetProps) {
     if (open) titleRef.current?.focus({ preventScroll: true });
   }, [open, level]);
 
-  const ready = listReadyProviders(providers);
+  const ready = listByItself(providers);
+  const now = entry && castNow(entry, providers, usage, connected);
 
   const handleSave = async (typed: LibraryItem, use: boolean): Promise<string | null> => {
     if (!editing) return null;
@@ -164,19 +169,21 @@ export function LibrarySheet(props: LibrarySheetProps) {
           key={editing.key}
           edited={editing}
           ready={ready}
+          linked={linkedOnes(listReadyProviders(providers))}
           maxText={Math.max(LIBRARY_LIMITS.own, editing.item.text.length)}
           onSave={handleSave}
           onCancel={sheet.back}
         />
       ) : making ? (
         <MakeYourOwn onMake={make} />
-      ) : entry ? (
+      ) : entry && now ? (
         <AboutItem
           key={entry.item.id}
           entry={entry}
           notes={notes}
-          cast={castNow(entry, providers, usage).cast}
-          ready={ready}
+          cast={now.cast}
+          ready={now.agents}
+          problem={now.problem}
           onUse={() => onUse(entry)}
           onExample={() => useExample(entry)}
           onEdit={() => sheet.edit(openItem({ item: entry.item, isNew: false, basedOn: entry.updatedAt ?? undefined }))}

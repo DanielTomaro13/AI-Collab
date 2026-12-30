@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import {
-  PROVIDER_IDS,
+  inOrder,
+  isAgentId,
   type MessageRecord,
   type ProviderId,
   type RelayStepConfig,
@@ -9,21 +10,24 @@ import {
   type ThreadSummary,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import { readExtras } from '../../shared/run-extras.js';
 import type { UsageOverview } from '../../shared/usage.js';
+import { agentName, nameAgents } from '../../shared/wording.js';
 import {
   gotPlace,
   measureWork,
+  waitedMs,
   workKindOf,
   workStart,
   type ActiveRun,
   type ActiveStep,
+  type AskedOwner,
   type WorkKind,
   type WorkloadOverview,
 } from '../../shared/workload.js';
 import { describeLatestActivity } from './access.js';
 import { ApiClientError } from './api.js';
 import {
-  AGENT_META,
   MODE_LABELS,
   NEXT_WORDS,
   describeQueued,
@@ -32,9 +36,11 @@ import {
   joinNames,
   type TeamAgentLiveStatus,
 } from './format.js';
+import { stageWords, type AnswerNotes } from './linked.js';
 import { countWords, visibleText } from './readable.js';
 import { describeJob } from './saved-teams.js';
 import { buildTeamSections } from './team.js';
+import type { MessageHere } from './tool-calls.js';
 import { highestWarning, toPercent } from './usage.js';
 
 /** One thing an agent did in a run. */
@@ -53,6 +59,8 @@ export interface WorkStep {
   /** `queued`: it could start, but too many agents are at work. */
   state: 'queued' | 'working' | 'done' | 'failed' | 'stopped';
   words: number;
+  /** While it goes on: what the owner was asked in it. An agent that waits for a yes does not work. */
+  asked: readonly AskedOwner[];
   message: MessageRecord;
 }
 
@@ -88,7 +96,7 @@ function wordsOf(message: MessageRecord): number {
 /** The steps of a run in the order they started. */
 export function buildRunSteps(
   run: RunRecord,
-  messages: MessageRecord[],
+  messages: MessageHere[],
   workItems: WorkItemRecord[] = [],
 ): WorkStep[] {
   const runItems = workItems.filter((item) => item.runId === run.id);
@@ -100,7 +108,7 @@ export function buildRunSteps(
   return messages
     .flatMap((message): WorkStep[] => {
       const kind = workKindOf(message.kind);
-      if (!message.agentId || !AGENT_META[message.agentId] || !kind) return [];
+      if (!isAgentId(message.agentId) || !kind) return [];
       // An answer that was copied from an earlier run took no time here.
       if (message.status === 'completed' && message.latencyMs === null) return [];
       const streaming = message.status === 'streaming';
@@ -126,6 +134,7 @@ export function buildRunSteps(
                 ? 'failed'
                 : 'stopped',
           words: wordsOf(message),
+          asked: message.asked ?? [],
           message,
         },
       ];
@@ -143,9 +152,9 @@ export const findOngoing = <T extends { state: string }>(steps: readonly T[]): T
 /** The steps an agent worked on. In the others it waits for a free place, or never got one. */
 export const listBegun = (steps: readonly WorkStep[]) => steps.filter((s) => gotPlace(s.message));
 
-/** Until when a step reaches on the time line. */
+/** Until when a step reaches on the time line. What it waited for a yes is left out, as when it is done. */
 export function endOf(step: WorkStep, now: number): number {
-  return goesOn(step) ? Math.max(step.start, now) : (step.end ?? step.start);
+  return goesOn(step) ? Math.max(step.start, now - waitedMs(step.asked, now)) : (step.end ?? step.start);
 }
 
 // ---------------------------------------------------------------------------
@@ -204,10 +213,11 @@ type Described = { kind: WorkKind; title: string | null };
 const withTitle = (words: string, step: Described) =>
   step.title ? `${words} “${step.title}”` : step.kind === 'part' ? `${words} its part` : words;
 
-/** `Writing “Budget”`, or that it waits for a free place */
-export function describeDoing(step: Described & { state?: string }, mode?: RunMode): string {
+/** `Writing “Budget”`, or that it waits for a free place or for the owner */
+export function describeDoing(step: Described & { state?: string; waitsForYes?: boolean; agentId?: ProviderId }, mode?: RunMode): string {
   if (step.state === 'queued') return describeQueued(step);
-  return withTitle(kindWords(step.kind, mode).doing, step);
+  const doing = withTitle(kindWords(step.kind, mode).doing, step);
+  return step.waitsForYes ? `${doing} · Waits for your yes` : doing;
 }
 
 /** `Next: “Marketing”. Waits for Claude (“Budget”)` */
@@ -215,7 +225,7 @@ export function describeNext(step: Pick<ActiveStep, 'kind' | 'title' | 'waitsFor
   const what = step.title ? `“${step.title}”` : (NEXT_WORDS[step.kind] ?? 'its part');
   if (step.waitsFor.length === 0) return `Next: ${what}`;
   const whom = step.waitsFor.map(
-    ({ agentId, title }) => AGENT_META[agentId].name + (title ? ` (“${title}”)` : ''),
+    ({ agentId, title }) => agentName(agentId) + (title ? ` (“${title}”)` : ''),
   );
   return `Next: ${what}. Waits for ${joinNames(whom)}`;
 }
@@ -255,7 +265,7 @@ export function describeWork(
   const open = unfinished.filter((s) => !worked(s));
   for (const step of open) {
     const taker = takerOf(step, all);
-    if (taker) parts.push(`passed “${step.title}” to ${AGENT_META[taker].name}`);
+    if (taker) parts.push(`passed “${step.title}” to ${agentName(taker)}`);
   }
   const missed = [
     ...new Set(
@@ -465,7 +475,7 @@ export function describeAmounts(amounts: readonly AgentAmount[], measure: Measur
   if (total === 0) return null;
   const ranked = [...active].sort((a, b) => valueOf(b, measure) - valueOf(a, measure));
   const top = ranked[0]!;
-  const name = AGENT_META[top.agentId].name;
+  const name = agentName(top.agentId);
   if (ranked.length === 1) return `Only ${name} ${ONLY_ONE[measure]}.`;
   if (valueOf(ranked.at(-1)!, measure) >= valueOf(top, measure) * 0.9) {
     return ranked.length === 2 ? 'Both did about the same.' : 'All did about the same.';
@@ -496,11 +506,12 @@ const STATUS_OF_STEP: Record<WorkStep['state'], TeamAgentLiveStatus> = {
 export function describeRows(
   run: RunRecord,
   steps: readonly WorkStep[],
-  opts: { live: boolean; now: number },
+  opts: { live: boolean; now: number; notes?: AnswerNotes },
 ): WorkRow[] {
   const through = steps.filter((s) => s.state === 'done' || goesOn(s)).length;
   const planned =
     run.mode === 'relay' && isRunActive(run.status) ? readRelay(run).slice(through) : [];
+  const isStep = (readExtras(run)?.partOf?.of ?? 1) > 1;
   return agentsOfRun(run, steps).map((agentId) => {
     const own = steps.filter((s) => s.agentId === agentId);
     const base = { agentId, role: describeJob(run, agentId), detail: null, time: null };
@@ -514,12 +525,13 @@ export function describeRows(
     if (ongoing) {
       const row = { ...base, status: STATUS_OF_STEP[ongoing.state], text: describeDoing(ongoing, run.mode) };
       if (ongoing.state === 'queued') return row;
+      const stage = opts.notes?.[ongoing.id]?.stage;
       return {
         ...row,
         detail:
           describeLatestActivity(ongoing.message) ??
-          (ongoing.words > 0 ? formatCount(ongoing.words, 'word') : 'Thinking'),
-        time: formatClock(opts.now - ongoing.start),
+          (ongoing.words > 0 ? formatCount(ongoing.words, 'word') : stage ? stageWords(stage, ongoing.message.kind, isStep) : 'Thinking'),
+        time: formatClock(endOf(ongoing, opts.now) - ongoing.start),
       };
     }
     if (next) return { ...base, status: 'waiting', text: nextText };
@@ -548,7 +560,7 @@ function readRelay(run: RunRecord): RelayStepConfig[] {
 export function agentsOfRun(run: RunRecord, steps: readonly WorkStep[]): ProviderId[] {
   const ids = new Set<ProviderId>(steps.map((s) => s.agentId));
   if (isRunActive(run.status)) for (const id of run.selectedAgents) ids.add(id);
-  return PROVIDER_IDS.filter((id) => ids.has(id));
+  return inOrder(ids);
 }
 
 // ---------------------------------------------------------------------------
@@ -593,6 +605,7 @@ export function describeChange(
 /** `Team`, with the name of a saved one before it, and what the run waits for when it needs the owner. */
 export function describeRun(run: ActiveRun): { mode: string; needsYou: string | null } {
   const alone = run.mode === 'parallel' && run.agentCount === 1;
+  const asking = [...new Set(run.steps.filter((step) => step.waitsForYes).map((step) => step.agentId))];
   return {
     mode: `${run.team ? `${run.team} · ` : ''}${alone ? 'One agent' : MODE_LABELS[run.mode].label}`,
     needsYou:
@@ -600,7 +613,9 @@ export function describeRun(run: ActiveRun): { mode: string; needsYou: string | 
         ? 'Waits for you to check the plan'
         : run.status === 'paused_on_error'
           ? 'Waits for you: a step did not finish'
-          : null,
+          : asking.length > 0
+            ? `${nameAgents(asking)} ${asking.length === 1 ? 'waits' : 'wait'} for your yes`
+            : null,
   };
 }
 
@@ -650,6 +665,8 @@ export function listHelpers(opts: {
   except: ProviderId;
   active: ReadonlyArray<Described & { agentId: ProviderId; state: string }>;
   usage: UsageOverview | null;
+  /** What has to be known before a part goes to a linked AI. */
+  whereTo?: (id: ProviderId) => string | null;
 }): Helper[] {
   return opts.ready
     .filter((id) => id !== opts.except)
@@ -658,6 +675,8 @@ export function listHelpers(opts: {
       const full = highestWarning(opts.usage, agentId);
       const notes = [busy ? describeDoing(busy) : 'Free now'];
       if (full?.utilization) notes.push(`${toPercent(full.utilization)}% of its limit used`);
+      const where = opts.whereTo?.(agentId);
+      if (where) notes.push(where);
       return { agentId, note: notes.join(' · '), busy: Boolean(busy) };
     });
 }

@@ -1,5 +1,6 @@
 import { jobsOfTeam, type ThreadTeam } from '../../shared/saved-teams.js';
 import type { MessageKind, ProviderId, RunMode } from '../../shared/types.js';
+import { promptName } from '../../shared/wording.js';
 import { JOB_PROMPTS } from './job-prompts.js';
 import { quoteJob } from './prompts.js';
 
@@ -19,7 +20,7 @@ export function describeJobs(
     const planning = turn.kind === 'team_plan';
     const lines = jobs.map(([id, job]) => {
       const missing = turn.participants.includes(id) ? '' : ' (not taking part this time)';
-      return `- ${id}${missing}: ${quoteJob(job)}`;
+      return `- ${promptName(id)}${missing}: ${quoteJob(job)}`;
     });
     return [
       planning ? JOB_PROMPTS.plan : JOB_PROMPTS.answer,

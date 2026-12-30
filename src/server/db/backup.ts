@@ -226,6 +226,6 @@ function reason(err: unknown): string {
   return (err instanceof Error ? err.message : String(err)).replace(/\.+$/, '');
 }
 
-function isDamaged(err: unknown): boolean {
+export function isDamaged(err: unknown): boolean {
   return /malformed|not a database/i.test(reason(err));
 }

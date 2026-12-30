@@ -91,14 +91,17 @@ export class ToolLog {
   constructor(
     private readonly agentName: string,
     private readonly access: TurnAccess | undefined,
-    /** `needsPaths`: a file tool whose event does not name a full path counts as outside the folder. */
-    private readonly opts: { structured?: boolean; needsPaths?: boolean } = {},
+    /**
+     * `needsPaths`: a file tool whose event does not name a full path counts as outside the folder.
+     * `connected`: the turn has tools of the owner's connections. The app itself notes what they do.
+     */
+    private readonly opts: { structured?: boolean; needsPaths?: boolean; connected?: boolean } = {},
   ) {
     this.holding = this.expectsTools;
   }
 
   private get expectsTools(): boolean {
-    return Boolean(this.access) || this.opts.structured === true;
+    return Boolean(this.access) || this.opts.structured === true || this.opts.connected === true;
   }
 
   /** Text that arrived but is not part of the answer yet. */
@@ -240,6 +243,7 @@ export class ToolLog {
       }
       // Changes are only suggested in an answer. No CLI has a tool for them.
       case 'change_file':
+      case 'connection':
       case 'other':
         return `used a tool (${call.name.slice(0, 60)})`;
     }

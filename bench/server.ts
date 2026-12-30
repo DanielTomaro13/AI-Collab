@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, parseEnvFile } from '../src/server/config.js';
-import { PROVIDER_IDS, type ProviderId } from '../src/shared/types.js';
+import { PROVIDER_IDS, type BuiltInId } from '../src/shared/types.js';
 import { ApiFailure } from './client.js';
 import type { LauncherQuestion, LauncherReply, LauncherRequests } from './launcher.js';
 
@@ -20,8 +20,8 @@ export interface BenchSettings {
   /** Existing Grok login folder of the owner, or null when there is none. */
   grokHomeDir: string | null;
   /** Providers the owner configured to use a paid API. */
-  apiProviders: ProviderId[];
-  mockProviders: ProviderId[];
+  apiProviders: BuiltInId[];
+  mockProviders: BuiltInId[];
 }
 
 const UNUSED_BINARY = 'ai-collab-bench-not-used';
@@ -34,10 +34,10 @@ const UNUSED_BINARY = 'ai-collab-bench-not-used';
 export function resolveBenchSettings(
   baseEnv: NodeJS.ProcessEnv = process.env,
   envFilePath: string = path.join(REPO_DIR, '.env'),
-  providers: readonly ProviderId[] = PROVIDER_IDS,
+  providers: readonly BuiltInId[] = PROVIDER_IDS,
 ): BenchSettings {
   const owner = loadConfig(undefined, { baseEnv, envFilePath });
-  const using = (transport: string): ProviderId[] =>
+  const using = (transport: string): BuiltInId[] =>
     providers.filter((id) => owner.providers[id].transport === transport);
   const apiProviders = using('api');
 

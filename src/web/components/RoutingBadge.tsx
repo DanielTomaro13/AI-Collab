@@ -1,9 +1,11 @@
-import type { ProviderHealth, RunRecord } from '../../shared/types.js';
+import { isBuiltIn, type ProviderHealth, type RunRecord } from '../../shared/types.js';
 import {
-  countHealthyProviders,
+  countTeam,
   formatRoutingBadgeLabel,
+  listReadyProviders,
   shouldShowRoutingBadge,
 } from '../lib/format.js';
+import { sayPlaceAndMoney } from '../lib/linked.js';
 
 interface RoutingBadgeProps {
   run: RunRecord;
@@ -24,14 +26,21 @@ export function RoutingBadge({
   const label = formatRoutingBadgeLabel(run);
 
   const completed = run.status === 'completed' || run.status === 'completed_degraded';
-  const healthyCount = countHealthyProviders(providers);
+  const healthyCount = countTeam(run, providers);
+  const where = sayPlaceAndMoney(run.selectedAgents, providers);
   const canEscalate =
     completed &&
     escalateAvailable &&
     healthyCount >= 2 &&
     Boolean(onEscalate);
+  // Not above every answer of the one AI that somebody has linked, and not where a second one can be chosen by hand.
   const showEscalateHint =
-    completed && escalateAvailable && healthyCount < 2 && Boolean(onEscalate);
+    completed &&
+    escalateAvailable &&
+    healthyCount < 2 &&
+    listReadyProviders(providers).length < 2 &&
+    run.selectedAgents.every(isBuiltIn) &&
+    Boolean(onEscalate);
   if (!label && !canEscalate && !showEscalateHint) return null;
 
   return (
@@ -47,6 +56,7 @@ export function RoutingBadge({
           {escalating ? 'Asking the team…' : 'Ask the whole team →'}
         </button>
       )}
+      {canEscalate && where && <span className="routing-escalate-hint">{where}</span>}
       {showEscalateHint && (
         <span className="routing-escalate-hint">The team needs two agents that are ready</span>
       )}
