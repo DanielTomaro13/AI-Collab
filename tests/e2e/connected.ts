@@ -83,4 +83,6 @@ export async function setUpYes({ page }: Phone, code: string): Promise<void> {
   await page.getByRole('button', { name: /^Set up/ }).click();
   await expect(page.getByText(/^This device can say yes with/)).toBeVisible();
   await page.keyboard.press('Escape');
+  // Closing goes back in the history, which takes a moment. An address that is opened before that would be left again.
+  await expect.poll(() => page.evaluate(() => window.history.state as unknown)).toBeNull();
 }
