@@ -581,6 +581,8 @@ If the page itself does not open, look [above](#the-page-does-not-open): it is t
 - **Auto does not ask it:** Auto takes it only when none of the four can answer, and only when **The app may choose this AI** is chosen on the page.
 - **It is not in the team:** it reads too little at once. Give it at least about 6 pages.
 - **The answers are poor, or in the wrong form:** small models are like that. Take a larger one, or let it answer alone.
+- **"… sent its notes without writing its part."**, **"… repeated its task without writing its part."**, **"… sent its verdict without writing an answer."** A small model wrote something that looks like an answer and is none. In a team the app asks it once more by itself, or gives the work to the next one.
+- **"From here on … only repeated itself, so that is left out."** The model went round in circles until its room was used up. You see the text up to there. Ask again, or take a larger model.
 - **It takes very long:** two AIs on one computer take turns. A long conversation takes longer to read: begin a new one, or choose fewer pages.
 - **`Unknown agent "…"`** in the terminal: `npm run ais -- list` shows the short names behind the `@`.
 
