@@ -182,13 +182,17 @@ function sayCompanies(views: readonly LinkedView[], word: 'and' | 'or', hasMoney
   return `Goes to ${joinNames(places, word)}${money && (word === 'and' ? `,${money}` : money)}.${then}`;
 }
 
+/** Those that a question goes to. None goes to one without a key or credit, and a computer that sleeps may wake up. */
+const askedOf = (ids: readonly ProviderId[], providers: readonly ProviderHealth[]): LinkedView[] =>
+  viewsOf(ids, providers).filter(({ state }) => state === 'ready' || state === 'away');
+
 /** Only where a question goes, beside words about the money. */
 export const sayPlace = (agents: readonly ProviderId[], providers: readonly ProviderHealth[]): string | null =>
   sayCompanies(viewsOf(agents, providers), 'or', false);
 
 /** For a button that asks these agents at once. Only a company needs words. */
 export const sayPlaceAndMoney = (agents: readonly ProviderId[], providers: readonly ProviderHealth[]): string | null =>
-  sayCompanies(viewsOf(agents, providers), 'and');
+  sayCompanies(askedOf(agents, providers), 'and');
 
 /** Beside a name: `this Mac` or `goes to DeepSeek (api.deepseek.com) and costs money`. Null for the four. */
 export function sayWhereTo(id: ProviderId, providers: readonly ProviderHealth[]): string | null {
@@ -239,8 +243,7 @@ function sayTime(views: readonly LinkedView[], intent: NextQuestion['intent']): 
 
 /** What the owner should know before a question goes to linked AIs: where it goes, or how long it takes. */
 export function sayBefore(question: NextQuestion, providers: readonly ProviderHealth[]): string | null {
-  // Nothing goes to one without a key or credit. A computer that sleeps may wake up.
-  const views = viewsOf(question.agents, providers).filter(({ state }) => state === 'ready' || state === 'away');
+  const views = askedOf(question.agents, providers);
   if (views.length === 0) return null;
   // Auto takes one of several, and which one is not known yet.
   const isOpen = question.intent === 'auto' && question.agents.length > 1;

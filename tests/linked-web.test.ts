@@ -367,6 +367,7 @@ describe('below answers side by side', () => {
     expect(below(['claude', CLOUD_ID], mac(views([STUDY, CLOUD]), claude))).toContain('|Work It Out: goes to Cloud Example (api.example.com) and costs money.|');
     expect(below(['claude', STUDY_ID], mac(views([STUDY, CLOUD]), claude))).not.toContain('Work It Out: ');
     expect(below(['claude'], mac(views([STUDY, CLOUD]), claude))).not.toContain('Work It Out');
+    expect(below(['claude', CLOUD_ID], mac(viewsWith(CLOUD, { state: 'off' }), claude))).not.toContain('goes to');
     expect(below(['claude', 'grok'], THE_FOUR)).not.toContain('goes to');
   });
 });
