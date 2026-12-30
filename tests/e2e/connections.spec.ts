@@ -144,6 +144,36 @@ test.describe('the question of an agent', () => {
     await expect(page).toHaveURL(/\/t\/other$/);
   });
 
+  test('comes back with the reason after a yes, when the same was done meanwhile', async ({ page }) => {
+    const long = connectedConversation({ content: 'A long text.\n\n'.repeat(60) });
+    const fake = new FakeConnections({ ...notion(), calls: [fakeCall({ id: 'q-1', question: short })] });
+    await open(page, fake, long);
+    await expect(press(page, 'Allow once')).toBeEnabled();
+    fake.change('q-1', { because: 'again', doneBeforeAt: Date.now(), askedAt: Date.now() });
+    await fake.tell(page);
+    await expect(card(page)).toContainText('The same was already done in this conversation');
+    await isInSight(press(page, 'No'));
+    await expect(press(page, 'Allow once')).toBeEnabled();
+    await expect(page.locator('.dock-inner [role="status"]').filter({ hasText: 'Claude wants to use Notion once more: Create page.' })).toBeAttached();
+    const pill = press(page, 'Claude has a question for you');
+    await expect(pill).toBeHidden();
+    await page.locator('.feed-container').evaluate((feed) => feed.scrollTo(0, 0));
+    await pill.click();
+    await expect(card(page)).toBeFocused();
+    await expect(pill).toBeHidden();
+  });
+
+  test('keeps the field for the reason in view when the keyboard takes half of the screen', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, new FakeConnections({ ...notion(), calls: [fakeCall({ question: short })] }));
+    await press(page, 'No, and say why').click();
+    const field = page.getByLabel('Tell Claude why, or what to do instead');
+    await expect(field).toBeFocused();
+    await page.setViewportSize({ width: 390, height: 460 });
+    await isInSight(field);
+    await isInSight(press(page, 'Send my no'));
+  });
+
   test('announces itself and leaves the text field alone', async ({ page }) => {
     const fake = new FakeConnections(notion());
     await open(page, fake);

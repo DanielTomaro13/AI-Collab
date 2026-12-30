@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnswerResult, CallReason, ConnectionsOverview, ConnectionView, ToolCallView, ToolView } from '../src/shared/connections.js';
 import type { ToolActivity } from '../src/shared/access.js';
 import type { MessageRecord, RunRecord, ThreadSummary } from '../src/shared/types.js';
+import type { WorkflowViewStep } from '../src/shared/workflows.js';
 import { ConnectionsPane } from '../src/web/components/connections/ConnectionsPane.js';
 import { ConnectionSwitches } from '../src/web/components/connections/ConnectionSwitches.js';
 import { QuestionBar } from '../src/web/components/connections/QuestionBar.js';
@@ -20,6 +21,7 @@ import { blockOf, describeAlways, describeAsking, describeNews, describeState, d
 import { describeCall, outcomeOf, reasonOf, signsOfCalls, waitedMs, warningsOf, withWaiting } from '../src/web/lib/tool-calls.js';
 import { useConnections, type ConnectionsState } from '../src/web/lib/use-connections.js';
 import { useToolCalls, type CallAnswer, type ToolCallsState } from '../src/web/lib/use-tool-calls.js';
+import { describeSeats } from '../src/web/lib/workflows.js';
 import * as yes from '../src/web/lib/yes.js';
 
 const AT = new Date(2026, 11, 30, 10, 44).getTime();
@@ -112,7 +114,7 @@ describe('words for a step', () => {
     expect(lines({})).toEqual([]);
     expect(lines({ because: 'secret' })).toEqual(['The text contains something that looks like a password.']);
     expect(lines({ because: 'again', doneBeforeAt: AT })[0]).toMatch(/^The same was already done in this conversation at 10:44/);
-    expect(lines({ because: 'mixed' })[0]).toBe('Files of your project were read for this answer. Part of them could go to Notion with this.');
+    expect(lines({ because: 'mixed' })[0]).toBe('Files of your project may have been read for this answer. Part of them could go to Notion with this.');
     const read = over({ id: 'before', connection: 'Linear', state: 'done' });
     expect(lines({ because: 'mixed' }, [read])[0]).toBe('Claude has already read something in Linear. Part of it could go to Notion with this.');
     // It can have said something also when it did not do it.
@@ -153,6 +155,11 @@ describe('words for a step', () => {
     const messages = [{ id: 'm-1', activity: [] }, { id: 'm-2', activity: [] }] as unknown as MessageRecord[];
     expect(withWaiting(messages, [over({ state: 'done' })])).toBe(messages);
     expect(withWaiting(messages, [call()]).map((one) => describeLatestActivity(one))).toEqual(['Waits for your yes', null]);
+    // Also in the step of a workflow.
+    const step = { title: 'Write', state: 'now', part: 1, seats: [{ agent: 'claude', runId: 'run-1' }] } as WorkflowViewStep;
+    const writing = { id: 'm-1', runId: 'run-1', agentId: 'claude', status: 'streaming', kind: 'reply', role: 'assistant' } as MessageRecord;
+    expect(describeSeats(step, [writing])).toBe('Claude is writing');
+    expect(describeSeats(step, withWaiting([writing], [call()]))).toBe('Claude waits for your yes');
   });
 });
 
@@ -455,6 +462,9 @@ describe('the way to a question', () => {
     await wait(100);
     expect(host.querySelector('[role="status"]')!.textContent).toBe('Claude wants to use Notion: Create page. It waits for your answer.');
     expect(document.activeElement).toBe(document.body);
+    await bar([thread('a', 1)], [call({ because: 'again' })]);
+    await wait(100);
+    expect(host.querySelector('[role="status"]')!.textContent).toBe('Claude wants to use Notion once more: Create page. It waits for your answer.');
   });
 });
 

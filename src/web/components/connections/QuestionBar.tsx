@@ -23,7 +23,11 @@ export function QuestionBar({ threads, activeThreadId, calls, onOpenThread }: Qu
   if (here.length === 0 && !next) return null;
   return (
     <>
-      <Announce text={here.map((call) => `${titleOf(call)}: ${call.title}. It waits for your answer.`).join(' ')} />
+      <Announce
+        text={here
+          .map((call) => `${titleOf(call)}${call.because === 'again' ? ' once more' : ''}: ${call.title}. It waits for your answer.`)
+          .join(' ')}
+      />
       {here.length > 0 && <GoToQuestion calls={here} />}
       {next && (
         <button type="button" className="question-bar" onClick={() => onOpenThread(next.id)}>
@@ -43,6 +47,8 @@ export function QuestionBar({ threads, activeThreadId, calls, onOpenThread }: Qu
 function GoToQuestion({ calls }: { calls: ToolCallView[] }) {
   const [isOnScreen, setIsOnScreen] = useState(true);
   const ids = calls.map(({ id }) => id).join();
+  // A step that is asked about anew has a new card.
+  const moments = calls.map(({ askedAt }) => askedAt).join();
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') return;
     const cards = ids.split(',').flatMap((id) => cardOf(id) ?? []);
@@ -60,7 +66,7 @@ function GoToQuestion({ calls }: { calls: ToolCallView[] }) {
     );
     for (const card of cards) observer.observe(card);
     return () => observer.disconnect();
-  }, [ids]);
+  }, [ids, moments]);
 
   if (isOnScreen) return null;
   const agent = AGENT_META[calls[0]!.agent].name;

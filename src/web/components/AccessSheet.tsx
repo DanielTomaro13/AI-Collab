@@ -231,7 +231,7 @@ export function AccessSheet({
         <p className="option-card-desc">
           {NEVER_COMMANDS}
           {answering && ' The answer being written now keeps what it started with. Lower limits in Settings count at once.'}
-          {answering && servicesOn.length > 0 && ' So does switching a connection off.'}
+          {answering && services?.overview && services.overview.connections.length > 0 && ' So does switching a connection off.'}
         </p>
       </div>
 

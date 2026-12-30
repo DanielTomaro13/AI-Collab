@@ -31,7 +31,7 @@ function whatCouldGo(call: ToolCallView, all: readonly ToolCallView[]): string {
   const others = all.filter((one) => one.runId === call.runId && wasSent(one) && one.connection !== call.connection);
   const own = others.filter((one) => one.agent === call.agent);
   const from = own.length > 0 ? own : others;
-  if (from.length === 0) return `Files of your project were read for this answer. Part of them could go to ${call.connection} with this.`;
+  if (from.length === 0) return `Files of your project may have been read for this answer. Part of them could go to ${call.connection} with this.`;
   const places = joinNames([...new Set(from.map((one) => one.connection))]);
   return `${nameOf(from[0]!)} has already read something in ${places}. Part of it could go to ${call.connection} with this.`;
 }
