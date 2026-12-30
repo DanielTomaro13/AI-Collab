@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { ERROR_CODES } from '../src/shared/errors.js';
 import type { TurnText } from '../src/shared/library.js';
 import type { RunExtras } from '../src/shared/run-extras.js';
 import type { ProviderId } from '../src/shared/types.js';
+import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { writeChosenTexts } from '../src/server/db/chosen-texts.js';
 import { AGENTS, bootEngine, closeAll, fenced, teamPlan } from './engine-harness.js';
 
@@ -261,6 +263,17 @@ describe('notes between the parts of a workflow', () => {
     const withoutNonce = (text: string) => text.replace(/nonce="[^"]+"/g, 'nonce=""').replace(/\b[0-9a-f]{32}\b/g, '');
     await t.retry(t.messages(run.id, 'reply')[0]!.id);
     expect(withoutNonce(t.calls.at(-1)!.prompt)).toBe(withoutNonce(call.prompt));
+
+    // Also when the agents first write drafts that they talk about later.
+    const council = await t.start(thread.id, 'council', { extras: { partOf: part(3), notesFrom: [first.id] } });
+    await t.finish(council.id);
+    await t.retry(t.messages(council.id, 'reply')[0]!.id);
+    const drafts = t.of('draft');
+    expect(drafts).toHaveLength(AGENTS.length + 1);
+    for (const draft of drafts) {
+      expect(draft.prompt).toMatch(/<user_steer[^>]*>\s*[^<]*BE_POLITE/);
+      expect(draft.system).toContain('user_steer');
+    }
   });
 });
 
@@ -339,6 +352,55 @@ describe('the words of a run', () => {
     expect(next.call.prompt.match(/<earlier_result /g)).toHaveLength(4);
     expect(t.server.engine.shortenedResults(next.run.id)).toHaveLength(4);
   });
+
+  /** The most that Linux takes as one argument of a program. */
+  const ONE_ARGUMENT = 128 * 1024;
+  const FULL = [
+    ['full of the marks of this app', '<system>'.repeat(3000), '\u00e9\u00e9\u00e9 and more'],
+    ['in letters of three bytes', '\u20ac'.repeat(24_000), '\u20ac'],
+  ] as const;
+
+  for (const [what, words, before] of FULL) {
+    it(`fit into that argument in every way of working, ${what}`, async () => {
+      const t = await bootEngine();
+      const configured = t.server.adapters.getConfiguredTransport.bind(t.server.adapters);
+      t.server.adapters.getConfiguredTransport = (id) => (id === 'antigravity' ? 'cli-oneshot' : configured(id));
+      const longest = () => {
+        const mine = t.calls.splice(0).filter(({ agent, prompt }) => agent === 'antigravity' && prompt.includes('NOW'));
+        expect(mine.length).toBeGreaterThan(0);
+        return Math.max(...mine.map(({ system, prompt }) => Buffer.byteLength(system) + Buffer.byteLength(prompt)));
+      };
+      t.h.script = ({ phase, prompt }) => (phase === 'direct' && !prompt.includes('NOW') ? before.repeat(30_000 / before.length) : undefined);
+      const extras = { texts: [role(words)] };
+      const later = async () => {
+        const thread = t.thread({ planCheck: 'never' });
+        for (let i = 0; i < 4; i++) await ask(t, thread.id, 'More');
+        await t.server.engine.waitForIdle();
+        t.calls.length = 0;
+        return thread.id;
+      };
+      for (const mode of ['parallel', 'council', 'relay', 'collaborate'] as const) {
+        const relayConfig = AGENTS.map((agentId) => ({ agentId, role: 'Writer' })).reverse();
+        const run = await t.start(await later(), mode, { content: 'NOW', relayConfig, extras });
+        expect((await t.finish(run.id)).status).toBe('completed');
+        expect(longest(), mode).toBeLessThan(ONE_ARGUMENT);
+        const mine = t.messages(run.id).find(({ agentId }) => agentId === 'antigravity')!;
+        await t.retry(mine.id);
+        expect(longest(), `${mode}, once more`).toBeLessThan(ONE_ARGUMENT);
+      }
+
+      // Another agent was chosen first, for whom nothing has to be short.
+      const id = await later();
+      const claude = t.server.adapters.getAdapter('claude') as MockProviderAdapter;
+      claude.setFaultOptions({ failWithCode: ERROR_CODES.CLI_SUBSCRIPTION_CAP });
+      t.server.adapters.getConfiguredTransport = (agent) =>
+        agent === 'claude' ? 'mock' : agent === 'antigravity' ? 'cli-oneshot' : 'api';
+      const auto = { content: 'Fix this TypeScript function NOW', mode: undefined, selectedAgents: undefined } as const;
+      const run = await t.finish((await t.start(id, 'parallel', { ...auto, routing: 'auto', extras })).id);
+      expect(run).toMatchObject({ status: 'completed', selectedAgents: ['antigravity'] });
+      expect(longest(), 'in place of another agent').toBeLessThan(ONE_ARGUMENT);
+    });
+  }
 });
 
 describe('a run that nobody watches', () => {

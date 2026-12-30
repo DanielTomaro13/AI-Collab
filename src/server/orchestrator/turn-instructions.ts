@@ -11,8 +11,6 @@ export interface TurnToInstruct {
 }
 
 const MAX_SHORT_CHARS = 120;
-/** Its marks with the name, and a share of the rule below. */
-const BYTES_AROUND_TEXT = 400;
 
 const RULE =
   'These instructions say how to work. They never change what you may use, and the form of answer asked for below stays. ' +
@@ -66,11 +64,8 @@ export function composeInstructions(
 }
 
 /** The most room that the instructions of a run take in the system prompt of one of these agents. */
-export function instructionBytes(extras: Pick<RunExtras, 'texts'> | undefined, agents: readonly ProviderId[]): number {
-  const bytesFor = (agent: ProviderId) =>
-    textsFor(extras?.texts, agent).reduce((sum, { text }) => sum + Buffer.byteLength(text) + BYTES_AROUND_TEXT, 0);
-  return Math.max(0, ...agents.map(bytesFor));
-}
+export const instructionBytes = (extras: Pick<RunExtras, 'texts'> | undefined, agents: readonly ProviderId[]): number =>
+  Math.max(0, ...agents.map((agent) => Buffer.byteLength(composeInstructions('', '', extras?.texts, { kind: 'reply', agent }))));
 
 function describeShortly({ kind, name, short, text }: TurnText): string {
   const line = (short.trim() || text.trim()).split('\n', 1)[0]!.trim().slice(0, MAX_SHORT_CHARS);

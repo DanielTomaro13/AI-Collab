@@ -469,7 +469,7 @@ export function fenceTaggedBlock(
     ? Object.entries(attrs)
         .map(([k, v]) => {
           const safeKey = k.replace(/[^A-Za-z0-9_-]/g, '');
-          const safeVal = v.replace(/["<>]/g, '');
+          const safeVal = v.replace(/["<>]/g, '').replace(/\s*[\r\n]\s*/g, ' ');
           return safeKey ? ` ${safeKey}="${safeVal}"` : '';
         })
         .join('')

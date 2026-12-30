@@ -2856,7 +2856,8 @@ export class OrchestrationEngine {
       attributes: { roundIndex: 1, roundKind: 'direct' },
     });
 
-    const turn = this.buildDirectTurn(this.repo.getRun(handle.runId)!, thread, handle.selectedAgents);
+    const buildTurn = () => this.buildDirectTurn(this.repo.getRun(handle.runId)!, thread, handle.selectedAgents);
+    let turn = buildTurn();
     handle.needsCompaction = turn.needsCompaction;
 
     const ask = async (agentId: ProviderId, neverPaid = false) => {
@@ -2895,7 +2896,11 @@ export class OrchestrationEngine {
 
     let outcomes = await Promise.all(handle.selectedAgents.map((agentId) => ask(agentId)));
     const standIn = await this.replaceAgentAtLimit(handle, outcomes);
-    if (standIn) outcomes = [await ask(standIn, true)];
+    if (standIn) {
+      // It may take in less than the first one.
+      turn = buildTurn();
+      outcomes = [await ask(standIn, true)];
+    }
 
     const succeeded = outcomes.filter((o) => o.ok);
     const failed = outcomes.filter((o) => !o.ok);
@@ -2989,8 +2994,11 @@ export class OrchestrationEngine {
       attributes: { roundIndex: 1, roundKind: 'independent' },
     });
 
-    const assembled = this.buildContextForThread(thread, handle.triggerPrompt, handle.runId);
-    handle.needsCompaction = assembled.needsCompaction;
+    const { lens } = handle.councilConfig;
+    const turn = this.buildDirectTurn(this.repo.getRun(handle.runId)!, thread, handle.selectedAgents, (agentId) =>
+      buildCouncilRound1SystemPrompt({ lens, agentId, quality: handle.quality }),
+    );
+    handle.needsCompaction = turn.needsCompaction;
 
     const r1Outcomes = await Promise.all(
       handle.selectedAgents.map(async (agentId) => {
@@ -3023,12 +3031,8 @@ export class OrchestrationEngine {
             message: msg,
             agentId,
             quality: handle.quality,
-            systemPrompt: buildCouncilRound1SystemPrompt({
-              lens: handle.councilConfig.lens,
-              agentId,
-              quality: handle.quality,
-            }),
-            prompt: assembled.prompt,
+            systemPrompt: turn.systemPrompt(agentId),
+            prompt: turn.prompt,
             attachments: handle.attachments,
             signal: r1AgentCtrl.signal,
             tracer: handle.tracer,
@@ -6963,10 +6967,17 @@ export class OrchestrationEngine {
     return anonymizePeers ? describeProposalLabels(critique.labelToAgent, nameOf) : '';
   }
 
-  /** What agents get that answer by themselves. A part of a workflow also gets the notes to the parts before it. */
-  private buildDirectTurn(run: RunRecord, thread: ThreadRecord, readers: readonly ProviderId[]) {
+  /**
+   * What agents get that answer by themselves, also in the first round of a council. A part of a
+   * workflow also gets the notes to the parts before it.
+   */
+  private buildDirectTurn(
+    run: RunRecord,
+    thread: ThreadRecord,
+    readers: readonly ProviderId[],
+    systemPrompt = (agentId: ProviderId) => buildDirectSystemPrompt({ agentId, quality: run.quality }),
+  ) {
     const question = this.questionOf(run.id);
-    const systemPrompt = (agentId: ProviderId) => buildDirectSystemPrompt({ agentId, quality: run.quality });
     if (!readExtras(run)) return { ...this.buildContextForThread(thread, question, run.id), systemPrompt };
 
     const nonce = generateNonce();
@@ -7343,17 +7354,11 @@ export class OrchestrationEngine {
     }
 
     if (run.mode === 'council' && existing.kind === 'reply' && existing.agentId) {
-      const assembled = this.buildContextForThread(thread, triggerPrompt, run.id);
-      return {
-        systemPrompt: buildCouncilRound1SystemPrompt({
-          lens: councilConfig.lens,
-          agentId: existing.agentId,
-          quality: run.quality,
-        }),
-        prompt: assembled.prompt,
-        sources: [],
-        attachments,
-      };
+      const { lens } = councilConfig;
+      const { systemPrompt, prompt } = this.buildDirectTurn(run, thread, [existing.agentId], (agentId) =>
+        buildCouncilRound1SystemPrompt({ lens, agentId, quality: run.quality }),
+      );
+      return { systemPrompt: systemPrompt(existing.agentId), prompt, sources: [], attachments };
     }
 
     const { systemPrompt, prompt } = this.buildDirectTurn(run, thread, [existing.agentId!]);
