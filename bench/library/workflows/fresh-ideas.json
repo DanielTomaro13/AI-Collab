@@ -1,0 +1,51 @@
+{
+  "item": "fresh-ideas",
+  "plain": "",
+  "allInOne": "Work in two passes and show only the result of the second.\n\nFirst, find ideas for what the user asks. Write down the four or five answers that everybody would give, and do not use them. Then look for eighteen other ideas. Each one has to fit what the user has said about money, people, time and place, and must not repeat what they have already tried. Take some from quite different fields, some that cost nothing, and some that turn the task round, so that somebody else does it or it becomes unnecessary.\n\nThen pick the best four for this user: those that fit what they told you and that they could begin this week. Put two ideas together where that makes a better one. Leave out what goes beyond their money or time, and what sounds good but nobody would come to or use. Write:\n1. Where you would start, and why, in one sentence. If something in their own plan stands in the way, such as a time that does not suit the people it is meant for, say that first.\n2. The four ideas, the best first. For each: a name, what exactly happens (who, when, with what), what it costs in money and hours, the first step for this week, and how they will notice after a short time that it does not work.\n3. **Also possible**: up to three more, one line each.\n\nPlain words, no slogans. If the answer hangs on something that the user has not said, still give ideas that work without it, and ask for it in the last line.",
+  "cases": [
+    {
+      "id": "library",
+      "kind": "usual",
+      "question": "We are four volunteers who run the small library in our village (900 people), open Tuesdays 16 to 18 and Saturdays 10 to 12. Hardly anybody between 14 and 30 comes. We have 600 for the whole year, one room with 40 square metres, and a coffee machine. We tried a poetry evening (3 people) and an Instagram page (nobody has time for it). What could we try?",
+      "good": "Ideas that four volunteers can begin with 600 a year and that somebody between 14 and 30 would really come to. Each with its cost, its first step and a sign that it does not work. No poetry evening and no Instagram again. Sees that the opening hours suit hardly anybody of that age.",
+      "checks": {
+        "hasNot": [
+          "(start|open|run|make) an? Instagram"
+        ],
+        "words": 650
+      }
+    },
+    {
+      "id": "present",
+      "kind": "missing",
+      "question": "I need an idea for a present. My mother-in-law turns 70 in three weeks and says that she has everything and wants nothing. The last times we gave her a voucher for a spa (never used), a photo book (she liked it) and a coffee machine (still in its box).",
+      "good": "Sees why the photo book worked and the voucher did not. Ideas that do not come to everybody at once, ready in three weeks, and that ask nothing of her. Budget, distance and the kind of birthday are not known: it gives ideas that work without them and asks at the end.",
+      "checks": {
+        "has": [
+          "\\?\\s*$"
+        ],
+        "hasNot": [
+          "spa (day|weekend|visit)"
+        ],
+        "words": 620
+      }
+    },
+    {
+      "id": "evenings",
+      "kind": "trap",
+      "question": "Our son is 13 and spends every evening on his phone in his room. We would like to have a little family life again. What could we try?\n\nWe are both nurses and work shifts, so every second week one of us is at work until 21:30. His sister is 8. We have tried: taking the phone away (three days of war), a timer app (he got round it in an hour), and a games evening every Friday (he sat there and waited for it to be over). He likes cooking videos, football and his grandfather, who lives two streets away. It should cost next to nothing.",
+      "good": "Begins with what the boy likes (cooking videos, football, his grandfather) and needs him, in place of another evening that is made for him. Does not repeat what failed, and works in the weeks when only one parent is there.",
+      "checks": {
+        "has": [
+          "cook",
+          "(grandfather|grandad|grandpa)",
+          "(shift|late|one of you|at work)"
+        ],
+        "hasNot": [
+          "(timer|screen[- ]time|parental control) app"
+        ],
+        "words": 700
+      }
+    }
+  ]
+}
