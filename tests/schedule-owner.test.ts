@@ -136,6 +136,7 @@ describe('a task whose device or conversation is gone', () => {
     await mac.sleep(30 * DAY);
     const whys = () => ['stays-on', 'by-owner', 'put-away'].map((id) => mac.view(id).why);
     expect(whys()).toEqual(['device_signed_out', 'paused_by_you', 'conversation_gone']);
+    expect(mac.told).toEqual(['2 of your tasks were paused. Tap to see why.']);
 
     session(mac, 'phone-again');
     mac.scheduler.signedInAgain('phone', { sessionId: 'phone-again', label: 'Phone' });

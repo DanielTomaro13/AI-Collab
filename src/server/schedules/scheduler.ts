@@ -109,6 +109,7 @@ export class Scheduler implements Schedules {
       if (away) this.notices.isBack(away);
     });
     this.notices.flushMissed();
+    this.notices.flushPaused();
     this.startNext();
     this.keepTime();
   }
@@ -342,6 +343,7 @@ export class Scheduler implements Schedules {
       const waits = this.store.line(line.taskId, line.dueAt);
       if (waits?.state === 'waiting') this.endLine(waits, { state: 'missed', why: hold.why, about: hold.about ?? null });
     });
+    this.notices.flushPaused();
     this.keepTime();
   }
 

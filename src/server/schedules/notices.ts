@@ -9,6 +9,7 @@ import type { Away } from './watch.js';
 /** What the phone of the owner is told, and that it is not told too often. */
 export class ScheduleNotices {
   private missed: { stored: StoredTask; line: Line }[] = [];
+  private nowPaused: StoredTask[] = [];
   /** Results that came after the Mac was away. They are told together. */
   private late: { count: number; threadId: string | null } | null = null;
 
@@ -24,7 +25,7 @@ export class ScheduleNotices {
   }
 
   paused(stored: StoredTask): void {
-    this.send(stored.threadId, LOCK_SCREEN.taskPaused);
+    this.nowPaused.push(stored);
   }
 
   ready(stored: StoredTask, line: Line): void {
@@ -41,6 +42,14 @@ export class ScheduleNotices {
     const late = this.late;
     this.late = null;
     if (late && late.count > 0) this.send(late.threadId, LOCK_SCREEN.tasksReady(late.count));
+  }
+
+  /** All tasks of a device pause at once when its time is up. That is one message. */
+  flushPaused(): void {
+    const [first, ...others] = this.nowPaused.splice(0);
+    if (!first) return;
+    if (others.length === 0) this.send(first.threadId, LOCK_SCREEN.taskPaused);
+    else this.send(null, LOCK_SCREEN.tasksPaused(others.length + 1));
   }
 
   /** Whatever did not run is told in one sentence for each reason. */

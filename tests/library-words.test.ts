@@ -109,6 +109,7 @@ describe('what a lock screen says', () => {
       LOCK_SCREEN.tasksReady(5),
       LOCK_SCREEN.alwaysAsleep('6:50'),
       LOCK_SCREEN.taskPaused,
+      LOCK_SCREEN.tasksPaused(4),
       LOCK_SCREEN.workflowReady,
       LOCK_SCREEN.workflowStuck,
     ]).toEqual([
@@ -119,6 +120,7 @@ describe('what a lock screen says', () => {
       'Your Mac is awake again. 5 tasks are ready.',
       'Your Mac is always asleep at 6:50. Tap to choose another time.',
       'A scheduled task was paused. Tap to see why.',
+      '4 of your tasks were paused. Tap to see why.',
       'Your workflow is ready.',
       'Your workflow stopped. Tap to go on.',
     ]);
