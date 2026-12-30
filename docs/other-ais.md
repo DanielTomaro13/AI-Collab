@@ -206,4 +206,4 @@ Problems and what to do about them are in the [troubleshooting guide](troublesho
 
 - **After `npm run db:restore` all of them are switched off,** and the app chooses none by itself. Look through them on the page and switch on what you want to use.
 - **On the same Mac** the keys are still there. If you had entered a new key since the backup, the new one stays.
-- **On another Mac** the keys and addresses are missing, because they are never in a copy. The page says **Not linked on this Mac**. Press **Link it here**: the name, the teams, and the old answers then belong to it again.
+- **On another Mac** the keys are missing, because they are never in a copy, and the address of one there may lead to something else. The page says **Not linked on this Mac**. Press **Link it here**: the name, the teams, and the old answers then belong to it again.
