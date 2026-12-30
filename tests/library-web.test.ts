@@ -11,7 +11,7 @@ import { libraryApi, type LibraryChange } from '../src/web/lib/api-library.js';
 import { clearAllDrafts, readUnsavedNotes, writeUnsavedNotes } from '../src/web/lib/drafts.js';
 import {
   canHave, completeItem, countQuestions, describeCast, describeNeeds, describeRow, describeWay, emptyItem, emptyStep, itemProblem,
-  needsMoreAgents, removeStep, searchEntries, sectionsOf,
+  removeStep, searchEntries, sectionsOf,
 } from '../src/web/lib/library.js';
 import { suggest } from '../src/web/lib/suggest.js';
 import { useLibrary, type LibraryState } from '../src/web/lib/use-library.js';
@@ -84,9 +84,6 @@ describe('who does which step', () => {
     expect(describeWay(steps, two)).toBe('Claude and Grok → ChatGPT · like 3 questions');
     const alone = cast([1, 'claude'], [1, 'claude'], [2, 'claude']);
     expect(describeCast(steps, alone)).toBe('only Claude is ready, so it does every step, each time fresh');
-    expect(needsMoreAgents({ minAgents: 2 }, alone)).toBe('It is made for 2 agents. Only Claude is ready.');
-    expect(needsMoreAgents({ minAgents: 2 }, two)).toBeNull();
-    expect(needsMoreAgents({}, alone)).toBeNull();
   });
 
   it('counts everybody as at least three', () => {

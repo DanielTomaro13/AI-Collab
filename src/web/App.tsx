@@ -3352,6 +3352,7 @@ export function App() {
               entries={library.entries}
               chosen={library.chosen}
               cast={library.chosen.workflow && castNow(library.chosen.workflow, providers, usage).cast}
+              ready={listReadyProviders(providers)}
               has={isOn}
               onSwitchOn={switchOn}
               onAbout={librarySheet.showAbout}
