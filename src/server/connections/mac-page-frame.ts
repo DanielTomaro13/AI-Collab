@@ -1,5 +1,6 @@
 import { html, raw } from 'hono/html';
 import { isBuiltIn, type BuiltInId, type ProviderId } from '../../shared/types.js';
+import { linkedLook } from '../../shared/wording.js';
 
 /** A piece of the page. Every value in it was escaped when it was put in. */
 export type Html = ReturnType<typeof html>;
@@ -24,6 +25,12 @@ export const TOKENS = `
   --claude-ink: light-dark(#92400e, #fbbf24);
   --grok-ink: light-dark(#6d28d9, #a78bfa);
   --gpt-ink: light-dark(#a3154f, #f472b6);
+  --own1-soft: light-dark(rgba(175, 60, 3, 0.12), rgba(177, 62, 6, 0.24));
+  --own2-soft: light-dark(rgba(20, 119, 77, 0.12), rgba(12, 115, 68, 0.24));
+  --own3-soft: light-dark(rgba(52, 76, 153, 0.12), rgba(5, 101, 202, 0.24));
+  --own1-ink: light-dark(#8a2f02, #f5a37f);
+  --own2-ink: light-dark(#0f5c3b, #63d6a0);
+  --own3-ink: light-dark(#2c4185, #93b9ff);
   --success-soft: light-dark(rgba(5, 150, 105, 0.12), rgba(16, 185, 129, 0.16));
   --warning-soft: light-dark(rgba(217, 119, 6, 0.12), rgba(245, 158, 11, 0.17));
   --danger-soft: light-dark(rgba(220, 38, 38, 0.11), rgba(239, 68, 68, 0.17));
@@ -163,6 +170,10 @@ ins { background: var(--success-soft); color: var(--success-ink); }
 .agent { display: inline-flex; flex: none; }
 .agent.antigravity { color: var(--agy-ink); } .agent.claude { color: var(--claude-ink); }
 .agent.grok { color: var(--grok-ink); } .agent.codex { color: var(--gpt-ink); }
+.agent.own { justify-content: center; align-items: center; width: 24px; height: 24px; border-radius: 7px; font-size: 0.75rem; font-weight: 700; line-height: 1; }
+.agent.own-1 { background: var(--own1-soft); color: var(--own1-ink); }
+.agent.own-2 { background: var(--own2-soft); color: var(--own2-ink); }
+.agent.own-3 { background: var(--own3-soft); color: var(--own3-ink); }
 .turning { width: 28px; height: 28px; border: 3px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: turn 0.9s linear infinite; }
 @keyframes turn { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .turning { animation-duration: 4s; } }
@@ -190,7 +201,11 @@ const AGENT_SHAPES: Record<BuiltInId, string> = {
   grok: '<path d="M19 5L5 19M8 5H5v3M16 19h3v-3"/>',
   codex: '<path d="M12 4l7 4v8l-7 4-7-4V8z"/>',
 };
-export const agentMark = (agent: ProviderId): Html => html`<span class="agent ${agent}">${line('22', isBuiltIn(agent) ? AGENT_SHAPES[agent] : '<circle cx="12" cy="12" r="6"/>')}</span>`;
+export function agentMark(agent: ProviderId): Html {
+  if (isBuiltIn(agent)) return html`<span class="agent ${agent}">${line('22', AGENT_SHAPES[agent])}</span>`;
+  const { letters, colour } = linkedLook(agent);
+  return html`<span class="agent own own-${colour}" aria-hidden="true">${letters}</span>`;
+}
 
 const APP_MARK = `<svg width="26" height="26" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#11162a"/>
 <g stroke-width="16" stroke-linecap="round" fill="none"><path d="M256 112L128 348" stroke="#7fa88b"/><path d="M256 112L384 348" stroke="#4c8ae6"/><path d="M128 348H384" stroke="#c07d80"/><path d="M256 112V268M128 348l128-80 128 80" stroke="#6366f1" stroke-opacity=".65" stroke-width="10"/></g>

@@ -44,11 +44,27 @@
   --gpt-soft: light-dark(rgba(236, 72, 153, 0.12), rgba(236, 72, 153, 0.18));
   --gpt-border: light-dark(rgba(236, 72, 153, 0.45), rgba(236, 72, 153, 0.52));
 
+  /* AIs that the owner linked have one of three colours, and letters on their mark. */
+  --own1: light-dark(#af3c03, #b13e06);
+  --own1-soft: light-dark(rgba(175, 60, 3, 0.12), rgba(177, 62, 6, 0.24));
+  --own1-border: light-dark(rgba(175, 60, 3, 0.45), rgba(177, 62, 6, 0.6));
+
+  --own2: light-dark(#14774d, #0c7344);
+  --own2-soft: light-dark(rgba(20, 119, 77, 0.12), rgba(12, 115, 68, 0.24));
+  --own2-border: light-dark(rgba(20, 119, 77, 0.45), rgba(12, 115, 68, 0.6));
+
+  --own3: light-dark(#344c99, #0565ca);
+  --own3-soft: light-dark(rgba(52, 76, 153, 0.12), rgba(5, 101, 202, 0.24));
+  --own3-border: light-dark(rgba(52, 76, 153, 0.45), rgba(5, 101, 202, 0.6));
+
   /* Provider colors as text and icons, at least 4.5:1 on every surface */
   --agy-ink: light-dark(#0b6076, #22d3ee);
   --claude-ink: light-dark(#92400e, #fbbf24);
   --grok-ink: light-dark(#6d28d9, #a78bfa);
   --gpt-ink: light-dark(#a3154f, #f472b6);
+  --own1-ink: light-dark(#8a2f02, #f5a37f);
+  --own2-ink: light-dark(#0f5c3b, #63d6a0);
+  --own3-ink: light-dark(#2c4185, #93b9ff);
 
   /* Status Colors */
   --success: light-dark(#059669, #10b981);
@@ -1502,6 +1518,21 @@ button:disabled {
   background: var(--gpt);
 }
 
+.agent-own-1 .agent-dot,
+.agent-dot.agent-own-1 {
+  background: var(--own1);
+}
+
+.agent-own-2 .agent-dot,
+.agent-dot.agent-own-2 {
+  background: var(--own2);
+}
+
+.agent-own-3 .agent-dot,
+.agent-dot.agent-own-3 {
+  background: var(--own3);
+}
+
 .agent-mark {
   display: inline-flex;
   flex-shrink: 0;
@@ -1526,6 +1557,21 @@ button:disabled {
 .agent-mark.agent-codex {
   background: var(--gpt-soft);
   color: var(--gpt-ink);
+}
+
+.agent-mark.agent-own-1 {
+  background: var(--own1-soft);
+  color: var(--own1-ink);
+}
+
+.agent-mark.agent-own-2 {
+  background: var(--own2-soft);
+  color: var(--own2-ink);
+}
+
+.agent-mark.agent-own-3 {
+  background: var(--own3-soft);
+  color: var(--own3-ink);
 }
 
 .cards-stack {
@@ -1559,6 +1605,18 @@ button:disabled {
 
 .message-card.agent-codex {
   border-top: 3px solid var(--gpt);
+}
+
+.message-card.agent-own-1 {
+  border-top: 3px solid var(--own1);
+}
+
+.message-card.agent-own-2 {
+  border-top: 3px solid var(--own2);
+}
+
+.message-card.agent-own-3 {
+  border-top: 3px solid var(--own3);
 }
 
 .message-card.synthesis-card {
@@ -2109,6 +2167,25 @@ button:disabled {
 .agent-chip[aria-pressed='true'].agent-codex {
   background: var(--gpt-soft);
   border-color: var(--gpt-border);
+  color: var(--text-primary);
+}
+
+/* Their borders are too faint on dark, so the ink stands there. */
+.agent-chip[aria-pressed='true'].agent-own-1 {
+  background: var(--own1-soft);
+  border-color: var(--own1-ink);
+  color: var(--text-primary);
+}
+
+.agent-chip[aria-pressed='true'].agent-own-2 {
+  background: var(--own2-soft);
+  border-color: var(--own2-ink);
+  color: var(--text-primary);
+}
+
+.agent-chip[aria-pressed='true'].agent-own-3 {
+  background: var(--own3-soft);
+  border-color: var(--own3-ink);
   color: var(--text-primary);
 }
 

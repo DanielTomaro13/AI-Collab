@@ -1,4 +1,5 @@
 import { agentName } from '../../shared/wording.js';
+import { agentKey } from '../lib/format.js';
 import {
   cssVars,
   describeAmounts,
@@ -57,7 +58,7 @@ export function WorkAmounts<T extends AgentAmount>({
           const value = valueOf(amount, measure);
           const more = describe?.(amount);
           return (
-            <li key={amount.agentId} data-agent={amount.agentId}>
+            <li key={amount.agentId} data-agent={agentKey(amount.agentId)}>
               <span className="work-amount-head">
                 <AgentMark agentId={amount.agentId} size={24} />
                 <span className="agent-name-tag">{agentName(amount.agentId)}</span>

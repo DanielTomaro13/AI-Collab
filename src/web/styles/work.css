@@ -35,6 +35,21 @@
   --work-on-fill: var(--work-on-codex);
 }
 
+[data-agent='own-1'] {
+  --work-fill: var(--own1);
+  --work-on-fill: #ffffff;
+}
+
+[data-agent='own-2'] {
+  --work-fill: var(--own2);
+  --work-on-fill: #ffffff;
+}
+
+[data-agent='own-3'] {
+  --work-fill: var(--own3);
+  --work-on-fill: #ffffff;
+}
+
 /* --------------------------------------------------------------------------
    A run: the time line, and beside it how much each did
    -------------------------------------------------------------------------- */

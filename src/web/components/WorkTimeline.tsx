@@ -1,7 +1,7 @@
 import { memo, type MouseEvent } from 'react';
 import type { ProviderId, RunRecord } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
-import { formatClock, type TeamAgentLiveStatus } from '../lib/format.js';
+import { agentKey, formatClock, type TeamAgentLiveStatus } from '../lib/format.js';
 import {
   barLabel,
   cssVars,
@@ -67,7 +67,7 @@ export function WorkTimeline({
               key={row.agentId}
               type="button"
               className={`team-agent-row ${row.status ?? ''}`}
-              data-agent={row.agentId}
+              data-agent={agentKey(row.agentId)}
               onClick={(e) => onOpen(row.agentId, findTappedStep(e, own))}
             >
               <span className="team-agent-row-head">

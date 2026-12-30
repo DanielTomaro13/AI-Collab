@@ -14,6 +14,7 @@ import type {
 import { api } from '../lib/api.js';
 import { filesPerAgent } from '../lib/changes.js';
 import {
+  agentKey,
   agentMeta,
   formatClock,
   listAvailableAgents,
@@ -353,7 +354,7 @@ function RunNow({
       {run.steps.length > 0 && (
         <ul className="work-run-steps">
           {run.steps.map((step, i) => (
-            <li key={step.workItemId ?? step.messageId ?? `next-${i}`} data-agent={step.agentId}>
+            <li key={step.workItemId ?? step.messageId ?? `next-${i}`} data-agent={agentKey(step.agentId)}>
               <StepNow
                 step={step}
                 run={run}

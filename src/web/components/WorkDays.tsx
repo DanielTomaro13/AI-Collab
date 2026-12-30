@@ -2,6 +2,7 @@ import { useState, type PointerEvent } from 'react';
 import { entriesOf, inOrder, valuesOf, type ProviderId } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
 import type { WorkloadOverview } from '../../shared/workload.js';
+import { agentKey } from '../lib/format.js';
 import { cssVars, dayAxis, formatDay, formatSpan, keepUnits } from '../lib/work.js';
 import { ChevronIcon } from './Icons.js';
 
@@ -77,7 +78,7 @@ export function WorkDays({ days }: { days: Day[] }) {
                     <span
                       key={id}
                       className="work-day-piece"
-                      data-agent={id}
+                      data-agent={agentKey(id)}
                       style={cssVars({ share: d.workingMs[id]! })}
                     />
                   ))}
@@ -119,7 +120,7 @@ function Legend({ agents }: { agents: ProviderId[] }) {
   return (
     <ul className="work-legend" aria-hidden="true">
       {agents.map((id) => (
-        <li key={id} data-agent={id}>
+        <li key={id} data-agent={agentKey(id)}>
           <span className="work-swatch" />
           {agentName(id)}
         </li>

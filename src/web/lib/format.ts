@@ -25,7 +25,7 @@ import {
 import { describeLeftOut, describeNotReady, isSetUp } from '../../shared/readiness.js';
 import { TASK_CLASS_LABELS } from '../../shared/routing.js';
 import { readExtras } from '../../shared/run-extras.js';
-import { agentName, formatMoment, joinNames, nameAgents } from '../../shared/wording.js';
+import { agentName, formatMoment, joinNames, linkedLook, nameAgents } from '../../shared/wording.js';
 import {
   gotPlace,
   workKindOf,
@@ -76,8 +76,11 @@ export const AGENT_META: Record<BuiltInId, AgentMeta> = {
 export function agentMeta(id: ProviderId): AgentMeta {
   if (isBuiltIn(id)) return AGENT_META[id];
   const name = agentName(id);
-  return { id, name, cliName: name, colorClass: 'agent-own-1' };
+  return { id, name, cliName: name, colorClass: `agent-own-${linkedLook(id).colour}` };
 }
+
+/** For `data-agent`, where the styles find the colour. */
+export const agentKey = (id: ProviderId): string => (isBuiltIn(id) ? id : `own-${linkedLook(id).colour}`);
 
 /** Who everybody starts with. ChatGPT only appears once it is set up. */
 const USUAL_AGENTS: readonly ProviderId[] = PROVIDER_IDS.filter((id) => id !== 'codex');
