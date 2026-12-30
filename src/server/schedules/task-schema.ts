@@ -57,5 +57,5 @@ export const DoNowSchema = z.object({
 
 export const ChangeWishSchema = z.union([
   z.strictObject({ add: z.string().trim().min(1).max(MAX_BODY_CHARS) }),
-  z.strictObject({ remove: z.number().int().min(0) }),
+  z.strictObject({ remove: z.string().min(1).max(MAX_BODY_CHARS) }),
 ]);

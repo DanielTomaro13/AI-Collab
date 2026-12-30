@@ -91,7 +91,8 @@ export interface ScheduleNews {
   title: string;
   threadId: string | null;
   dueAt: number;
-  state: ScheduledRunState;
+  /** `paused`: the task itself, and not by the owner. */
+  state: ScheduledRunState | 'paused';
   why: string | null;
   /** One line can stand for several times that were missed. */
   times: number;

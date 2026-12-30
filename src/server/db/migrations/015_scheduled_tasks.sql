@@ -9,6 +9,7 @@ CREATE TABLE scheduled_tasks (
   state TEXT NOT NULL,                  -- off | on | paused
   why TEXT,                             -- why it is paused
   about_json TEXT,                      -- names and times for the sentence about that
+  news_at INTEGER,                      -- since when it is news that it is paused; empty once the owner has seen why
   failures INTEGER NOT NULL DEFAULT 0,  -- in a row
   next_due_at INTEGER,
   thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL,

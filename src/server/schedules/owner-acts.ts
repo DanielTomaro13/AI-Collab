@@ -82,15 +82,15 @@ export class OwnerActs {
 
   wish(id: string, change: WishChange, device: AskingDevice): StoredTask {
     const stored = this.get(id);
-    const wishes = 'add' in change ? this.withWish(stored.wishes, change.add) : stored.wishes.filter((_, i) => i !== change.remove);
+    const wishes = 'add' in change ? this.withWish(stored.wishes, change.add) : stored.wishes.filter((one) => one !== change.remove);
     if (isSame(wishes, stored.wishes)) return stored;
     return this.store.putTask(this.touched({ ...stored, wishes }, device, this.deps.clock.now()));
   }
 
-  /** `why` is told where it is not the owner who pauses. */
+  /** What the owner did not ask for. It is news until they have seen why. */
   pause(stored: StoredTask, why: LibraryCode, about: ProblemFacts | null = null): StoredTask {
     this.dropWaiting(stored.id, { why, ...(about ? { about } : {}) });
-    return this.store.putTask({ ...stored, state: 'paused', why, about, nextDueAt: null });
+    return this.store.putTask({ ...stored, state: 'paused', why, about, nextDueAt: null, newsAt: this.deps.clock.now() });
   }
 
   /** They stay on, so that a task which was paused before does not go on with the others. */
@@ -127,6 +127,7 @@ export class OwnerActs {
       state: 'off',
       why: null,
       about: null,
+      newsAt: null,
       failures: 0,
       nextDueAt: null,
       threadId: null,
@@ -138,10 +139,11 @@ export class OwnerActs {
     };
   }
 
-  /** A version of its own for each change of the owner, also when the clock stands still. */
+  /** A version of its own for each change of the owner, also when the clock stands still. Whoever changes it has seen it. */
   private touched(stored: StoredTask, device: AskingDevice, now: number): StoredTask {
     return {
       ...stored,
+      newsAt: null,
       onSessionId: device.sessionId,
       onDevice: device.label,
       updatedAt: Math.max(now, stored.updatedAt + 1),
@@ -233,8 +235,11 @@ export class OwnerActs {
   /** What waited does not run any more. What it waited for stays the reason, where there was one. */
   private dropWaiting(taskId: string, { why, about }: Hold): void {
     const finishedAt = this.deps.clock.now();
+    // Whoever pauses it knows that it does not run.
+    const seenAt = why === 'paused_by_you' ? finishedAt : null;
     for (const line of this.store.lines(taskId).filter(({ state, byHand }) => state === 'waiting' && !byHand)) {
-      this.store.putLine({ ...line, state: 'missed', why: line.why ?? why, about: line.why ? line.about : (about ?? null), finishedAt });
+      const reason = line.why ? { why: line.why, about: line.about } : { why, about: about ?? null };
+      this.store.putLine({ ...line, ...reason, state: 'missed', finishedAt, seenAt });
     }
   }
 
