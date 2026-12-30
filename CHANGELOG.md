@@ -91,6 +91,7 @@ On the Mac
 - The models of the paid APIs can be set apart from those of the subscriptions: `CLAUDE_API_MODEL_FAST` and `_DEEP`, `ANTIGRAVITY_API_MODEL_FAST` and `_DEEP`, `GROK_API_MODEL_FAST` and `_DEEP`.
 - `AI_COLLAB_GROK_HOME_DIR` and `AI_COLLAB_CODEX_HOME_DIR` for a Grok or ChatGPT sign-in outside the data folder. The benchmark can use an existing one.
 - `npm run bench` compares agents, ways of working, and versions of the app, and writes a readable report. See the [guide](docs/benchmark.md) and the [first results](docs/benchmark-results.md).
+- A [live benchmark run](docs/benchmark-live-results.md) on 30 December 2026 used the real Claude, Antigravity, and Grok programs. The [earlier stand-in results](docs/benchmark-results.md) stay on their own page.
 
 For programs that use the API
 - `GET /api/workload`, `PUT /api/workload/share/:provider`, `POST /api/runs/:id/work-items/:itemId/assign`, `GET /api/usage`, and `GET /api/attachments/:id`; the routes for file changes, saved teams, messages for later, and the search; `POST /api/runs/:id/again` and `/plan/hold`; `accessEnded` in `/api/auth/status`; the error codes `MODEL_NO_ANSWER`, `CLI_MODEL_UNAVAILABLE`, `CHANGES_OUTDATED`, `CHANGES_CLOSED`, and `CHANGES_WAITING`. `deadlineMs` of a waiting plan can be `null`. See the [reference](docs/api-reference.md).

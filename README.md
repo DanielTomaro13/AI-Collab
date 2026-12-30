@@ -24,11 +24,31 @@ You type a question. For a simple one, it picks one agent: **Claude**, **Antigra
 - **File changes that you approve.** Agents suggest them, you look at each file, and what you applied can be undone for 90 days.
 - **Your own teams**, text files and PDFs, messages for later, and a search through all conversations.
 - **Private access.** The app opens only on devices that you paired, through your own Tailscale network. The answers come from your subscriptions; a paid API key is optional.
-- **Measured.** A [benchmark](docs/benchmark-results.md) tests the teamwork, an exam, and drawings, also with your own accounts.
+- **Measured.** A [benchmark](docs/benchmark-live-results.md) tests the teamwork, an exam, and drawings, also with your own accounts.
 
 **What the agents cannot do:** they cannot run commands, open web pages, or write to your folders. Every conversation starts with chat only. For each conversation you can allow web search, reading one project folder, and suggesting changes to the files in it. Agents make such changes in a copy. Your folder stays as it is until you have looked at them and said yes.
 
-**On this page:** [What it can do](#what-it-can-do) · [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Your own teams](#your-own-teams) · [Find and tidy up](#find-and-tidy-up) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [File changes](#let-agents-suggest-file-changes) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
+**On this page:** [What it can do](#what-it-can-do) · [A live run](#a-live-run) · [Try it](#try-it-without-any-account) · [Set it up](#set-it-up-on-your-mac) · [Ask](#ask-a-question) · [Your own teams](#your-own-teams) · [Find and tidy up](#find-and-tidy-up) · [Who does what](#see-who-does-what-and-steer-it) · [What agents may use](#what-agents-may-use) · [File changes](#let-agents-suggest-file-changes) · [Update](#update) · [When something is wrong](#when-something-is-wrong) · [Your data](#your-data) · [Technical part](#technical-part)
+
+---
+
+## A live run
+
+On 30 December 2026 the benchmark ran on this version of the app with the real programs of Claude, Antigravity, and Grok, signed in. ChatGPT was not in this run. There were 54 tasks: 48 passed, 2 were wrong, and 4 had no usable answer. No task hit a quota, a timeout, or a missing login.
+
+This is a small sample: 3 tasks per entry. The 95% intervals overlap, so the run does not show that one agent or way of working is better than another.
+
+![Drawings from the live run: a pelican on a bicycle, a hedgehog with a kite, and an octopus at a piano, by each agent alone, by Auto, and by Work Together. Work It Out produced no picture.](docs/images/benchmark-live-drawings.png)
+
+Automatic checks only say whether a drawing is a valid SVG. Compare the pictures yourself. Work It Out wrote a review of the three drafts and did not put an SVG in the final reply, so those three cells are empty.
+
+**A drawing, with Auto.** "Generate an SVG of a pelican riding a bicycle." Auto sent it to Claude. The reply was a valid SVG with 23 shapes, in 13.8 seconds, with one model message.
+
+**A correction while the team works.** Work Together wrote a notice for a village bread fair. While the team was working, a correction arrived: the venue is Station Rooms, not Orchard Hall. The notice used Station Rooms, 14:30, and extension 4070, in 34.1 seconds.
+
+Work It Out missed 5 of its 9 tasks. In those cases the final reply was a review of the drafts, rather than the drawing, the register, or a single workshop code. It did pass all 3 exam questions and the correction. Work Together passed all 9 of its tasks, and was the slowest (median 113.2 seconds on a drawing, 142.4 seconds on an exam question).
+
+The [full live results](docs/benchmark-live-results.md) have every table and four examples. The [earlier results](docs/benchmark-results.md) used stand-ins for three of the four agents.
 
 ---
 
@@ -477,7 +497,7 @@ Read [SECURITY.md](SECURITY.md) for the limits of all this, what was tested, and
 | [Architecture](docs/architecture.md) | The server, the ways of working step by step, file changes, the sandbox, the database, the web app, and the tests |
 | [API reference](docs/api-reference.md) | Every endpoint, event, and error code |
 | [Adapters](docs/adapters.md) | How each agent's program is run and limited, and how to add one |
-| [Benchmark](docs/benchmark.md) and [results](docs/benchmark-results.md) | `npm run bench` compares agents, ways of working, and versions |
+| [Benchmark](docs/benchmark.md), [live results](docs/benchmark-live-results.md), and [earlier stand-in results](docs/benchmark-results.md) | `npm run bench` compares agents, ways of working, and versions |
 | [Security](SECURITY.md) | What is protected and how to report a problem |
 | [Contributing](CONTRIBUTING.md) | Working on the code, tests, and pull requests |
 | [Changelog](CHANGELOG.md) | What is new |

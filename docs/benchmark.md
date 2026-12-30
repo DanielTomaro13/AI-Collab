@@ -4,7 +4,7 @@
 
 It starts its own server on a free loopback port with a temporary data folder and deletes that folder afterwards, also when you stop it with Ctrl+C or close the terminal. It never opens your `data/` database or the running app. It does use your real CLI logins, so it uses up part of your subscription limits.
 
-See the [results from December 2026](benchmark-results.md) for an example.
+See the [live results from 30 December 2026](benchmark-live-results.md) for a run with real Claude, Antigravity, and Grok accounts, and the [earlier stand-in results](benchmark-results.md) from 29 December 2026.
 
 ## Quick start
 

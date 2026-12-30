@@ -382,7 +382,7 @@ The app is in `src/web/`: `App.tsx` holds the state, `components/` the screens, 
 | :--- | :--- |
 | `npm test` (Vitest) | Unit and integration tests with the real database, routes, and event stream. The CLIs are small scripts that print what the real ones print, partly from recordings of the real programs (`tests/fixtures/`; there are none of `agy`). |
 | `npm run test:e2e` (Playwright) | The built app against the mock transport, in Chromium at the sizes of an iPhone 15 and a Pixel 7. `PLAYWRIGHT_WEBKIT=1` adds the engine of Safari. |
-| `npm run bench` | Real models, on demand. See the [benchmark guide](benchmark.md). |
+| `npm run bench` | Real models, on demand. See the [benchmark guide](benchmark.md) and the [live results](benchmark-live-results.md). |
 
 **The sandbox** exists only on a Mac. `tests/sandbox-access.test.ts` therefore reads the real profile on any system and judges its rules the way macOS does: rules that name the operation come first, then the rules for the group (`file-read*`), then the default, and within each step the last rule that matches decides. `tests/seatbelt-macos.test.ts` runs the profile through the real `sandbox-exec`. Its second part puts harmless files into the home folder, so it runs only on the throwaway Macs of the CI.
 
