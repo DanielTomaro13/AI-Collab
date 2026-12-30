@@ -1,6 +1,11 @@
 # Benchmark results, December 2026
 
-These are the results of [`npm run bench`](benchmark.md) with four agents, measured on December 29, 2026.
+Two measurements are kept apart.
+
+- **[Live run, 30 December 2026](benchmark-live-results.md).** The real Claude, Antigravity, and Grok programs, signed in. ChatGPT was not in that run. The sample is small (3 tasks per entry), and Work It Out missed 5 of its 9 tasks because the final reply was a review rather than the deliverable.
+- **Stand-in run, 29 December 2026.** This page. Only the Claude seat ran its own subscription. The other three seats used stand-in Claude models.
+
+These stand-in results are from [`npm run bench`](benchmark.md) with four agents, measured on December 29, 2026.
 
 ## Read this first
 
