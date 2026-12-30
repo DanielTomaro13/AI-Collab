@@ -1,6 +1,7 @@
 import type { AccessOverview, RunCeiling } from '../../shared/access.js';
 import { LIBRARY_LIMITS, withNote, type LibraryEntry } from '../../shared/library.js';
 import { needsFolder, needsWeb, nextTimes, SCHEDULE_LIMITS, type ScheduledTask, type TimeRule } from '../../shared/schedules.js';
+import { splitMentions } from '../../shared/mentions.js';
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
 import { shorten } from './saved-teams.js';
 
@@ -8,11 +9,12 @@ const MORNING: TimeRule = { every: 'day', at: '07:00' };
 
 /** What the sheet begins with when nothing was typed yet. Web search and a folder are for the owner to switch on. */
 export function newTask(from: { entry?: LibraryEntry; question?: string }, zone: string): ScheduledTask {
-  const { entry, question = '' } = from;
+  const { entry } = from;
+  const { agents, words: question } = splitMentions(from.question ?? '');
   const own = {
     zone,
     question: question.trim(),
-    who: [],
+    who: agents,
     web: false,
     projectId: null,
   };

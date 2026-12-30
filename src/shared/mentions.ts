@@ -52,6 +52,13 @@ export function parseMentions(input: string): ParsedMentions {
   };
 }
 
+/** Whom a question begins with, and the question without that. “@all” means nobody in particular. */
+export function splitMentions(input: string): { agents: ProviderId[]; words: string } {
+  const [start] = /^\s*(?:@(?:antigravity|claude|grok|codex|chatgpt|all)\b[\s,:]*)*/i.exec(input)!;
+  const { mentionedAgents, hadAll } = parseMentions(start);
+  return { agents: hadAll ? [] : (mentionedAgents ?? []), words: input.slice(start.length) };
+}
+
 /** The same text for another agent: the first mention becomes `name`, the others go away. */
 export function mentionInstead(input: string, name: string): string {
   const [first, ...others] = [...blankOutCode(input).matchAll(MENTION_REGEX)];

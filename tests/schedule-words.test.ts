@@ -255,6 +255,17 @@ describe('setting a task up', () => {
     expect(newTask({ question }, ZONE)).toMatchObject({ question, title: 'Which of my plants need water today…', text: '', needs: [] });
   });
 
+  it('takes whom a question begins with as whoever does the task', () => {
+    const made = (question: string) => {
+      const { title, question: words, who } = newTask({ question }, ZONE);
+      return { title, words, who };
+    };
+    expect(made('@claude water the plants?')).toEqual({ title: 'water the plants?', words: 'water the plants?', who: ['claude'] });
+    expect(made('@ChatGPT, @grok: water them?')).toMatchObject({ words: 'water them?', who: ['codex', 'grok'] });
+    expect(made('@all water them?')).toMatchObject({ words: 'water them?', who: [] });
+    expect(made('What does @claude say?')).toMatchObject({ words: 'What does @claude say?', who: [] });
+  });
+
   it('says what is still missing, and where', () => {
     const wrong = (more: Partial<ScheduledTask>) => draftProblem({ ...task, ...more }, SUNDAY);
     expect(wrong({})).toBeNull();
