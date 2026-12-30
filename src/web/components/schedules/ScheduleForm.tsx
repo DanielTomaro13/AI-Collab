@@ -127,6 +127,8 @@ export function ScheduleForm(props: ScheduleFormProps) {
   const agents = draft.who.length > 0 ? draft.who : listAvailableAgents(providers).filter((agent) => !paid.includes(agent));
   const inConnections = connected && connectionsOfTask(draft, connected, agents);
   const isLoaded = access !== null && (!draft.connections || connected !== null);
+  /** By now it can be known here what stands behind a refusal, and what helps. */
+  const refused = problem && (inConnections?.problem ?? problem);
   const missing = missingNeed(draft) ?? (isLoaded ? (inConnections?.problem ?? null) : 'Waiting for your Mac…');
   const nobodySearches = access !== null && !canAnyone('web', draft, access, paid);
   const wrong = draftProblem(draft);
@@ -432,9 +434,9 @@ export function ScheduleForm(props: ScheduleFormProps) {
       </div>
 
       <div className="sheet-footer" hidden={isAsking}>
-        {(problem ?? missing) && (
-          <p className="attachment-warning team-problem" role={problem ? 'alert' : 'status'}>
-            {problem ?? missing}
+        {(refused ?? missing) && (
+          <p className="attachment-warning team-problem" role={refused ? 'alert' : 'status'}>
+            {refused ?? missing}
           </p>
         )}
         <button type="button" className="btn-secondary" disabled={saving || missing !== null} onClick={() => void act(() => go('try'))}>

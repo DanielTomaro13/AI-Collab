@@ -307,6 +307,14 @@ describe('the sheet of a task', () => {
     expect(refreshed).toBeGreaterThan(0);
     expect(isOn('Notes')).toBe(true);
     expect(button('Switch it on').disabled).toBe(false);
+
+    // The sheet knows now that it was taken away on the Mac, and here it can be switched off.
+    await draw(sheet({ question: 'Look' }, overviewOf(asks)));
+    expect(alert()).toBe('It cannot use a connection that is gone now. Switch that off here.');
+    expect(host.querySelector('textarea')!.value).toBe('Look');
+    await choose('A connection');
+    expect(alert()).toBeUndefined();
+    expect(button('Switch it on').disabled).toBe(false);
   });
 
   it('sets this device up right there, and goes on without another tap in between', async () => {
