@@ -870,6 +870,9 @@ export class GrokCliAdapter implements ProviderAdapter {
       fullText += text;
       return [{ type: 'text_delta', text }];
     };
+    /** For which another one is tried, unless something was written or a service was called before. */
+    const isRefusedModel = (message: string): boolean =>
+      spawnOpts.model !== undefined && !fullText && !req.gateway?.used() && UNKNOWN_MODEL_RE.test(message);
 
     // Measured from the start of the turn, so a second attempt does not extend the limit.
     const wallTimeoutMs = req.wallTimeoutMs ?? this.config.wallTimeoutMs;
@@ -934,7 +937,7 @@ export class GrokCliAdapter implements ProviderAdapter {
             }
             yield pe;
           } else if (pe.type === 'error') {
-            if (spawnOpts.model !== undefined && !fullText && UNKNOWN_MODEL_RE.test(pe.message)) {
+            if (isRefusedModel(pe.message)) {
               refusedModel = pe.message;
               continue;
             }
@@ -1020,7 +1023,7 @@ export class GrokCliAdapter implements ProviderAdapter {
           };
           return null;
         }
-        if (spawnOpts.model !== undefined && !fullText && UNKNOWN_MODEL_RE.test(ev.stderr)) {
+        if (isRefusedModel(ev.stderr)) {
           return ev.stderr.trim();
         }
         const classified = classifyGrokCliError(

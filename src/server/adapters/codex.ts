@@ -371,6 +371,14 @@ export function classifyCodexError(raw: string): ErrorEvent {
     ...(resetsAtMs !== undefined ? { resetsAtMs } : {}),
   });
 
+  // Behind it stands why, in words that also fit a sign-in that ended or an internet connection that is gone.
+  if (/required MCP servers failed to initialize/i.test(raw)) {
+    return error(
+      ERROR_CODES.CLI_EXIT_NONZERO,
+      'ChatGPT could not reach your connections, so it did not answer. Tap Retry.',
+      true,
+    );
+  }
   if (SETTINGS_REFUSED_RE.test(raw)) {
     return error(
       ERROR_CODES.SANDBOX_ERROR,
@@ -936,7 +944,8 @@ export class CodexCliAdapter implements ProviderAdapter {
 
       if (reader.failure !== null || ev.code !== 0) {
         const raw = reader.failure ?? withoutLogLines(ev.stderr);
-        if (!reader.text && UNKNOWN_MODEL_RE.test(raw)) return true;
+        // After a call to a service the answer is not begun anew.
+        if (!reader.text && !req.gateway?.used() && UNKNOWN_MODEL_RE.test(raw)) return true;
         const failure = classifyCodexError(raw);
         this.logger?.warn('codex_cli_failed', {
           exitCode: ev.code,

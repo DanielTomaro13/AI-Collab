@@ -342,6 +342,37 @@ describe('the check before every tool call, in a turn with tools', () => {
   });
 });
 
+describe('when it goes wrong', () => {
+  it.each([
+    ['is gone', 'Transport send error: error sending request for url (http://127.0.0.1:47113/mcp)'],
+    ['does not know the key', 'unexpected status 401 Unauthorized, when send initialize request'],
+    ['says nothing', 'timed out handshaking with MCP server after 15s (code -32603)'],
+  ])('ChatGPT says that it was the connections when their address %s', async (_what, why) => {
+    const failed = `Error: thread/start failed: Failed to initialize session: required MCP servers failed to initialize: collab: ${why}`;
+    const { turn } = setupCli('codex', `console.error(${JSON.stringify(failed)}); process.exitCode = 1;`);
+    expect(only(await turn({ gateway: gateway() }), 'error')).toEqual([
+      {
+        type: 'error',
+        code: ERROR_CODES.CLI_EXIT_NONZERO,
+        message: 'ChatGPT could not reach your connections, so it did not answer. Tap Retry.',
+        retryable: true,
+      },
+    ]);
+  });
+
+  const REFUSED = { codex: "The model 'gpt-9' does not exist", grok: 'unknown model id: grok-9' };
+  it.each([['codex', false, 2], ['codex', true, 1], ['grok', false, 2], ['grok', true, 1]] as const)(
+    'a model that %s refuses is replaced only while no service was called (%s)',
+    async (provider, used, starts) => {
+      const { turn, runs } = setupCli(provider, `console.error(${JSON.stringify(REFUSED[provider])}); process.exitCode = 1;`, {
+        env: { CODEX_MODEL_FAST: 'gpt-9', GROK_MODEL_FAST: 'grok-9' },
+      });
+      expect(only(await turn({ gateway: gateway({ used: () => used }) }), 'error')).toHaveLength(1);
+      expect(runs()).toHaveLength(starts);
+    },
+  );
+});
+
 describe('the limits on time in a turn with tools', () => {
   const LIMITS = { wallTimeoutMs: 60_000, stallTimeoutMs: 60_000 };
   /** Says nothing for a while, and answers then. */
