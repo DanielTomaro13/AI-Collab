@@ -101,11 +101,12 @@ export class LibraryStore implements Library {
     return this.db.transaction(() => {
       const row = this.row(kind, id);
       const original = this.original(kind, id);
-      if (!row && !original && (!change.item || basedOn !== undefined)) throw refusal('gone', 404);
+      const seen = this.toEntry(kind, id, row);
+      if (!seen && (!change.item || basedOn !== undefined)) throw refusal('gone', 404);
       const now = row ? storedOf(row) : { ...NOTHING, source_json: this.sourcesOfDeleted.get(`${kind} ${id}`) ?? null };
       const next = this.withChange(now, change.item ? { ...change, item: { ...change.item, kind, id } } : change, original);
       if (!isSame(next, storedOf(row))) {
-        if ((row?.updated_at || undefined) !== basedOn) throw refusal('changed_elsewhere', 409);
+        if ((seen?.updatedAt ?? undefined) !== basedOn) throw refusal('changed_elsewhere', 409);
         if (next.title_key && next.title_key !== row?.title_key) {
           this.assertRoom(kind, id, change.item!.title, !row?.item_json && !original);
         }
