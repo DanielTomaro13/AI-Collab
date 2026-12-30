@@ -1,0 +1,269 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 620" role="img" aria-labelledby="title desc">
+  <title id="title">Octopus playing a grand piano</title>
+  <desc id="desc">A purple octopus sits at a black concert grand, tentacles spanning the keys, lid open under a warm spotlight.</desc>
+
+  <defs>
+    <radialGradient id="hall" cx="48%" cy="38%" r="72%">
+      <stop offset="0%" stop-color="#4a3324"/>
+      <stop offset="42%" stop-color="#241820"/>
+      <stop offset="100%" stop-color="#0e1018"/>
+    </radialGradient>
+    <radialGradient id="spot" cx="50%" cy="32%" r="45%">
+      <stop offset="0%" stop-color="#f4d9a6" stop-opacity=".28"/>
+      <stop offset="100%" stop-color="#f4d9a6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5a3a22"/>
+      <stop offset="100%" stop-color="#2a1810"/>
+    </linearGradient>
+    <linearGradient id="pianoBody" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3a3a3c"/>
+      <stop offset="35%" stop-color="#161618"/>
+      <stop offset="100%" stop-color="#050506"/>
+    </linearGradient>
+    <linearGradient id="lidIn" x1="0" y1="1" x2=".3" y2="0">
+      <stop offset="0%" stop-color="#8a5a28"/>
+      <stop offset="45%" stop-color="#d4a85a"/>
+      <stop offset="100%" stop-color="#f0dd9a"/>
+    </linearGradient>
+    <linearGradient id="octo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e08aa4"/>
+      <stop offset="40%" stop-color="#c45c7e"/>
+      <stop offset="100%" stop-color="#8a3458"/>
+    </linearGradient>
+    <linearGradient id="octoArm" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d97896"/>
+      <stop offset="100%" stop-color="#7a2f4e"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8b5a32"/>
+      <stop offset="100%" stop-color="#4a2c16"/>
+    </linearGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="8" flood-color="#000" flood-opacity=".45"/>
+    </filter>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="1.2" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- Hall -->
+  <rect width="840" height="620" fill="url(#hall)"/>
+  <ellipse cx="410" cy="210" rx="340" ry="200" fill="url(#spot)"/>
+
+  <!-- Stage -->
+  <ellipse cx="420" cy="560" rx="390" ry="48" fill="#1a100c" opacity=".7"/>
+  <path d="M40 500 Q420 470 800 500 L800 620 L40 620 Z" fill="url(#floor)"/>
+  <path d="M40 500 Q420 470 800 500" fill="none" stroke="#c4a06a" stroke-width="3" opacity=".35"/>
+
+  <!-- Back piano leg / tail -->
+  <g filter="url(#soft)">
+    <path d="M118 392 L132 392 L138 518 L112 518 Z" fill="#1a1a1c"/>
+    <ellipse cx="125" cy="522" rx="22" ry="6" fill="#0a0a0c"/>
+  </g>
+
+  <!-- Grand body (3/4 silhouette) -->
+  <g filter="url(#soft)">
+    <path fill="url(#pianoBody)" d="
+      M145 318
+      C90 325 58 355 72 392
+      C88 430 150 438 230 428
+      L248 404
+      L248 392
+      L622 392
+      L638 408
+      L700 408
+      C742 408 768 388 762 360
+      C754 322 700 302 640 308
+      C560 316 520 300 455 292
+      C340 278 230 288 145 318 Z"/>
+    <!-- rim highlight -->
+    <path fill="none" stroke="#6a6a70" stroke-width="1.4" opacity=".5" d="
+      M150 324 C95 332 70 358 82 388"/>
+    <!-- treble curve highlight -->
+    <path fill="none" stroke="#888890" stroke-width="1.2" opacity=".35" d="
+      M640 314 C710 308 752 330 756 362"/>
+  </g>
+
+  <!-- Open lid -->
+  <g filter="url(#soft)">
+    <path fill="url(#lidIn)" d="M152 316 L168 78 L560 42 L622 300 Z"/>
+    <path fill="#121214" d="M152 316 L168 78 L184 76 L170 318 Z"/>
+    <path fill="none" stroke="#2a2a2c" stroke-width="3" d="M170 318 L184 76 L560 42 L622 300"/>
+    <!-- lid stick -->
+    <path d="M560 48 L598 300" stroke="#c4a56a" stroke-width="4" stroke-linecap="round"/>
+    <path d="M560 48 L598 300" stroke="#ead8a0" stroke-width="1.4" stroke-linecap="round"/>
+  </g>
+
+  <!-- Front legs -->
+  <g filter="url(#soft)">
+    <path d="M268 404 L286 404 L292 528 L262 528 Z" fill="#141416"/>
+    <ellipse cx="277" cy="532" rx="24" ry="7" fill="#0a0a0c"/>
+    <path d="M648 408 L666 408 L672 530 L642 530 Z" fill="#141416"/>
+    <ellipse cx="657" cy="534" rx="24" ry="7" fill="#0a0a0c"/>
+  </g>
+
+  <!-- Pedals -->
+  <g fill="#c9c4b8" stroke="#333" stroke-width=".6">
+    <ellipse cx="455" cy="536" rx="10" ry="5"/>
+    <ellipse cx="480" cy="538" rx="11" ry="5.5"/>
+    <ellipse cx="505" cy="536" rx="10" ry="5"/>
+  </g>
+  <path d="M455 528 L505 528 L508 512 L452 512 Z" fill="#1a1a1c"/>
+
+  <!-- Bench -->
+  <g filter="url(#soft)">
+    <rect x="398" y="448" width="168" height="16" rx="3" fill="url(#wood)"/>
+    <rect x="410" y="464" width="12" height="68" fill="#4a2c16"/>
+    <rect x="542" y="464" width="12" height="68" fill="#4a2c16"/>
+    <rect x="404" y="530" width="24" height="8" rx="2" fill="#3a2010"/>
+    <rect x="536" y="530" width="24" height="8" rx="2" fill="#3a2010"/>
+    <rect x="402" y="444" width="160" height="8" rx="2" fill="#a06a3c"/>
+  </g>
+
+  <!-- Music desk -->
+  <path d="M390 300 L590 300 L582 322 L398 322 Z" fill="#1c1c1e"/>
+  <path d="M404 304 L576 304 L570 318 L410 318 Z" fill="#efe6d2"/>
+  <!-- staves -->
+  <g stroke="#4a4a4a" stroke-width=".7" fill="none">
+    <path d="M418 308 H562"/>
+    <path d="M418 311 H562"/>
+    <path d="M418 314 H562"/>
+  </g>
+  <text x="430" y="316" font-family="Georgia, serif" font-size="7" fill="#333">In 8ve — tentacle etude</text>
+
+  <!-- Keyboard bed -->
+  <rect x="252" y="390" width="456" height="58" rx="2" fill="#0c0c0e"/>
+  <rect x="256" y="394" width="448" height="50" fill="#1a1a1c"/>
+
+  <!-- White keys -->
+  <g stroke="#b8b4aa" stroke-width=".6">
+    <g fill="#f4efe4">
+      <rect x="258" y="396" width="31" height="46" rx="1.5"/>
+      <rect x="289" y="396" width="31" height="46" rx="1.5"/>
+      <rect x="320" y="396" width="31" height="46" rx="1.5"/>
+      <rect x="351" y="396" width="31" height="46" rx="1.5"/>
+      <rect x="382" y="396" width="31" height="46" rx="1.5"/>
+      <rect x="413" y="396" width="31" height="46" rx="1.5"/>
+      <rect x="444" y="396" width="31" height="46" rx="1.5"/>
+      <rect x="475" y="396" width="31" height="46" rx="1.5"/>
+      <rect x="506" y="396" width="31" height="46" rx="1.5"/>
+      <rect x="537" y="396" width="31" height="46" rx="1.5"/>
+      <rect x="568" y="396" width="31" height="46" rx="1.5"/>
+      <rect x="599" y="396" width="31" height="46" rx="1.5"/>
+      <rect x="630" y="396" width="31" height="46" rx="1.5"/>
+      <rect x="661" y="396" width="31" height="46" rx="1.5"/>
+    </g>
+  </g>
+  <!-- Black keys -->
+  <g fill="#161618">
+    <rect x="278" y="396" width="18" height="28" rx="1"/>
+    <rect x="309" y="396" width="18" height="28" rx="1"/>
+    <rect x="371" y="396" width="18" height="28" rx="1"/>
+    <rect x="402" y="396" width="18" height="28" rx="1"/>
+    <rect x="433" y="396" width="18" height="28" rx="1"/>
+    <rect x="495" y="396" width="18" height="28" rx="1"/>
+    <rect x="526" y="396" width="18" height="28" rx="1"/>
+    <rect x="588" y="396" width="18" height="28" rx="1"/>
+    <rect x="619" y="396" width="18" height="28" rx="1"/>
+    <rect x="650" y="396" width="18" height="28" rx="1"/>
+  </g>
+
+  <!-- Tentacles (under / around body, then over keys) -->
+  <g fill="url(#octoArm)" stroke="#6a2844" stroke-width="1.1" stroke-linejoin="round">
+    <!-- wraps the bass curve -->
+    <path d="M360 268 C250 250 170 270 128 330 C100 372 148 400 200 378 C248 358 300 340 348 300" opacity=".95"/>
+    <!-- hangs off bench left -->
+    <path d="M390 310 C340 360 300 430 318 500 C328 538 368 528 362 490 C356 452 380 380 410 330"/>
+    <!-- far-left keys -->
+    <path d="M372 300 C300 340 250 380 268 428 C278 452 312 442 308 418 C302 390 350 350 392 318"/>
+    <!-- left-mid keys -->
+    <path d="M392 308 C360 350 338 390 352 430 C360 450 392 444 388 422 C382 392 400 350 418 318"/>
+    <!-- center keys -->
+    <path d="M418 312 C412 360 400 400 418 436 C428 452 456 444 448 424 C438 396 432 354 430 318"/>
+    <!-- right-mid keys -->
+    <path d="M438 308 C470 348 500 392 522 430 C534 448 564 438 552 416 C536 384 470 348 448 318"/>
+    <!-- treble keys -->
+    <path d="M452 298 C530 330 600 368 648 418 C668 438 640 456 622 432 C598 400 530 350 468 312"/>
+    <!-- up to the music / conducting -->
+    <path d="M448 250 C510 210 575 168 620 198 C652 220 628 258 590 248 C548 236 500 250 458 268"/>
+  </g>
+
+  <!-- Suckers -->
+  <g fill="#f0b8c6" stroke="#c47a90" stroke-width=".6" opacity=".9">
+    <ellipse cx="175" cy="350" rx="7" ry="5"/><ellipse cx="198" cy="368" rx="6" ry="4.5"/>
+    <ellipse cx="330" cy="470" rx="6" ry="4.5"/><ellipse cx="338" cy="500" rx="5.5" ry="4"/>
+    <ellipse cx="278" cy="400" rx="6" ry="4"/><ellipse cx="286" cy="418" rx="5.5" ry="4"/>
+    <ellipse cx="356" cy="400" rx="5.5" ry="4"/><ellipse cx="360" cy="418" rx="5" ry="3.6"/>
+    <ellipse cx="422" cy="400" rx="5.5" ry="4"/><ellipse cx="428" cy="420" rx="5" ry="3.6"/>
+    <ellipse cx="508" cy="400" rx="5.5" ry="4"/><ellipse cx="528" cy="418" rx="5" ry="3.6"/>
+    <ellipse cx="620" cy="400" rx="6" ry="4"/><ellipse cx="638" cy="418" rx="5.5" ry="4"/>
+    <ellipse cx="600" cy="220" rx="6" ry="4.5"/><ellipse cx="575" cy="238" rx="5" ry="3.8"/>
+  </g>
+
+  <!-- Mantle / head -->
+  <g filter="url(#soft)">
+    <ellipse cx="412" cy="228" rx="78" ry="92" fill="url(#octo)"/>
+    <ellipse cx="390" cy="200" rx="28" ry="18" fill="#f0c0d0" opacity=".35"/>
+    <!-- webbing / collar -->
+    <path fill="#a34466" d="M348 278 C372 300 412 308 452 296 C468 290 478 278 470 268 C450 278 412 286 360 270 Z"/>
+  </g>
+
+  <!-- Face -->
+  <g>
+    <!-- eyes -->
+    <ellipse cx="386" cy="222" rx="22" ry="26" fill="#fbf6ee"/>
+    <ellipse cx="438" cy="220" rx="20" ry="24" fill="#fbf6ee"/>
+    <ellipse cx="390" cy="226" rx="12" ry="16" fill="#1c1420"/>
+    <ellipse cx="440" cy="224" rx="11" ry="15" fill="#1c1420"/>
+    <ellipse cx="394" cy="220" rx="5" ry="6" fill="#fff"/>
+    <ellipse cx="444" cy="218" rx="4.5" ry="5.5" fill="#fff"/>
+    <!-- brows -->
+    <path d="M366 198 Q386 188 406 196" fill="none" stroke="#6a2844" stroke-width="3" stroke-linecap="round"/>
+    <path d="M422 196 Q438 186 456 194" fill="none" stroke="#6a2844" stroke-width="3" stroke-linecap="round"/>
+    <!-- blush -->
+    <ellipse cx="368" cy="248" rx="12" ry="7" fill="#e07090" opacity=".45"/>
+    <ellipse cx="456" cy="246" rx="11" ry="6.5" fill="#e07090" opacity=".45"/>
+    <!-- smile -->
+    <path d="M396 258 Q414 272 434 256" fill="none" stroke="#6a2844" stroke-width="3" stroke-linecap="round"/>
+  </g>
+
+  <!-- Arm tips pressing keys (foreground) -->
+  <g fill="#c45c7e" stroke="#6a2844" stroke-width="1">
+    <ellipse cx="304" cy="430" rx="16" ry="10"/>
+    <ellipse cx="372" cy="432" rx="14" ry="9"/>
+    <ellipse cx="436" cy="434" rx="15" ry="9"/>
+    <ellipse cx="540" cy="432" rx="15" ry="9"/>
+    <ellipse cx="636" cy="428" rx="17" ry="10"/>
+  </g>
+  <g fill="#f0b8c6" stroke="#c47a90" stroke-width=".5">
+    <ellipse cx="298" cy="432" rx="4" ry="3"/>
+    <ellipse cx="310" cy="432" rx="4" ry="3"/>
+    <ellipse cx="366" cy="434" rx="3.5" ry="2.6"/>
+    <ellipse cx="376" cy="434" rx="3.5" ry="2.6"/>
+    <ellipse cx="430" cy="436" rx="3.6" ry="2.7"/>
+    <ellipse cx="442" cy="436" rx="3.6" ry="2.7"/>
+    <ellipse cx="534" cy="434" rx="3.6" ry="2.7"/>
+    <ellipse cx="546" cy="434" rx="3.6" ry="2.7"/>
+    <ellipse cx="630" cy="430" rx="4" ry="3"/>
+    <ellipse cx="642" cy="430" rx="4" ry="3"/>
+  </g>
+
+  <!-- Floating notes -->
+  <g fill="#e8d5a0" filter="url(#glow)" opacity=".9">
+    <g transform="translate(700 160)">
+      <ellipse cx="0" cy="18" rx="8" ry="5" transform="rotate(-18)"/>
+      <rect x="6" y="-16" width="3" height="32" rx="1"/>
+    </g>
+    <g transform="translate(738 128) scale(.85)">
+      <ellipse cx="0" cy="18" rx="8" ry="5" transform="rotate(-18)"/>
+      <rect x="6" y="-16" width="3" height="32" rx="1"/>
+      <path d="M9 -16 C28 -8 28 8 9 4" fill="none" stroke="#e8d5a0" stroke-width="2.4"/>
+    </g>
+    <g transform="translate(120 150) rotate(-20) scale(.7)">
+      <ellipse cx="0" cy="18" rx="8" ry="5" transform="rotate(-18)"/>
+      <rect x="6" y="-16" width="3" height="32" rx="1"/>
+    </g>
+  </g>
+</svg>

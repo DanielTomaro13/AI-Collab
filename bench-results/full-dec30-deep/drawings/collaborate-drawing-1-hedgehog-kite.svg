@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600" role="img" aria-label="A hedgehog flying a kite">
+  <title>A hedgehog flying a kite</title>
+
+  <defs>
+    <linearGradient id="bg-sky-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#87CEEB"/>
+      <stop offset="100%" stop-color="#E0F6FF"/>
+    </linearGradient>
+    <radialGradient id="bg-sun-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFF3B0" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#FFF3B0" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- ===================== BACKGROUND ===================== -->
+  <g id="background">
+    <!-- Sky -->
+    <rect x="0" y="0" width="800" height="525" fill="url(#bg-sky-grad)"/>
+
+    <!-- Sun in upper left -->
+    <circle cx="95" cy="90" r="72" fill="url(#bg-sun-glow)"/>
+    <g stroke="#FFD166" stroke-width="4" stroke-linecap="round">
+      <line x1="95" y1="36" x2="95" y2="22"/>
+      <line x1="95" y1="144" x2="95" y2="158"/>
+      <line x1="41" y1="90" x2="27" y2="90"/>
+      <line x1="149" y1="90" x2="163" y2="90"/>
+      <line x1="57" y1="52" x2="47" y2="42"/>
+      <line x1="133" y1="128" x2="143" y2="138"/>
+      <line x1="133" y1="52" x2="143" y2="42"/>
+      <line x1="57" y1="128" x2="47" y2="138"/>
+    </g>
+    <circle cx="95" cy="90" r="38" fill="#FFE066" stroke="#F4A261" stroke-width="2"/>
+
+    <!-- Soft white clouds (clear of kite box and hedgehog box) -->
+    <g fill="#FFFFFF" opacity="0.92">
+      <path d="M 245,120 C 230,120 220,109 220,97 C 220,86 229,77 240,76 C 245,62 260,54 276,56 C 287,47 306,49 315,61 C 329,60 342,70 344,83 C 354,87 360,96 359,106 C 358,115 349,120 338,120 Z"/>
+      <path d="M 75,245 C 62,245 52,236 52,225 C 52,215 60,207 70,206 C 74,194 87,188 100,191 C 110,183 126,186 133,196 C 145,196 155,204 157,215 C 165,218 170,226 168,234 C 167,241 159,245 150,245 Z"/>
+      <path d="M 405,195 C 394,195 386,187 386,177 C 386,168 393,161 402,160 C 406,149 417,144 429,146 C 438,139 452,142 458,151 C 469,151 478,159 479,168 C 486,171 490,178 489,185 C 488,191 481,195 473,195 Z"/>
+    </g>
+
+    <!-- Grass ground from y=520 to y=600 -->
+    <rect x="0" y="520" width="800" height="80" fill="#6BBF59"/>
+    <path d="M 0,520 L 800,520" stroke="#4E9A3E" stroke-width="4" fill="none"/>
+
+    <!-- Grass tufts (outside hedgehog box) -->
+    <g fill="#4E9A3E">
+      <path d="M 45,520 L 50,506 L 55,518 L 60,503 L 64,518 L 70,509 L 73,520 Z"/>
+      <path d="M 118,520 L 122,509 L 126,519 L 131,506 L 135,520 Z"/>
+      <path d="M 462,520 L 467,507 L 471,518 L 477,504 L 481,518 L 486,510 L 489,520 Z"/>
+      <path d="M 555,520 L 560,508 L 565,519 L 570,506 L 574,520 Z"/>
+      <path d="M 685,520 L 689,506 L 694,518 L 700,503 L 704,518 L 710,509 L 713,520 Z"/>
+      <path d="M 135,574 L 140,562 L 144,572 L 149,560 L 153,574 Z"/>
+      <path d="M 305,578 L 309,567 L 314,576 L 319,565 L 323,578 Z"/>
+      <path d="M 608,568 L 613,556 L 617,566 L 622,555 L 626,568 Z"/>
+    </g>
+  </g>
+
+  <!-- ===================== KITE STRING ===================== -->
+  <!-- endpoints: start=(370,390) paw center, end=(600,240) kite bottom vertex -->
+  <g id="kite-string">
+    <path d="M 370,390 Q 505,345 600,240" fill="none" stroke="#2B2B2B" stroke-width="1.5" stroke-linecap="round"/>
+  </g>
+
+  <!-- ===================== KITE ===================== -->
+  <g id="kite">
+    <!-- Wavy tail from bottom vertex (600,240) -->
+    <path d="M 600,240 C 625,270 610,305 645,325 C 680,345 675,380 715,395 C 735,402 745,398 755,388" fill="none" stroke="#2B2B2B" stroke-width="2.5" stroke-linecap="round"/>
+
+    <!-- Bows along the tail -->
+    <g stroke="#2B2B2B" stroke-width="1.5" stroke-linejoin="round">
+      <g transform="translate(619,286) rotate(-35)">
+        <path d="M -9,-4.5 L 0,0 L -9,4.5 Z M 9,-4.5 L 0,0 L 9,4.5 Z" fill="#F4A261"/>
+        <circle cx="0" cy="0" r="2.2" fill="#E63946"/>
+      </g>
+      <g transform="translate(645,325) rotate(-60)">
+        <path d="M -9,-4.5 L 0,0 L -9,4.5 Z M 9,-4.5 L 0,0 L 9,4.5 Z" fill="#2A9D8F"/>
+        <circle cx="0" cy="0" r="2.2" fill="#F4A261"/>
+      </g>
+      <g transform="translate(678,362) rotate(-35)">
+        <path d="M -9,-4.5 L 0,0 L -9,4.5 Z M 9,-4.5 L 0,0 L 9,4.5 Z" fill="#E63946"/>
+        <circle cx="0" cy="0" r="2.2" fill="#F4A261"/>
+      </g>
+      <g transform="translate(715,395) rotate(-70)">
+        <path d="M -9,-4.5 L 0,0 L -9,4.5 Z M 9,-4.5 L 0,0 L 9,4.5 Z" fill="#F4A261"/>
+        <circle cx="0" cy="0" r="2.2" fill="#2A9D8F"/>
+      </g>
+    </g>
+
+    <!-- Diamond panels -->
+    <polygon points="600,75 535,150 600,150" fill="#E63946"/>
+    <polygon points="600,75 665,150 600,150" fill="#F4A261"/>
+    <polygon points="535,150 600,240 600,150" fill="#2A9D8F"/>
+    <polygon points="665,150 600,240 600,150" fill="#E63946"/>
+
+    <!-- Crossbars and outline -->
+    <line x1="600" y1="75" x2="600" y2="240" stroke="#2B2B2B" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="535" y1="150" x2="665" y2="150" stroke="#2B2B2B" stroke-width="2.5" stroke-linecap="round"/>
+    <polygon points="600,75 665,150 600,240 535,150" fill="none" stroke="#2B2B2B" stroke-width="2.5" stroke-linejoin="round"/>
+  </g>
+
+  <!-- ===================== HEDGEHOG ===================== -->
+  <g id="hedgehog" stroke-linejoin="round" stroke-linecap="round">
+    <!-- spiky back: longer spines -->
+    <polygon points="252,481 195,508 247,475" fill="#3B2618" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="249,478 189,497 245,471" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="247,475 185,486 244,468" fill="#3B2618" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="245,471 183,474 244,464" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="244,468 182,462 245,461" fill="#3B2618" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="244,464 184,450 246,457" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="245,461 187,438 248,454" fill="#3B2618" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="246,457 192,427 250,451" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="248,454 199,417 253,448" fill="#3B2618" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="250,451 207,407 257,445" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="253,448 217,399 261,443" fill="#3B2618" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="257,445 228,392 265,441" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="261,443 240,386 270,440" fill="#3B2618" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="265,441 253,382 275,439" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="270,440 266,380 280,439" fill="#3B2618" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="275,439 280,379 285,439" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="280,439 294,380 290,440" fill="#3B2618" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="285,439 307,382 295,441" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <!-- shorter inner spines -->
+    <polygon points="250,476 206,497 246,470" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="246,468 199,478 244,462" fill="#3B2618" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="244,462 199,458 246,456" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="246,456 204,438 250,450" fill="#3B2618" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="251,449 215,421 257,444" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="258,444 232,407 266,440" fill="#3B2618" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="266,440 252,397 274,438" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="274,438 274,393 282,438" fill="#3B2618" stroke="#2B2B2B" stroke-width="2"/>
+    <polygon points="282,438 297,395 292,440" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="2"/>
+    <!-- hind foot (bottom at y=520) -->
+    <ellipse cx="228" cy="512" rx="20" ry="8" fill="#E8C9A0" stroke="#2B2B2B" stroke-width="2.5"/>
+    <!-- body (bottom at y=520) -->
+    <ellipse cx="280" cy="465" rx="72" ry="55" fill="#5A3E2B" stroke="#2B2B2B" stroke-width="3"/>
+    <!-- belly -->
+    <ellipse cx="302" cy="484" rx="46" ry="30" fill="#E8C9A0" stroke="none"/>
+    <!-- standing front foot (bottom at y=520) -->
+    <ellipse cx="328" cy="512" rx="16" ry="8" fill="#E8C9A0" stroke="#2B2B2B" stroke-width="2.5"/>
+    <!-- ear -->
+    <ellipse cx="318" cy="408" rx="12" ry="17" fill="#E8C9A0" stroke="#2B2B2B" stroke-width="2.5"/>
+    <ellipse cx="320" cy="410" rx="6" ry="9" fill="#F4A0A0" stroke="none"/>
+    <!-- raised arm (drawn behind the face so it does not cover the eye) -->
+    <line x1="324" y1="442" x2="360" y2="398" stroke="#2B2B2B" stroke-width="18"/>
+    <line x1="324" y1="442" x2="360" y2="398" stroke="#E8C9A0" stroke-width="13"/>
+    <!-- snout (under the face, so the face edge outlines the snout join) -->
+    <ellipse cx="388" cy="456" rx="22" ry="14" fill="#E8C9A0" stroke="#2B2B2B" stroke-width="2.5"/>
+    <!-- face -->
+    <ellipse cx="336" cy="446" rx="46" ry="44" fill="#E8C9A0" stroke="#2B2B2B" stroke-width="2.5"/>
+    <!-- blush -->
+    <ellipse cx="340" cy="460" rx="9" ry="6" fill="#F4A0A0" stroke="none" opacity="0.85"/>
+    <!-- eye -->
+    <ellipse cx="350" cy="432" rx="11" ry="12" fill="#FFFFFF" stroke="#2B2B2B" stroke-width="2"/>
+    <circle cx="353" cy="430" r="6" fill="#2B2B2B" stroke="none"/>
+    <circle cx="355.5" cy="427.5" r="2.4" fill="#FFFFFF" stroke="none"/>
+    <circle cx="351" cy="433.5" r="1.1" fill="#FFFFFF" stroke="none" opacity="0.85"/>
+    <!-- smile -->
+    <path d="M 358,464 Q 372,476 386,462" fill="none" stroke="#2B2B2B" stroke-width="2.5"/>
+    <!-- nose -->
+    <ellipse cx="406" cy="455" rx="7" ry="5.5" fill="#2B2B2B" stroke="none"/>
+    <ellipse cx="404" cy="453" rx="2" ry="1.6" fill="#FFFFFF" stroke="none" opacity="0.75"/>
+    <!-- paw centered on the string start (370,390), drawn on top of everything -->
+    <g transform="rotate(-48 370 390)">
+      <ellipse cx="370" cy="390" rx="13" ry="11" fill="#E8C9A0" stroke="#2B2B2B" stroke-width="2.5"/>
+      <circle cx="379" cy="385" r="4.6" fill="#E8C9A0" stroke="#2B2B2B" stroke-width="2"/>
+      <circle cx="381" cy="390" r="4.6" fill="#E8C9A0" stroke="#2B2B2B" stroke-width="2"/>
+      <circle cx="379" cy="395" r="4.6" fill="#E8C9A0" stroke="#2B2B2B" stroke-width="2"/>
+      <ellipse cx="368" cy="390" rx="5" ry="4" fill="#F4A0A0" stroke="none" opacity="0.55"/>
+    </g>
+  </g>
+  <!-- paw center = string start (370,390) -->
+</svg>
