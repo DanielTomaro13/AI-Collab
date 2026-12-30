@@ -199,6 +199,8 @@ describe('a call that waits for its key', () => {
     keys.remove('c1');
     free();
     await busy;
+    // The wait for the key goes on for a moment, but nothing is sent any more.
+    await new Promise((resolve) => setTimeout(resolve, 150));
     expect(service.calls).toEqual([]);
   });
 });
