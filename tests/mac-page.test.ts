@@ -136,7 +136,9 @@ describe('the address of the page', () => {
   });
 
   it('says so when the port is taken', async () => {
-    await expect(openMacPage({ config: mac.config, db: mac.db, port: Number(new URL(mac.page.url).port) })).rejects.toThrow(/Another program uses port \d+/);
+    await expect(openMacPage({ config: mac.config, db: mac.db, port: Number(new URL(mac.page.url).port) })).rejects.toThrow(
+      /Another program uses port \d+, or this page is open in another Terminal window\. Connections and other AIs are on one page, so use the one that is open, or close it and try again\.$/,
+    );
   });
 
   it('ends when nobody uses it, and when the owner closes it', async () => {

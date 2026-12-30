@@ -365,7 +365,8 @@ function listen(answer: (request: Request) => Response | Promise<Response>, port
     const server = serve({ fetch: answer, hostname: HOST, port }, () => resolve(server));
     server.once('error', (error: NodeJS.ErrnoException) => {
       const isTaken = error.code === 'EADDRINUSE';
-      reject(isTaken ? new Error(`Another program uses port ${port}, or this page is open in another Terminal window. Close it and try again.`) : error);
+      const words = `Another program uses port ${port}, or this page is open in another Terminal window.`;
+      reject(isTaken ? new Error(`${words} Connections and other AIs are on one page, so use the one that is open, or close it and try again.`) : error);
     });
   });
 }

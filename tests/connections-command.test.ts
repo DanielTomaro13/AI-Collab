@@ -52,7 +52,9 @@ describe('npm run connections', () => {
     expect(await command('off', 'Trello')).toEqual({ ok: false, text: 'No connection is called "Trello".\n' });
     expect((await command('off')).ok).toBe(false);
     expect(isOn()).toEqual([false, true]);
-    await command('off', 'all');
+    expect((await command('off', 'all')).text).toMatch(
+      /^Agents can no longer use ("My Notes" and "Linear"|"Linear" and "My Notes"), also in answers they are writing now\. To switch them on again: npm run connections\n$/,
+    );
     expect(isOn()).toEqual([false, false]);
   });
 

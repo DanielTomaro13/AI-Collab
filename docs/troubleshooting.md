@@ -449,7 +449,7 @@ A task that is paused does nothing until you tap **Go on**.
 
 ### The page does not open
 
-- **"Another program uses port 8786, or this page is open in another Terminal window."** Close the other window, or end the page there with Ctrl+C.
+- **"Another program uses port 8786, or this page is open in another Terminal window."** Connections and other AIs are on one page, so use the one that is open: each part has a link to the other one. Or end it there with Ctrl+C and try again.
 - **No browser opens:** copy the address from the Terminal into the browser on this Mac. It does not work on another device.
 - **The page is closed, or an old address does not work:** each start has a new address, and the page ends after 30 minutes without use, or when you restore a backup. Run `npm run connections` again.
 
