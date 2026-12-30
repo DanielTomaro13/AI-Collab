@@ -1,4 +1,29 @@
 import type { ProviderId } from './types.js';
+
+/** How much there may be of each. The time for a yes is a setting: `TOOL_YES_TIMEOUT_MS`. */
+export const TOOL_LIMITS = Object.freeze({
+  connections: 20,
+  /** Stored for one connection. */
+  tools: 300,
+  /** Of one turn: from here on the app hints at it, and more than the most are left out. */
+  hintAt: 25,
+  toolsInTurn: 60,
+  /** Everything that an agent reads about the tools of one turn. */
+  toolBytesInTurn: 200_000,
+  schemaBytes: 32_000,
+  descriptionChars: 1_000,
+  /** A description inside a schema. */
+  fieldDescriptionChars: 300,
+  /** What a service calls itself or a tool, as agents and screens get it. */
+  nameChars: 60,
+  callsInAnswer: 40,
+  questionsInRun: 10,
+  argsBytes: 64_000,
+  resultChars: 200_000,
+  wordsChars: 300,
+  keepResultsDays: 90,
+});
+
 export type ToolRule = 'off' | 'ask' | 'free';                 // free = "Runs without asking"
 export type ToolNews = 'new' | 'changed' | 'gone';
 export type ProblemKind = 'sign_in' | 'away' | 'refused' | 'old_form' | 'not_finished' | 'no_sandbox';
@@ -38,3 +63,17 @@ export interface OwnerProof { clientData: string; authData: string; signature: s
 export type AnswerBody = { answer: 'no'; why?: string } | { answer: 'once' | 'always'; digest: string; proof: OwnerProof };
 export type AnswerResult = 'taken' | 'already' | 'over' | 'other' | 'proof_old' | 'proof_wrong' | 'no_key';
 export type LowerBody = { isOn?: false; withoutAgents?: ProviderId[]; tools?: Record<string, 'off' | 'ask'> };
+
+/** What the engine opens for one message and hands to the adapter. Only the server has one. */
+export interface TurnGateway {
+  readonly port: number; readonly key: string;
+  readonly tools: readonly { given: string; title: string }[];
+  readonly facts: { services: string[]; mayAct: boolean; unattended: boolean; done: string[] };   // for prependTurnFacts
+  /** Time so far with at least one open call. The quiet limit does not count it. */
+  heldMs(): number;
+  /** The part of it that waited for the owner. The total limit does not count that. */
+  ownerMs(): number;
+  wasAsked(): boolean;                    // the program read the tool list
+  used(): boolean;                        // at least one call went out to a service
+  close(): void;                          // the key is dead, open calls end
+}

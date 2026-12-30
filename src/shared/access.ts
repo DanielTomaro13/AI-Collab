@@ -9,6 +9,8 @@ import type { ProviderId } from './types.js';
  * 2. what this conversation has switched on (`webAccess`, `workspaceId`),
  * 3. what the provider's transport can do (`ProviderCapabilities.access`).
  *
+ * Connections go through the same three: who may use one at all, where it is on, and what the transport can do.
+ *
  * Nothing is on in a new conversation, so agents only chat until the owner says otherwise.
  * Running commands is never offered. Changes to files are only suggested, in a copy of the folder.
  */
@@ -25,6 +27,10 @@ export interface AgentAccess {
 export interface RunAgentAccess extends AgentAccess {
   /** The agent cannot open files itself, so the app sends it the texts it needs. */
   text?: boolean;
+  /** Ids of the connections it may use, sorted. Absent: none. */
+  connections?: string[];
+  /** Only in a ceiling: the tools it may use without anybody there, each as `<connection id>:<tool>#<digest>`. */
+  tools?: string[];
 }
 
 export const NO_ACCESS: Readonly<AgentAccess> = Object.freeze({ web: false, files: false, changes: false });
@@ -53,6 +59,8 @@ export interface TurnAccess {
   changes: boolean;
   /** The agent gets file texts from the app instead of a folder. */
   text?: boolean;
+  /** Ids of the connections it may use on this turn, sorted. Absent: none. */
+  connections?: string[];
 }
 
 /** Stored in a run's `configSnapshot.access` when it starts. */
@@ -63,6 +71,8 @@ export interface RunAccessSnapshot {
   /** Changes were on in the conversation, for a folder that is open for them. Missing in older runs: no. */
   changes?: boolean;
   agents: Partial<Record<ProviderId, RunAgentAccess>>;
+  /** The connections that were on in the conversation, with their names of then. Missing: none. */
+  connections?: { id: string; name: string }[];
   /** The most the agents may use in this run, whatever is allowed meanwhile. Missing: no such limit. */
   ceiling?: RunCeiling;
 }
@@ -73,13 +83,18 @@ export type RunCeiling = Partial<Record<ProviderId, RunAgentAccess>>;
 /** The lower of the two in every point. A point that `most` lacks counts as not allowed. */
 export function underCeiling(access: RunAgentAccess, most: RunAgentAccess | undefined): RunAgentAccess {
   if (!most) return access;
+  const connections = inBoth(access.connections, most.connections);
   return {
     web: access.web && most.web,
     files: access.files && most.files,
     changes: access.changes && most.changes,
     ...(access.text && most.text ? { text: true } : {}),
+    ...(connections.length > 0 ? { connections } : {}),
   };
 }
+
+export const inBoth = (some: readonly string[] | undefined, others: readonly string[] | undefined): string[] =>
+  (some ?? []).filter((id) => others?.includes(id));
 
 export function effectiveAccess(
   limit: AgentAccess,
@@ -144,6 +159,7 @@ export const ACTIVITY_KINDS = [
   'search_files',
   'list_files',
   'change_file',
+  'connection',
   'other',
 ] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
@@ -151,9 +167,11 @@ export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 /** One thing an agent used, or tried to use and was refused. */
 export const ToolActivitySchema = z.object({
   kind: z.enum(ACTIVITY_KINDS),
-  /** The search words, or the path relative to the project folder. Never an absolute path. */
+  /** The search words, the path relative to the project folder, or the connection with its tool. Never an absolute path. */
   detail: z.string().max(300).optional(),
   outcome: z.enum(['used', 'refused', 'failed']),
+  /** The row in `tool_calls` that says more about it. */
+  callId: z.string().max(40).optional(),
 });
 export type ToolActivity = z.infer<typeof ToolActivitySchema>;
 

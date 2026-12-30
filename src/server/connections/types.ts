@@ -1,6 +1,7 @@
 import type { ProviderId } from '../../shared/types.js';
 import type { ToolActivity } from '../../shared/access.js';
-import type { AskedBecause, CallReason, CallState, ProblemKind, ToolNews, ToolRule } from '../../shared/connections.js';
+import type { AskedBecause, CallReason, CallState, ProblemKind, ToolNews, ToolRule, TurnGateway } from '../../shared/connections.js';
+export type { TurnGateway };
 export type JsonObject = Record<string, unknown>;
 export type ConnectionTarget =
   /** `url` holds only the origin when the full address is secret; that one lies in `ConnectionKeys.url`. `atHome`: http and private addresses, for this one host. */
@@ -14,19 +15,6 @@ export interface ConnectionRecord {
   id: string; slug: string; name: string; service: string | null; kind: 'web' | 'program'; target: ConnectionTarget;
   isOn: boolean; agents: ProviderId[]; tools: ConnectionTool[]; problem: { kind: ProblemKind; at: number } | null;
   fromPlugin: string | null; lookedAt: number | null; updatedAt: number;
-}
-/** What the engine opens for one message and hands to the adapter. */
-export interface TurnGateway {
-  readonly port: number; readonly key: string;
-  readonly tools: readonly { given: string; title: string }[];
-  readonly facts: { services: string[]; mayAct: boolean; unattended: boolean; done: string[] };   // for prependTurnFacts
-  /** Time so far with at least one open call. The quiet limit does not count it. */
-  heldMs(): number;
-  /** The part of it that waited for the owner. The total limit does not count that. */
-  ownerMs(): number;
-  wasAsked(): boolean;                    // the program read the tool list
-  used(): boolean;                        // at least one call went out to a service
-  close(): void;                          // the key is dead, open calls end
 }
 export interface GatewayTurn {
   threadId: string; runId: string; messageId: string; agent: ProviderId; connections: readonly string[];

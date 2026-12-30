@@ -240,6 +240,7 @@ export class ToolLog {
       }
       // Changes are only suggested in an answer. No CLI has a tool for them.
       case 'change_file':
+      case 'connection':
       case 'other':
         return `used a tool (${call.name.slice(0, 60)})`;
     }

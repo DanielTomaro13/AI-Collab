@@ -370,6 +370,7 @@ interface ThreadRow {
   workspace_id: string | null;
   web_access: number;
   change_files: number;
+  connections_json: string | null;
   plan_check: string;
   team_json: string | null;
   created_at: number;
@@ -602,6 +603,7 @@ function mapProfile(row: ProfileRow): ProfileRecord {
 function mapThread(row: ThreadRow): ThreadRecord {
   const councilRaw = safeJsonParse<unknown>(row.council_config, {});
   const councilParsed = CouncilConfigSchema.safeParse(councilRaw);
+  const connections = Object.keys(safeJsonParse<object>(row.connections_json, {})).sort();
   return {
     id: row.id,
     title: row.title,
@@ -620,6 +622,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
     workspaceId: row.workspace_id,
     webAccess: row.web_access === 1,
     changeFiles: row.change_files === 1,
+    ...(connections.length > 0 ? { connections } : {}),
     planCheck: PlanCheckSchema.catch('deep').parse(row.plan_check),
     team: readThreadTeam(row.team_json),
     createdAt: row.created_at,
@@ -815,7 +818,8 @@ function mapPushSubscription(row: PushSubscriptionRow): PushSubscriptionRecord {
 
 /** Events that do not make a conversation unread. */
 const NOT_NEWS = `'message.delta', 'message.thinking', 'message.activity', 'message.place',
-  'thread.updated', 'waiting.updated', 'changes.updated', 'workflow.updated', 'schedule.updated'`;
+  'thread.updated', 'waiting.updated', 'changes.updated', 'tools.updated', 'workflow.updated',
+  'schedule.updated'`;
 
 // =============================================================================
 // Repository Implementation

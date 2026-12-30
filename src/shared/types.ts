@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AgentAccess, Citation, ToolActivity, TurnAccess } from './access.js';
+import type { TurnGateway } from './connections.js';
 import type { ThreadTeam } from './saved-teams.js';
 import type { UsageWindow } from './usage.js';
 
@@ -239,6 +240,8 @@ export interface ThreadRecord {
   webAccess: boolean;
   /** Agents may suggest changes to the files of that folder. */
   changeFiles: boolean;
+  /** Ids of the connections that are on here. Absent: none. */
+  connections?: string[];
   planCheck: PlanCheck;
   /** The saved team that was chosen here, as it was then. */
   team?: ThreadTeam | null;
@@ -508,6 +511,8 @@ export interface ProviderCapabilities {
   supportsJsonSchema: boolean;
   /** What this transport can be allowed to use. Absent means chat only. */
   access?: AgentAccess;
+  /** Whether it can use connections. Absent: this transport cannot. `too_old`: a newer version of the program could. */
+  connections?: 'yes' | 'too_old';
   models: {
     fast: string;
     deep: string;
@@ -574,6 +579,8 @@ export interface AdapterTurnRequest {
   changeRules?: string;
   /** Never moved to the paid API: when the plan cannot answer, the turn fails. */
   planOnly?: boolean;
+  /** The way to the connections of this turn. It holds a key, so it is never logged or stored. */
+  gateway?: TurnGateway;
   maxOutputTokens?: number;
   maxBudgetUsd?: number;
   wallTimeoutMs?: number;
@@ -631,6 +638,8 @@ export interface ThreadSSEEvent {
     | 'team.converged'
     /** `{files}`: how many wait for the owner. The page then loads the sets; no text is in an event. */
     | 'changes.updated'
+    /** `{ messageId, waiting }`: a step in a connection began, ended or waits for the owner. */
+    | 'tools.updated'
     /** `{id, state}` and nothing: only a reason to load the conversation's workflows and task again. */
     | 'workflow.updated'
     | 'schedule.updated'

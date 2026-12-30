@@ -1011,6 +1011,7 @@ export class ThreadEventStream {
       'usage.updated',
       'waiting.updated',
       'changes.updated',
+      'tools.updated',
       'workflow.updated',
       'schedule.updated',
       'run.paused',

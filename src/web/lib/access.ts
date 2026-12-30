@@ -220,6 +220,7 @@ const TRIED: Record<ToolActivity['kind'], string> = {
   search_files: 'search the files',
   list_files: 'list the files',
   change_file: 'change a file',
+  connection: 'use a connection',
   other: 'use a tool',
 };
 
