@@ -70,6 +70,10 @@ interface ComposerProps {
   intent: ComposerIntent;
   /** The saved team that is chosen here. */
   teamName?: string;
+  /** What something from the library asks for, in place of "Ask anything…". */
+  question?: string;
+  /** The box takes the focus each time this grows. */
+  focusCount?: number;
   quality: QualityTier;
   /** The agents that may answer the next message. */
   selectedAgents: ProviderId[];
@@ -125,6 +129,8 @@ export function Composer({
   onPutBackDone,
   intent,
   teamName,
+  question,
+  focusCount = 0,
   quality,
   selectedAgents,
   providers,
@@ -215,6 +221,10 @@ export function Composer({
     onDraftChange(steerText);
     setSteerText('');
   }, [running, steerText, draft, onDraftChange, setSteerText]);
+
+  useEffect(() => {
+    if (focusCount > 0) textareaRef.current?.focus();
+  }, [focusCount]);
 
   useEffect(() => {
     if (!putBack || putBack.threadId !== threadId) return;
@@ -385,7 +395,7 @@ export function Composer({
     ? 'Sending your message…'
     : readOnly
       ? 'You are offline. Write now, send later.'
-      : askPlaceholder(intent, selectedAgents);
+      : question || askPlaceholder(intent, selectedAgents);
 
   return (
     <div

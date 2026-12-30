@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   AttachmentInfo,
@@ -23,6 +23,8 @@ import type {
   WorkItemRecord,
 } from '../shared/types.js';
 import type { AccessLimitPatch, AccessOverview, Citation, ToolActivity } from '../shared/access.js';
+import type { ChosenView, LibraryEntry, Wish } from '../shared/library.js';
+import { readExtras } from '../shared/run-extras.js';
 import { briefHas } from '../shared/brief.js';
 import { mentionInstead, parseMentions } from '../shared/mentions.js';
 import type { SavedTeam, ThreadTeam } from '../shared/saved-teams.js';
@@ -70,6 +72,8 @@ import {
   usableAgents,
   type ComposerIntent,
 } from './lib/format.js';
+import { workflowsApi, type WorkflowAct } from './lib/api-workflows.js';
+import { extrasOf, NO_EXTRAS, type ConversationExtras } from './lib/conversation-extras.js';
 import { withPeerNames } from './lib/council.js';
 import { decisionProblem, type DecisionProblem } from './lib/decisions.js';
 import type { FoundMessage } from './lib/find.js';
@@ -97,9 +101,13 @@ import { useTeamsSheet } from './lib/use-teams-sheet.js';
 import { forgetSignOut, signOut, signOutWaits } from './lib/sign-out.js';
 import { mergeUsageWindows } from './lib/usage.js';
 import { useChanges } from './lib/use-changes.js';
+import { useLibrary } from './lib/use-library.js';
+import { useLibrarySheet } from './lib/use-library-sheet.js';
+import { useSchedules } from './lib/use-schedules.js';
 import { agentsAtLimit, intentOf as intentOfMessage } from './lib/waiting.js';
 import { countWorking, describeChange, describeWorkElsewhere } from './lib/work.js';
 import { withPartEvent, withTeamQuestion } from './lib/team.js';
+import { castNow } from './lib/workflows.js';
 import {
   clearCachedConversations,
   clearOfflineCache,
@@ -137,6 +145,10 @@ import { TopBar } from './components/TopBar.js';
 import { WaitingLine } from './components/WaitingLine.js';
 import { WorkSheet } from './components/WorkSheet.js';
 import { WorkStepDetails } from './components/WorkStepDetails.js';
+import { ChosenLine } from './components/library/ChosenLine.js';
+import { LibrarySheet } from './components/library/LibrarySheet.js';
+import { ScheduleSheet, type EditedSchedule } from './components/schedules/ScheduleSheet.js';
+import { TaskLine } from './components/schedules/TaskLine.js';
 
 const THEME_STORAGE_KEY = 'ai_collab_theme';
 const INTENT_PREFIX = 'ai_collab_intent_';
@@ -314,6 +326,8 @@ export function App() {
   const [planWait, setPlanWait] = useState<PlanWait | null>(null);
   const [waiting, setWaiting] = useState<WaitingMessage | null>(null);
   const waitingAskRef = useRef(0);
+  const [extras, setExtras] = useState<ConversationExtras>(NO_EXTRAS);
+  const extrasAskRef = useRef(0);
   /** Counts up to load the open conversation again and to follow it from there. */
   const [reloadCount, setReloadCount] = useState(0);
   const reloadThread = useCallback(() => setReloadCount((n) => n + 1), []);
@@ -346,6 +360,8 @@ export function App() {
   const [putBack, setPutBack] = useState<PutBack | null>(null);
   const [sending, setSending] = useState(false);
   const [createdThreadId, setCreatedThreadId] = useState<string | null>(null);
+  /** Counts up to put the cursor into the message box. */
+  const [focusCount, setFocusCount] = useState(0);
 
   // Connection & UI Sheets
   const [connectionState, setConnectionState] = useState<ConnectionState>('connected');
@@ -360,6 +376,8 @@ export function App() {
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [accessSheetOpen, setAccessSheetOpen] = useState(false);
   const teamsSheet = useTeamsSheet(activeThreadId);
+  const librarySheet = useLibrarySheet();
+  const [editedSchedule, setEditedSchedule] = useState<EditedSchedule | null>(null);
   const [briefSheetOpen, setBriefSheetOpen] = useState(false);
   const [briefSaving, setBriefSaving] = useState(false);
   const [previousBrief, setPreviousBrief] = useState<{ threadId: string; briefMd: string } | null>(
@@ -384,6 +402,8 @@ export function App() {
     mode: { open: modeSheetOpen, close: () => setModeSheetOpen(false) },
     access: { open: accessSheetOpen, close: () => setAccessSheetOpen(false) },
     ...teamsSheet.panels,
+    ...librarySheet.panels,
+    schedule: { open: editedSchedule !== null, close: () => setEditedSchedule(null) },
     brief: { open: briefSheetOpen, close: () => setBriefSheetOpen(false) },
     profiles: { open: profileSheetOpen, close: () => setProfileSheetOpen(false) },
     settings: { open: settingsOpen, close: () => setSettingsOpen(false) },
@@ -1087,6 +1107,7 @@ export function App() {
         setWorkItems(cached.workItems ?? []);
         setTeamQuestions(cached.teamQuestions ?? []);
         showChanges(cached.changeSets ?? []);
+        setExtras(extrasOf(cached.extras));
         setLatestSeq(cached.latestSeq);
         setServingOfflineCache(true);
         return true;
@@ -1114,6 +1135,7 @@ export function App() {
         setWorkItems(Array.isArray(data.workItems) ? data.workItems : []);
         setTeamQuestions(data.teamQuestions ?? []);
         showChanges(data.changeSets ?? []);
+        setExtras(extrasOf(data));
         setLatestSeq(data.latestSeq);
         showSetup(data.thread);
         setPlanWait(data.planWaiting ?? null);
@@ -1471,6 +1493,8 @@ export function App() {
             const ownNews = savingChoicesRef.current || untoldTeamRef.current?.threadId === thread.id;
             if (news && !ownNews) showSetup(thread);
             setActiveThread(thread);
+            const stored = p.library as ChosenView | undefined;
+            if (stored) setExtras((prev) => ({ ...prev, library: stored }));
           } else if (typeof p.title === 'string') {
             const title = p.title;
             setActiveThread((prev) => (prev ? { ...prev, title } : prev));
@@ -1510,6 +1534,21 @@ export function App() {
             })
             .catch(() => {
               // The line is right again when the conversation is loaded the next time.
+            });
+          break;
+        }
+
+        case 'workflow.updated':
+        case 'schedule.updated': {
+          const asked = (extrasAskRef.current += 1);
+          void api
+            .getExtras(ev.threadId)
+            .then((now) => {
+              const isNewest = extrasAskRef.current === asked;
+              if (isNewest && activeThreadIdRef.current === ev.threadId) setExtras(now);
+            })
+            .catch(() => {
+              // They are right again when the conversation is loaded the next time.
             });
           break;
         }
@@ -1651,6 +1690,7 @@ export function App() {
       setWorkItems([]);
       setTeamQuestions([]);
       showChanges([]);
+      setExtras(NO_EXTRAS);
       setLatestSeq(0);
       setCustomRelay([]);
       setPlanWait(null);
@@ -1726,6 +1766,7 @@ export function App() {
         workItems,
         teamQuestions,
         changeSets: changes.stored.map(forDevice),
+        extras,
         latestSeq,
       });
     // While agents write, the next change is never far away.
@@ -1750,6 +1791,7 @@ export function App() {
     workItems,
     teamQuestions,
     changes.stored,
+    extras,
     latestSeq,
   ]);
 
@@ -1909,6 +1951,22 @@ export function App() {
     allowed: canViewApp,
     shown: modeSheetOpen || teamsSheet.open || !activeThreadId,
     onToast: pushToast,
+  });
+  const library = useLibrary({
+    live: canUseLiveSession,
+    allowed: canViewApp,
+    shown: librarySheet.open || modeSheetOpen || !activeThreadId,
+    threadId: draftThreadId,
+    stored: draftThreadId ? extras.library : NO_EXTRAS.library,
+    onStored: (threadId, stored) => {
+      if (activeThreadIdRef.current === threadId) setExtras((prev) => ({ ...prev, library: stored }));
+    },
+    onToast: pushToast,
+  });
+  const schedules = useSchedules({
+    live: canUseLiveSession,
+    allowed: canViewApp,
+    shown: librarySheet.open || editedSchedule !== null || !activeThreadId,
   });
 
   // A team chosen on the start screen waits there no longer when another conversation is opened.
@@ -2174,6 +2232,7 @@ export function App() {
     setWorkItems([]);
     setTeamQuestions([]);
     showChanges([]);
+    setExtras(NO_EXTRAS);
     setLatestSeq(0);
   };
 
@@ -2192,7 +2251,7 @@ export function App() {
             relayConfig: customRelay,
           }),
       profileId,
-      ...(draftThreadId ? NEW_CONVERSATION : { ...newChoices, team: newTeam }),
+      ...(draftThreadId ? NEW_CONVERSATION : { ...newChoices, team: newTeam, ...library.forThread }),
     });
     setNewChoices({ ...NEW_CONVERSATION });
     setNewTeam(null);
@@ -2303,6 +2362,8 @@ export function App() {
     });
     if (activeThreadIdRef.current !== message.threadId) return;
     putIntoBox(message.content, run && choicesOfRun(run), loaded);
+    const texts = readExtras(run)?.texts ?? [];
+    library.putBack(texts.flatMap(({ kind, id }) => (kind === 'skill' && id ? [id] : [])));
   };
 
   /** Like `startInputFor`, with agents that cannot answer now but may be able to by then. */
@@ -2324,7 +2385,7 @@ export function App() {
     pictures: AttachmentInput[],
     waitsFor: WaitsFor
   ): Promise<boolean> => {
-    const message = { ...laterInputFor(text, pictures), waitsFor, agents: waitsFor === 'agents' ? limitedAgents : [] };
+    const message = { ...laterInputFor(text, pictures), ...library.forMessage, waitsFor, agents: waitsFor === 'agents' ? limitedAgents : [] };
     const typed = draft;
     try {
       // What was just switched off must be off before the message is left with what is allowed now.
@@ -2341,6 +2402,7 @@ export function App() {
       }
       const left = (await api.leaveForLater(threadId, { ...message, id: laterRef.current.id })).waiting;
       laterRef.current = { signature: '', id: '' };
+      library.sent();
       if (waitsFor === 'agents' && readDraft(threadId) === typed) {
         writeDraft(threadId, '');
         if (activeThreadIdRef.current === threadId) setDraft('');
@@ -2363,7 +2425,8 @@ export function App() {
       const { message } = await api.takeWaiting(activeThreadId, waiting.id);
       if (activeThreadIdRef.current !== activeThreadId) return;
       setWaiting(null);
-      then(() =>
+      then(() => {
+        library.putBack(message.skills ?? []);
         putIntoBox(
           message.content,
           {
@@ -2376,8 +2439,8 @@ export function App() {
             ...choices,
           },
           (message.attachments ?? []).map(toBoxFile)
-        )
-      );
+        );
+      });
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not change that. Try again.');
       if (err instanceof ApiClientError && err.status === 409) reloadThread();
@@ -2445,6 +2508,7 @@ export function App() {
           relayConfig: customRelay,
           ...newChoices,
           team: newTeam,
+          ...library.forThread,
         });
         targetThreadId = created.id;
         setNewChoices({ ...NEW_CONVERSATION });
@@ -2471,10 +2535,11 @@ export function App() {
         reloadThread();
         return false;
       }
-      const startInput = startInputFor(prompt, attachments);
+      const startInput = { ...startInputFor(prompt, attachments), ...library.forMessage };
+      const workflow = library.chosen.workflow;
 
       // The same message tried again keeps its key, so the Mac never answers it twice.
-      const signature = JSON.stringify([targetThreadId, startInput]);
+      const signature = JSON.stringify([targetThreadId, startInput, workflow?.item.id]);
       if (sentRef.current?.signature !== signature) {
         sentRef.current = {
           threadId: targetThreadId,
@@ -2485,7 +2550,18 @@ export function App() {
         };
       }
       const sent = sentRef.current;
-      const start = () => api.startRun(sent.threadId, startInput, sent.key);
+      const start = async () => {
+        if (!workflow) return api.startRun(sent.threadId, startInput, sent.key);
+        const { agents } = castNow(workflow, providers, usage);
+        await workflowsApi.begin(sent.threadId, {
+          id: sent.key,
+          workflowId: workflow.item.id,
+          question: prompt,
+          attachments,
+          agents,
+        });
+        return null;
+      };
       const res = await start().catch(async (err: unknown) => {
         if (!(err instanceof ApiClientError) || err.code !== 'NETWORK_ERROR') throw err;
         await new Promise((resolve) => window.setTimeout(resolve, 1000));
@@ -2494,6 +2570,9 @@ export function App() {
 
       sentRef.current = null;
       forgetSentText(sent);
+      library.sent();
+      // The parts of a workflow come by themselves, one after the other.
+      if (!res) return true;
       // The first events of a new conversation can be over before it is open.
       res.notices?.forEach((notice) => showNotice(notice));
       // The owner may be reading another conversation by now.
@@ -2509,10 +2588,13 @@ export function App() {
     } catch (err) {
       if (sentRef.current?.started) {
         sentRef.current = null;
+        library.sent();
         return true;
       }
       keepUnsentText(targetThreadId, text);
-      if (err instanceof ApiClientError && err.status === 404 && targetThreadId) {
+      if (err instanceof ApiClientError && err.problem) {
+        pushToast(err.message, { durationMs: 6000 });
+      } else if (err instanceof ApiClientError && err.status === 404 && targetThreadId) {
         handleThreadGone(targetThreadId);
       } else if (err instanceof ApiClientError && err.status === 409 && targetThreadId) {
         pushToast('An answer is already being written here. Send this when it is done.');
@@ -2888,6 +2970,36 @@ export function App() {
 
   const canDecideChanges = online && canUseLiveSession && !servingOfflineCache && !gone;
   const openSet = changes.sets.find((set) => set.id === changesOpen?.setId) ?? null;
+  /** Something from the library: a scheduled task is set up, everything else is for the message box. */
+  const startWith = (entry: LibraryEntry) => {
+    librarySheet.close();
+    if (entry.item.kind === 'schedule') {
+      setEditedSchedule({ entry });
+      return;
+    }
+    library.choose(entry);
+    setFocusCount((n) => n + 1);
+  };
+
+  const isOn = (wish: Wish): boolean =>
+    wish === 'web' ? choices.webAccess : wish === 'folder' && chosenProject !== null;
+  const switchOn = (wish: Wish) => {
+    if (wish === 'web') changeChoices({ webAccess: true });
+    else if (wish === 'folder') setAccessSheetOpen(true);
+    else librarySheet.show('connections');
+  };
+
+  const handleWorkflowAct = async (id: string, what: WorkflowAct) => {
+    try {
+      await workflowsApi.act(id, what);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not change that. Try again.', { durationMs: 6000 });
+    }
+  };
+
+  /** What stands behind the tab "Connections". */
+  const connections: ReactNode = null;
+
   const openChanges = (setId: string) => {
     const set = changes.sets.find((s) => s.id === setId);
     const only = set?.files.length === 1 && set.status === 'open' ? set.files[0]! : null;
@@ -2976,6 +3088,25 @@ export function App() {
         onDeleteThread={handleDeleteThreadWithUndo}
         onOpenFound={openFound}
         onOpenProfiles={() => setProfileSheetOpen(true)}
+        onOpenLibrary={library.entries.length > 0 ? () => librarySheet.show() : undefined}
+      />
+
+      {/* Stands before the message box, which may take the focus once the closing sheet has given it back. */}
+      <LibrarySheet
+        sheet={librarySheet}
+        library={library}
+        schedules={schedules.overview}
+        onUse={startWith}
+        onPutInBox={(text) => {
+          librarySheet.close();
+          keepUnsentText(draftThreadId, text);
+          setFocusCount((n) => n + 1);
+        }}
+        onTeams={() => {
+          librarySheet.close();
+          teamsSheet.show();
+        }}
+        connections={connections}
       />
 
       <div className="main-pane">
@@ -3070,6 +3201,21 @@ export function App() {
           access={access}
           onChooseTeam={toggleTeam}
           onOpenTeams={() => teamsSheet.show()}
+          entries={library.entries}
+          onUseEntry={startWith}
+          onOpenLibrary={() => librarySheet.show()}
+          onOtherWays={() => setModeSheetOpen(true)}
+          news={schedules.news}
+          onOpenNews={({ threadId, taskId }) => {
+            if (threadId) return navigateToThread(threadId);
+            const task = schedules.overview?.tasks.find(({ id }) => id === taskId);
+            if (task) setEditedSchedule({ task });
+          }}
+          onDismissNews={schedules.dismissNews}
+          workflows={extras.workflows}
+          task={extras.task}
+          onWorkflowAct={handleWorkflowAct}
+          onRepeat={(message) => setEditedSchedule({ question: message.content })}
           onApplyPreset={(nextIntent, nextAgents) => {
             if (teamNow) changeChoices({ team: null });
             agentSelectionLockedRef.current = true;
@@ -3187,6 +3333,21 @@ export function App() {
                 }
               />
             )}
+            {extras.task && !gone && (
+              <TaskLine
+                task={extras.task}
+                onChange={() => extras.task && setEditedSchedule({ task: extras.task })}
+              />
+            )}
+            <ChosenLine
+              chosen={library.chosen}
+              cast={library.chosen.workflow && castNow(library.chosen.workflow, providers, usage).cast}
+              has={isOn}
+              onSwitchOn={switchOn}
+              onAbout={librarySheet.showAbout}
+              onKeep={library.keep}
+              onTakeOff={library.takeOff}
+            />
             {teamNow && !activeRun && (
               <TeamNote
                 name={teamNow.name}
@@ -3235,6 +3396,8 @@ export function App() {
               onPutBackDone={() => setPutBack(null)}
               intent={intent}
               teamName={teamNow?.name}
+              question={library.question}
+              focusCount={focusCount}
               quality={quality}
               selectedAgents={nextAgents}
               providers={providers}
@@ -3255,7 +3418,7 @@ export function App() {
               onSend={handleSend}
               onSteer={handleSteer}
               agentsAtLimit={limitedAgents}
-              onSendLater={waiting ? undefined : handleSendLater}
+              onSendLater={waiting || library.chosen.workflow ? undefined : handleSendLater}
               onStopRun={() => void handleStopRun()}
               onReconnectProvider={handleReconnectProvider}
               onToast={pushToast}
@@ -3302,6 +3465,20 @@ export function App() {
               />
             )}
           </MyTeams>
+        }
+        library={
+          library.entries.length > 0 && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                setModeSheetOpen(false);
+                librarySheet.show();
+              }}
+            >
+              Library
+            </button>
+          )
         }
         saveTeam={
           intent !== 'auto' && !savedTeams.teams.some((team) => !isChanged(team, setup)) ? (
@@ -3358,6 +3535,21 @@ export function App() {
             durationMs: 8000,
           })
         }
+      />
+
+      <ScheduleSheet
+        open={editedSchedule !== null}
+        {...editedSchedule}
+        access={access}
+        providers={providers}
+        onOpenThread={(threadId) => {
+          setEditedSchedule(null);
+          librarySheet.close();
+          navigateToThread(threadId);
+        }}
+        onSaved={() => void schedules.refresh()}
+        onClose={() => setEditedSchedule(null)}
+        onToast={pushToast}
       />
 
       <AccessSheet
@@ -3443,6 +3635,14 @@ export function App() {
         onChangeAccessLimit={handleChangeAccessLimit}
         onReloadAccess={() => void refreshAccess()}
         onRefreshUsage={handleRefreshUsage}
+        onOpenConnections={
+          connections
+            ? () => {
+                setSettingsOpen(false);
+                librarySheet.show('connections');
+              }
+            : undefined
+        }
         themePref={themePref}
         onChangeTheme={setThemePref}
         onRefreshHealth={refreshHealth}

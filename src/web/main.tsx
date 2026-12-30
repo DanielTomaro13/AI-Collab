@@ -6,6 +6,9 @@ import './styles/find.css';
 import './styles/again.css';
 import './styles/teams.css';
 import './styles/changes.css';
+import './styles/library.css';
+import './styles/workflows.css';
+import './styles/schedules.css';
 import { App } from './App.js';
 import { BrokenApp, ErrorBoundary } from './components/ErrorBoundary.js';
 

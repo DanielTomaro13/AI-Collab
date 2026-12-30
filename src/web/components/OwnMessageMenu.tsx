@@ -15,6 +15,8 @@ interface OwnMessageMenuProps {
   busy: boolean;
   onChange: (message: MessageRecord, run: RunRecord | null) => void;
   onAsk: (runId: string, agentId: ProviderId, how: OtherAgents['how']) => void;
+  /** Makes a scheduled task of it. */
+  onRepeat?: (message: MessageRecord) => void;
   onToast: (msg: string) => void;
 }
 

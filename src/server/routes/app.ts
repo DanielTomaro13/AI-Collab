@@ -999,6 +999,13 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     return c.json({ thread, ...(chosen ? { library: viewChosen(chosen) } : {}) }, 201);
   });
 
+  /** What of the library, of workflows and of a scheduled task belongs to a conversation. */
+  const extrasOf = (id: string) => ({
+    library: viewChosen(readChosenTexts(repo.db, id)),
+    workflows: workflows.view(id),
+    task: schedules.ofThread(id),
+  });
+
   app.get('/api/threads/:id', authed, (c) => {
     const id = c.req.param('id');
     const thread = repo.getThread(id);
@@ -1029,10 +1036,17 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       latestSeq,
       planWaiting: engine.getPlanWaiting(id),
       waiting: waiting.view(id),
-      library: viewChosen(readChosenTexts(repo.db, id)),
-      workflows: workflows.view(id),
-      task: schedules.ofThread(id),
+      ...extrasOf(id),
     });
+  });
+
+  /** After `workflow.updated` and `schedule.updated`, without loading every message again. */
+  app.get('/api/threads/:id/extras', authed, (c) => {
+    const { id } = c.req.param();
+    if (!repo.getThread(id)) {
+      throw new AppError({ code: ERROR_CODES.NOT_FOUND, message: 'Thread not found', status: 404 });
+    }
+    return c.json(extrasOf(id));
   });
 
   app.patch('/api/threads/:id', authed, async (c) => {

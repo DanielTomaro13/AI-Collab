@@ -57,6 +57,28 @@ export interface ScheduleView {
   }[];
 }
 
+/** What came, or did not come, since the user was here. */
+export interface ScheduleNews {
+  taskId: string;
+  title: string;
+  threadId: string | null;
+  dueAt: number;
+  state: ScheduledRunState;
+  why: string | null;
+  /** One line can stand for several times that were missed. */
+  times: number;
+  finishedAt: number | null;
+}
+
+/** All tasks, for the list and the empty conversation. */
+export interface SchedulesOverview {
+  tasks: ScheduleView[];
+  usedToday: number;
+  perDay: number;
+  allPaused: boolean;
+  news: ScheduleNews[];
+}
+
 export const SCHEDULE_LIMITS = {
   on: 10,
   kept: 20,

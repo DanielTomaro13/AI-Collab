@@ -61,6 +61,8 @@ interface ThreadDrawerProps {
   /** Opens what was found, at the message if there is one. */
   onOpenFound: (threadId: string, hit: SearchHit | null, terms: string[]) => void;
   onOpenProfiles: () => void;
+  /** Absent while there is nothing in the library. */
+  onOpenLibrary?: () => void;
 }
 
 export function ThreadDrawer({
@@ -80,6 +82,7 @@ export function ThreadDrawer({
   onDeleteThread,
   onOpenFound,
   onOpenProfiles,
+  onOpenLibrary,
 }: ThreadDrawerProps) {
   const [filter, setFilter] = useState<'all' | 'active' | 'archived'>('all');
   const [query, setQuery] = useState('');
@@ -219,6 +222,18 @@ export function ThreadDrawer({
               <PlusIcon />
               New conversation
             </button>
+            {onOpenLibrary && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  onOpenLibrary();
+                  onClose();
+                }}
+              >
+                Library
+              </button>
+            )}
           </div>
 
           {projectProfiles.length > 0 && (

@@ -41,7 +41,10 @@ describe('what is not built yet', () => {
     const t = await bootEngine({ clock: { now: () => Date.now(), every: (ms) => (timers.push(ms), () => {}) } });
     const { id } = t.thread();
     const { body } = await t.api<Record<string, unknown>>(`/api/threads/${id}`);
-    expect(body).toMatchObject({ library: { role: null, skills: [] }, workflows: [], task: null });
+    const nothing = { library: { role: null, skills: [] }, workflows: [], task: null };
+    expect(body).toMatchObject(nothing);
+    expect(await t.api(`/api/threads/${id}/extras`)).toMatchObject({ status: 200, body: nothing });
+    expect((await t.api('/api/threads/none/extras')).status).toBe(404);
     expect(timers).toEqual([]);
     expect(t.server.library.list()).toEqual([]);
   });
@@ -136,8 +139,9 @@ describe('without a signed-in device', () => {
     });
     try {
       const { id } = server.repo.createThread();
-      for (const [method, body] of [['GET', undefined], ['PATCH', '{"role":"editor"}']] as const) {
-        const res = await fetch(`${server.baseUrl}/api/threads/${id}`, { method, body, headers: { 'Content-Type': 'application/json' } });
+      const asked = [['GET', '', undefined], ['GET', '/extras', undefined], ['PATCH', '', '{"role":"editor"}']] as const;
+      for (const [method, place, body] of asked) {
+        const res = await fetch(`${server.baseUrl}/api/threads/${id}${place}`, { method, body, headers: { 'Content-Type': 'application/json' } });
         expect(res.status, method).toBe(401);
       }
     } finally {

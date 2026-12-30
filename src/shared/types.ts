@@ -631,6 +631,9 @@ export interface ThreadSSEEvent {
     | 'team.converged'
     /** `{files}`: how many wait for the owner. The page then loads the sets; no text is in an event. */
     | 'changes.updated'
+    /** `{id, state}` and nothing: only a reason to load the conversation's workflows and task again. */
+    | 'workflow.updated'
+    | 'schedule.updated'
     | 'sync_required';
   payload: Record<string, unknown>;
   createdAt: number;

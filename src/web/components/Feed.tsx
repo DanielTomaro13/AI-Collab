@@ -13,11 +13,16 @@ import type {
 import type { AccessOverview } from '../../shared/access.js';
 import { readRunTeam, type SavedTeam } from '../../shared/saved-teams.js';
 import { endedEarly } from '../../shared/again.js';
+import type { LibraryEntry } from '../../shared/library.js';
+import { readExtras } from '../../shared/run-extras.js';
+import type { ScheduleNews, ScheduleView } from '../../shared/schedules.js';
+import type { WorkflowView } from '../../shared/workflows.js';
 import type { ChangeSet } from '../../shared/changes.js';
 import { isTextFile } from '../../shared/text-files.js';
 import type { TeamQuestion } from '../../shared/workload.js';
 import { readRunAccess } from '../lib/access.js';
 import type { OtherAgents } from '../lib/again.js';
+import type { WorkflowAct } from '../lib/api-workflows.js';
 import { isWaiting } from '../lib/changes.js';
 import type { DecisionProblem } from '../lib/decisions.js';
 import {
@@ -29,6 +34,7 @@ import {
   listAvailableAgents,
   readRunRouteDecision,
   selectDefaultAgentsFromHealth,
+  turnKeyOf,
   type ComposerIntent,
   type TurnGroup,
 } from '../lib/format.js';
@@ -42,7 +48,7 @@ import { CollaborateTurnView } from './CollaborateTurnView.js';
 import { CouncilTurnView } from './CouncilTurnView.js';
 import { BrokenConversation, BrokenTurn, ErrorBoundary } from './ErrorBoundary.js';
 import type { FullscreenContent } from './MarkdownView.js';
-import { MessageCard } from './MessageCard.js';
+import { MessageCard, RoleOfRun } from './MessageCard.js';
 import { MyTeams } from './MyTeams.js';
 import { OwnMessageMenu } from './OwnMessageMenu.js';
 import { ParallelTurnView } from './ParallelTurnView.js';
@@ -53,6 +59,10 @@ import { SentPictures } from './SentPictures.js';
 import { StandInLine } from './StandInLine.js';
 import { TryAgain } from './TryAgain.js';
 import { UnsentAnswers } from './UnsentAnswers.js';
+import { ReadyCards } from './library/ReadyCards.js';
+import { NewsCard } from './schedules/NewsCard.js';
+import { TaskHeading } from './schedules/TaskHeading.js';
+import { WorkflowTurnView } from './workflows/WorkflowTurnView.js';
 
 /** What the owner can do inside of one turn. */
 interface TurnActions extends ChangeCardActions {
@@ -73,6 +83,9 @@ interface TurnActions extends ChangeCardActions {
   onTryAgain: (runId: string) => Promise<void>;
   onChangeMessage: (message: MessageRecord, run: RunRecord | null) => void;
   onAskOther: (runId: string, agentId: ProviderId, how: OtherAgents['how']) => void;
+  /** Makes a scheduled task of a message. */
+  onRepeat?: (message: MessageRecord) => void;
+  onWorkflowAct: (id: string, what: WorkflowAct) => Promise<void>;
   onRetryMessage: (messageId: string, viaApi?: boolean) => void;
   onCancelAgent: (runId: string, agentId: ProviderId) => void;
   onToggleStar: (messageId: string, starred: boolean) => void;
@@ -108,6 +121,17 @@ interface FeedProps extends TurnActions {
   /** What the Room Brief says now. */
   briefMd?: string;
   onApplyPreset: (intent: ComposerIntent, agents: ProviderId[], samplePrompt?: string) => void;
+  /** What is in the library. While it is empty the conversation begins as it always did. */
+  entries: LibraryEntry[];
+  onUseEntry: (entry: LibraryEntry) => void;
+  onOpenLibrary: () => void;
+  onOtherWays: () => void;
+  news: ScheduleNews[];
+  onOpenNews: (news: ScheduleNews) => void;
+  onDismissNews: () => void;
+  workflows: WorkflowView[];
+  /** The scheduled task whose results come here. */
+  task: ScheduleView | null;
 }
 
 const PRESETS: ReadonlyArray<{ intent: ComposerIntent; title: string; text: string }> = [
@@ -147,6 +171,8 @@ interface TurnBlockProps extends TurnActions {
   teamQuestions?: TeamQuestion[];
   /** The changes of this run. */
   changeSets?: ChangeSet[];
+  workflow: WorkflowView | null;
+  task: ScheduleView | null;
   changesOnline: boolean;
   providers: ProviderHealth[];
   access: AccessOverview | null;
@@ -158,6 +184,9 @@ interface TurnBlockProps extends TurnActions {
   busy: boolean;
 }
 
+const roleOf = (run: RunRecord | null | undefined): string | null =>
+  readExtras(run)?.texts?.find((text) => text.kind === 'role')?.name ?? null;
+
 /** One question with everything that was answered to it. */
 const TurnBlock = memo(function TurnBlock({
   turn,
@@ -165,6 +194,8 @@ const TurnBlock = memo(function TurnBlock({
   workItems,
   teamQuestions,
   changeSets,
+  workflow,
+  task,
   changesOnline,
   providers,
   access,
@@ -189,6 +220,8 @@ const TurnBlock = memo(function TurnBlock({
   onTryAgain,
   onChangeMessage,
   onAskOther,
+  onRepeat,
+  onWorkflowAct,
   onRetryMessage,
   onCancelAgent,
   onToggleStar,
@@ -201,49 +234,55 @@ const TurnBlock = memo(function TurnBlock({
 }: TurnBlockProps) {
   const sentPictures = pictures?.filter((sent) => !isTextFile(sent)) ?? [];
   const sentFiles = pictures?.filter(isTextFile) ?? [];
+  const taskId = readExtras(turn.run)?.partOf?.task?.id;
+  // A workflow is stopped and tried again as a whole, by the buttons of its own block.
+  const singleRun = turn.workflow ? null : turn.run;
   return (
     <section className="turn-block" data-turn-id={turn.run?.id}>
-      {turn.promptMessage && (
+      {turn.run && taskId ? (
+        <TaskHeading run={turn.run} task={task?.id === taskId ? task : null} />
+      ) : turn.promptMessage && (
         <div className="user-bubble-wrap">
           <OwnMessageMenu
             message={turn.promptMessage}
-            run={turn.run ?? null}
+            run={singleRun ?? null}
             answers={turn.messages}
             providers={providers}
             busy={busy}
             onChange={onChangeMessage}
             onAsk={onAskOther}
+            onRepeat={onRepeat}
             onToast={onToast}
           />
           <div className="user-bubble" data-message-id={turn.promptMessage.id}>
             {sentPictures.length > 0 && <SentPictures pictures={sentPictures} onExpand={onExpand} />}
             {sentFiles.length > 0 && <SentFiles files={sentFiles} onExpand={onExpand} />}
             <div>{turn.promptMessage.content}</div>
-            {turn.run && (
+            {singleRun && (
               <div className="user-bubble-meta">
-                {readRunTeam(turn.run) && (
+                {readRunTeam(singleRun) && (
                   <>
-                    <span>{readRunTeam(turn.run)?.name}</span>
+                    <span>{readRunTeam(singleRun)?.name}</span>
                     <span>·</span>
                   </>
                 )}
                 <span>
-                  {readRunRouteDecision(turn.run)?.policy === 'auto'
+                  {readRunRouteDecision(singleRun)?.policy === 'auto'
                     ? 'Auto'
-                    : MODE_LABELS[turn.run.mode].label}
+                    : MODE_LABELS[singleRun.mode].label}
                 </span>
                 <span>·</span>
-                <span>{turn.run.quality === 'deep' ? 'Deep' : 'Fast'}</span>
+                <span>{singleRun.quality === 'deep' ? 'Deep' : 'Fast'}</span>
                 <span>·</span>
                 <span>
-                  {(turn.run.selectedAgents ?? [])
+                  {(singleRun.selectedAgents ?? [])
                     .map((a) => AGENT_META[a]?.name ?? a)
                     .join(', ')}
                 </span>
-                {readRunAccess(turn.run) && (
+                {readRunAccess(singleRun) && (
                   <>
                     <span>·</span>
-                    <span>{readRunAccess(turn.run)}</span>
+                    <span>{readRunAccess(singleRun)}</span>
                   </>
                 )}
               </div>
@@ -259,10 +298,22 @@ const TurnBlock = memo(function TurnBlock({
         </div>
       ))}
 
-      {turn.run && <StandInLine run={turn.run} />}
-      {turn.run && <UnsentAnswers run={turn.run} onSendNote={onSendNote} onPutInBox={onPutInBox} />}
+      {singleRun && <StandInLine run={singleRun} />}
+      {singleRun && <UnsentAnswers run={singleRun} onSendNote={onSendNote} onPutInBox={onPutInBox} />}
 
-      {turn.run?.mode === 'collaborate' ? (
+      {turn.workflow ? (
+        <WorkflowTurnView
+          view={workflow}
+          question={turn.promptMessage}
+          runs={turn.workflow.runs}
+          messages={turn.messages}
+          providers={providers}
+          onAct={onWorkflowAct}
+          onExpand={onExpand}
+          onToggleStar={onToggleStar}
+          onToast={onToast}
+        />
+      ) : turn.run?.mode === 'collaborate' ? (
         <CollaborateTurnView
           run={turn.run}
           rounds={turn.rounds}
@@ -354,8 +405,8 @@ const TurnBlock = memo(function TurnBlock({
         </ErrorBoundary>
       ))}
 
-      {turn.run && turn.run.mode !== 'parallel' && escalateAvailable && endedEarly(turn.run.status) && (
-        <TryAgain run={turn.run} messages={turn.messages} access={access} onTryAgain={onTryAgain} />
+      {singleRun && singleRun.mode !== 'parallel' && escalateAvailable && endedEarly(singleRun.status) && (
+        <TryAgain run={singleRun} messages={turn.messages} access={access} onTryAgain={onTryAgain} />
       )}
     </section>
   );
@@ -380,6 +431,7 @@ function useTurns(
         old &&
         old.run === turn.run &&
         old.promptMessage === turn.promptMessage &&
+        sameItems(old.workflow?.runs ?? [], turn.workflow?.runs ?? []) &&
         sameItems(old.rounds, turn.rounds) &&
         sameItems(old.messages, turn.messages) &&
         sameItems(old.interjections, turn.interjections);
@@ -416,6 +468,15 @@ const FeedView = memo(function FeedView({
   found = null,
   briefMd,
   onApplyPreset,
+  entries,
+  onUseEntry,
+  onOpenLibrary,
+  onOtherWays,
+  news,
+  onOpenNews,
+  onDismissNews,
+  workflows,
+  task,
   ...actions
 }: FeedProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -457,14 +518,18 @@ const FeedView = memo(function FeedView({
   }, [pictures]);
 
   const changesOf = useMemo(() => {
-    const byRun = new Map<string, ChangeSet[]>();
+    const byTurn = new Map<string, ChangeSet[]>();
+    const turnOf = new Map(runs.map((run) => [run.id, turnKeyOf(run)]));
     // What still waits comes last, next to the message box.
     const inOrder = [...(changeSets ?? [])].sort(
       (a, b) => Number(a.status === 'open') - Number(b.status === 'open') || a.number - b.number,
     );
-    for (const set of inOrder) byRun.set(set.runId, [...(byRun.get(set.runId) ?? []), set]);
-    return byRun;
-  }, [changeSets]);
+    for (const set of inOrder) {
+      const key = turnOf.get(set.runId) ?? set.runId;
+      byTurn.set(key, [...(byTurn.get(key) ?? []), set]);
+    }
+    return byTurn;
+  }, [changeSets, runs]);
 
   const healthMap = useMemo(
     () => new Map(providers.map((p) => [p.provider, p])),
@@ -686,7 +751,7 @@ const FeedView = memo(function FeedView({
   // The card with changed files comes after everything else in an answer, where it is easy to miss.
   const filesToLookAt = working || !changesOnline
     ? 0
-    : (changesOf.get(latestRunId ?? '') ?? []).reduce(
+    : (changesOf.get(latestRun ? turnKeyOf(latestRun) : '') ?? []).reduce(
         (n, set) => n + (set.status === 'open' ? set.files.filter(isWaiting).length : 0),
         0,
       );
@@ -735,15 +800,23 @@ const FeedView = memo(function FeedView({
           </section>
         ) : empty ? (
           <section className="empty-state">
-            <img
-              src="/icons/icon.svg"
-              alt="AI-Collab"
-              className="empty-state-logo"
-              width={64}
-              height={64}
-            />
+            {news.length > 0 ? (
+              <NewsCard news={news} onOpen={onOpenNews} onDismiss={onDismissNews} />
+            ) : (
+              <img
+                src="/icons/icon.svg"
+                alt="AI-Collab"
+                className="empty-state-logo"
+                width={64}
+                height={64}
+              />
+            )}
             <h2>Just ask</h2>
-            <p>Auto picks the best agent for your question, or puts the whole team on it.</p>
+            <p>
+              {entries.length > 0
+                ? 'Type below, or start with something that is ready to go.'
+                : 'Auto picks the best agent for your question, or puts the whole team on it.'}
+            </p>
 
             <div className="readiness-strip" role="group" aria-label="Your agents">
               {agents.map((id) => {
@@ -759,6 +832,15 @@ const FeedView = memo(function FeedView({
               })}
             </div>
 
+            {entries.length > 0 && (
+              <ReadyCards
+                entries={entries}
+                onUse={onUseEntry}
+                onSeeAll={onOpenLibrary}
+                onOtherWays={onOtherWays}
+              />
+            )}
+
             <MyTeams
               teams={teams}
               chosenId={chosenTeamId}
@@ -768,19 +850,21 @@ const FeedView = memo(function FeedView({
               onOpenAll={onOpenTeams}
             />
 
-            <div className="preset-grid">
-              {PRESETS.map(({ intent, title, text }) => (
-                <button
-                  key={intent}
-                  type="button"
-                  className="preset-card"
-                  onClick={() => onApplyPreset(intent, defaultAgents)}
-                >
-                  <span className="preset-card-title">{title}</span>
-                  <span className="preset-card-sub">{text}</span>
-                </button>
-              ))}
-            </div>
+            {entries.length === 0 && (
+              <div className="preset-grid">
+                {PRESETS.map(({ intent, title, text }) => (
+                  <button
+                    key={intent}
+                    type="button"
+                    className="preset-card"
+                    onClick={() => onApplyPreset(intent, defaultAgents)}
+                  >
+                    <span className="preset-card-title">{title}</span>
+                    <span className="preset-card-sub">{text}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </section>
         ) : (
           turns.map((turn) => (
@@ -789,22 +873,26 @@ const FeedView = memo(function FeedView({
               fallback={<BrokenTurn question={turn.promptMessage?.content} />}
               drawn={turn}
             >
-              <TurnBlock
-                turn={turn}
-                pictures={picturesOf.get(turn.promptMessage?.id ?? '')}
-                workItems={workItems}
-                teamQuestions={teamQuestions}
-                changeSets={changesOf.get(turn.run?.id ?? '')}
-                changesOnline={changesOnline}
-                providers={providers}
-                access={access}
-                planWait={planWait && planWait.runId === turn.run?.id ? planWait : null}
-                briefMd={briefMd}
-                escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}
-                escalateAvailable={!hasActiveRun && turn.run?.id === latestRunId}
-                busy={hasActiveRun}
-                {...actions}
-              />
+              <RoleOfRun.Provider value={roleOf(turn.run)}>
+                <TurnBlock
+                  turn={turn}
+                  pictures={picturesOf.get(turn.promptMessage?.id ?? '')}
+                  workItems={workItems}
+                  teamQuestions={teamQuestions}
+                  changeSets={changesOf.get(turn.key)}
+                  workflow={workflows.find(({ id }) => id === turn.workflow?.id) ?? null}
+                  task={task}
+                  changesOnline={changesOnline}
+                  providers={providers}
+                  access={access}
+                  planWait={planWait && planWait.runId === turn.run?.id ? planWait : null}
+                  briefMd={briefMd}
+                  escalating={Boolean(turn.run) && escalatingRunId === turn.run?.id}
+                  escalateAvailable={!hasActiveRun && turn.run?.id === latestRunId}
+                  busy={hasActiveRun}
+                  {...actions}
+                />
+              </RoleOfRun.Provider>
             </ErrorBoundary>
           ))
         )}

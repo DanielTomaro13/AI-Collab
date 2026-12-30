@@ -10,6 +10,7 @@ import type {
 import type { ChangeSet } from '../../shared/changes.js';
 import type { SavedTeam } from '../../shared/saved-teams.js';
 import type { TeamQuestion } from '../../shared/workload.js';
+import type { ConversationExtras } from './conversation-extras.js';
 
 const CACHE_DB_NAME = 'ai-collab-cache';
 const CACHE_DB_VERSION = 1;
@@ -34,6 +35,7 @@ export interface CachedThreadSnapshot {
   teamQuestions?: TeamQuestion[];
   /** Only what their cards show, see `forDevice`. */
   changeSets?: ChangeSet[];
+  extras?: ConversationExtras;
   latestSeq: number;
   cachedAt: number;
 }

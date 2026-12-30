@@ -63,6 +63,8 @@ interface SettingsSheetProps {
   onChangeAccessLimit?: (provider: ProviderId, patch: AccessLimitPatch) => Promise<void>;
   onReloadAccess?: () => void;
   onRefreshUsage?: () => Promise<void>;
+  /** Absent while there is nothing to connect. */
+  onOpenConnections?: () => void;
   onChangeTheme: (pref: ThemePref) => void;
   /** Resolves to whether the Mac answered. */
   onRefreshHealth: () => Promise<boolean>;
@@ -112,6 +114,7 @@ export function SettingsSheet({
   onChangeAccessLimit = async () => {},
   onReloadAccess = () => {},
   onRefreshUsage = async () => {},
+  onOpenConnections,
   onChangeTheme,
   onRefreshHealth,
   onReconnectProvider,
@@ -287,6 +290,17 @@ export function SettingsSheet({
                 ))}
               </div>
             </div>
+
+            {onOpenConnections && (
+              <div className="settings-card">
+                <div className="settings-row">
+                  <div className="option-card-title">Connections</div>
+                  <button type="button" className="btn-secondary" onClick={onOpenConnections}>
+                    Open
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Web Push */}
             <div className="settings-card">
