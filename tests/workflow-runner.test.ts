@@ -142,6 +142,23 @@ describe('when an agent does not answer', () => {
     expect(t.asked().at(-1)).toMatchObject({ step: 'WEIGH', reads: ['OUT_AGAINST_antigravity', 'OUT_FOR_claude'] });
   });
 
+  it('a text by a stand-in is checked by somebody else and finished by its writer', async () => {
+    const t = await bootWorkflows();
+    t.h.fail = (call) => t.isStep(call, 'WRITE') && call.agent === 'claude';
+    const { id } = t.thread();
+    t.workflows.begin('w', id, planOf(WRITE));
+    const { steps } = await t.until(id, 'done');
+    const [write, check, finish] = steps.map(({ seats }) => seats[0]!);
+    expect(write).toMatchObject({ agent: 'grok', insteadOf: 'claude' });
+    expect(check!.agent).toBe('antigravity');
+    expect(finish!.agent).toBe('grok');
+    expect(finish).not.toHaveProperty('insteadOf');
+
+    t.h.fail = () => false;
+    t.workflows.act('w', { do: 'from', part: 1 });
+    expect((await t.until(id, 'done')).steps.map(({ seats }) => seats[0]!.agent)).toEqual(['claude', 'antigravity', 'claude']);
+  });
+
   it('counts an empty answer as none', async () => {
     const t = await bootWorkflows();
     const script = t.h.script;
@@ -368,6 +385,30 @@ describe('what the user does meanwhile', () => {
     await askOne(t, id, 'ASIDE');
     expect(t.asked().at(-1)!.reads).toEqual(['ASIDE', 'OUT2_FINISH_claude']);
     expect(t.questions(id)).toBe(1);
+  });
+
+  it('again, and stopped on the way: the finished text from before is still there, and later questions read it', async () => {
+    const t = await bootWorkflows();
+    const { id } = t.thread();
+    t.workflows.begin('w', id, planOf(WRITE));
+    const { resultRunId, ...first } = await t.until(id, 'done');
+    expect(first).not.toHaveProperty('earlier');
+
+    const finish = t.hold('FINISH');
+    expect(t.workflows.act('w', { do: 'from', part: 2 }).earlier).toEqual([{ agent: 'claude', runId: resultRunId }]);
+    await t.waitFor(() => finish.isHeld, 'the last step');
+    expect(t.workflows.act('w', { do: 'stop' })).toMatchObject({ resultRunId: null, earlier: [{ runId: resultRunId }] });
+    await t.waitFor(() => !t.server.repo.getActiveRun(id), 'the end of the answer');
+    await askOne(t, id, 'ASIDE');
+    expect(t.asked().at(-1)!.reads).toEqual(['ASIDE', 'OUT_FINISH_claude']);
+    const text = await (await fetch(`${t.server.baseUrl}/api/threads/${id}/export`)).text();
+    expect(text).toMatch(/### Answer · Claude[^#]*OUT_FINISH_claude/);
+
+    finish.go();
+    t.workflows.act('w', { do: 'from', part: 3 });
+    const again = await t.until(id, 'done');
+    expect(again.resultRunId).not.toBe(resultRunId);
+    expect(again.earlier).toEqual([{ agent: 'claude', runId: resultRunId }]);
   });
 
   it('a question in between is waited for and not read', async () => {
