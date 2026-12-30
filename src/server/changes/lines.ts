@@ -278,6 +278,9 @@ export const hasHidden = (text: string): boolean => HIDDEN.test(text);
 const writtenOut = (char: string): string =>
   `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`;
 
+/** With a mark such as `[U+202E]` in the place of each of these characters. */
+export const showHidden = (text: string): string => text.replace(HIDDEN_ALL, writtenOut);
+
 /** The lines of the new text that are not in the old one at the same place. */
 export function newLines(before: string | null, after: string): string[] {
   const lines = splitLines(after);
@@ -358,7 +361,7 @@ export const rowsOf: RowsOf = (before, after, from, count) => {
   const rows = allRows(before, after, TOGETHER);
   return {
     rows: rows.slice(from, from + count).map(({ kind, line, text, note, count: skipped }) => {
-      const written = text.replace(HIDDEN_ALL, writtenOut);
+      const written = showHidden(text);
       return {
         kind,
         line,
