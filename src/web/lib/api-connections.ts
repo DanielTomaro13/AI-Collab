@@ -60,7 +60,7 @@ export const connectionsApi = {
 
   /** The owner has looked what became of a step that may have been done. A scheduled task may do the same again. */
   async looked(id: string): Promise<void> {
-    await apiFetch(`${callAt(id)}/looked`, { method: 'POST' });
+    await apiFetch(`${callAt(id)}/looked`, { method: 'POST', body: '{}' });
   },
 
   /** From then on this device may say yes. `code` are the six digits on the Mac. */

@@ -286,7 +286,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
         <TaskYesStep
           title={draft.title.trim()}
           yes={asking.yes}
-          label={`Yes, ${lowerFirst(asking.going === 'on' ? goLabel : tryLabel)}`}
+          label={`Yes, ${lowerFirst(asking.going !== 'on' ? tryLabel : goLabel === 'Save' ? 'Save it' : goLabel)}`}
           isTry={asking.going === 'try' && state !== 'on'}
           problem={asking.problem}
           saving={saving}

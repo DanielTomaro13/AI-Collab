@@ -429,7 +429,8 @@ describe('a task with a connection elsewhere', () => {
     };
     const whole = (more: Partial<ToolCallDetail> = {}): ToolCallDetail => ({ ...call, args: [], result: null, resultChars: null, ...more });
     const load = vi.spyOn(connectionsApi, 'call').mockResolvedValueOnce(whole());
-    const looked = vi.spyOn(connectionsApi, 'looked').mockRejectedValueOnce(new Error('no')).mockResolvedValue();
+    const sent = vi.fn(async (_path: string, _init: RequestInit) => Response.json({ ok: true })).mockRejectedValueOnce(new Error('no'));
+    vi.stubGlobal('fetch', sent);
     await draw(createElement(UsedCalls, { calls: [call], unknown: [] }));
     const details = host.querySelector('details')!;
     await act(async () => {
@@ -441,7 +442,10 @@ describe('a task with a connection elsewhere', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('That did not work. Try again.');
     load.mockResolvedValue(whole({ holdsTask: undefined }));
     await tap('I have looked. It may do it again');
-    expect(looked).toHaveBeenLastCalledWith('c1');
+    const [path, init] = sent.mock.lastCall!;
+    expect([path, init.method]).toEqual(['/api/tool-calls/c1/looked', 'POST']);
+    // The server takes no change without it.
+    expect(new Headers(init.headers).get('content-type')).toBe('application/json');
     expect(() => button('I have looked. It may do it again')).toThrow();
   });
 });
