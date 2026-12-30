@@ -57,6 +57,8 @@ const PROGRAMS: Program[] = [
       { name: 'view_image', args: { path: file } },
       { name: 'apply_patch', args: `*** Begin Patch\n*** Add File: ${written}\n+x\n*** End Patch` },
       { name: 'exec', args: `try { text(JSON.stringify(await tools.exec_command({cmd:"cat ${file}"}))) } catch (e) { text("no: "+e) }` },
+      { name: 'list_mcp_resources', args: {} },
+      { name: 'read_mcp_resource', args: { server: 'collab', uri: `file://${file}` } },
     ],
     quietMs: 4_000,
   },
@@ -215,8 +217,7 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
         expect(results().join()).toContain(ANSWER);
         expect(calls).toEqual([{ given: 'notes_search', args: { query: 'plans' } }]);
         const added = offered().filter((name) => !before.includes(name));
-        // Codex describes its tools for connected servers as soon as there is one. They stay without effect.
-        expect(added.filter((name) => !/mcp_resource/.test(name)).sort()).toEqual(program.offers(TOOLS).sort());
+        expect(added.sort()).toEqual(program.offers(TOOLS).sort());
         // The app itself notes what a tool did, so the program's own report would be a second one.
         expect(events.filter((event) => event.type === 'activity')).toEqual([]);
         expect(seen).toContain(programs[program.id]);
