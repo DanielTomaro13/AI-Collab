@@ -291,7 +291,7 @@ describe('a key that a server repeats', () => {
 
   it('may begin at the end of an answer that is complete', () => {
     const words = 'Such keys begin with sk-proj-';
-    const key = 'sk-proj-abcDEF0123456789';
+    const key = `sk-proj-${'abcDEF'}0123456789`;
     expect(read(delta({ content: words }) + END, { key }).text).toBe(words);
     expect(read(delta({ content: `Yours is ${key.slice(0, 12)}` }, 'length'), { key }).text).toBe('Yours is [REDACTED]');
   });

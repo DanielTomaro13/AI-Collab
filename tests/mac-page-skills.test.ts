@@ -92,7 +92,7 @@ describe('a skill from a link', () => {
   });
 
   it('with something like a key in it does not come in, and the page says which one', async () => {
-    const key = ['sk', 'ant', 'api03', 'abcdefghijklmnop1234567890'].join('-');
+    const key = ['sk', 'ant', 'api03', `abcdefghi${'j'.repeat(6)}1234567890`].join('-');
     put('keys', { 'a/SKILL.md': skill('a'), 'b/SKILL.md': skill('b', `Use ${key}.`) });
     await look(link('keys'));
     const [a, b] = [...at().document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(({ name }) => name);

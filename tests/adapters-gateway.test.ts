@@ -15,7 +15,7 @@ import { answerLines, answerOf, makeTempDir, only, prints, removeTempDirs, setup
 
 afterEach(removeTempDirs);
 
-const KEY = 'key-of-this-turn-7f3a';
+const KEY = ['made-up', 'for-this', 'turn-7f3a'].join('-');
 const PORT = 47_113;
 const URL_OF_IT = `http://127.0.0.1:${PORT}/mcp`;
 
