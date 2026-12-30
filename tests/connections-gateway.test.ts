@@ -142,6 +142,22 @@ describe('what the gateway answers', () => {
     expect([gateway.heldMs(), gateway.ownerMs()]).toEqual([held, owner]);
   });
 
+  it('counts the time as it went, also when the time of day is set meanwhile', async () => {
+    const gateway = await openTurn(async (_given, _args, watch) => {
+      const decided = watch.ownerWaits();
+      const real = Date.now;
+      vi.spyOn(Date, 'now').mockImplementation(() => real.call(Date) + 3_600_000);
+      await pause(50);
+      decided();
+      return { text: '', isError: false };
+    });
+    await send(gateway, callOf('notes_search')).finally(() => vi.restoreAllMocks());
+    for (const ms of [gateway.heldMs(), gateway.ownerMs()]) {
+      expect(ms).toBeGreaterThanOrEqual(45);
+      expect(ms).toBeLessThan(10_000);
+    }
+  });
+
   it('refuses values that could be read in two ways, as an answer for the agent', async () => {
     const call = vi.fn(async (): Promise<ToolAnswer> => ({ text: '', isError: false }));
     const gateway = await openTurn(call);
