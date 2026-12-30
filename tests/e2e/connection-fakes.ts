@@ -5,11 +5,13 @@ import type {
   ConnectionsOverview,
   ConnectionView,
   LowerBody,
+  OwnerProof,
   ToolCallDetail,
   ToolCallView,
   ToolView,
 } from '../../src/shared/connections.js';
 import type { MessageRecord } from '../../src/shared/types.js';
+import { newDevice, type Device } from '../yes-device.js';
 import { RUN_ID, THREAD_ID, emit, fakeMessage, fakeRun, fakeThread, type FakeConversation } from './fakes.js';
 
 const PLAN_TEXT = `# Plan for the heating
@@ -250,7 +252,11 @@ export interface VirtualKey {
 }
 
 /** The part of a phone that asks for a face. The app has to be open at `localhost`. */
-export async function addVirtualKey(page: Page): Promise<VirtualKey> {
+export function addVirtualKey(page: Page): Promise<VirtualKey> {
+  return page.context().browser()?.browserType().name() === 'chromium' ? addToChromium(page) : addToPage(page);
+}
+
+async function addToChromium(page: Page): Promise<VirtualKey> {
   const cdp: CDPSession = await page.context().newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
@@ -271,5 +277,44 @@ export async function addVirtualKey(page: Page): Promise<VirtualKey> {
       const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId });
       return credentials.map(({ credentialId }) => credentialId);
     },
+  };
+}
+
+/** The other engines have no such part for tests, so the page gets one that signs with a key of this test. */
+async function addToPage(page: Page): Promise<VirtualKey> {
+  let isOwner = true;
+  let device: Device | null = null;
+  await page.exposeFunction('makeTestKey', () => {
+    if (isOwner) device = newDevice(new URL(page.url()).origin);
+    return isOwner ? device!.key : null;
+  });
+  await page.exposeFunction('signForTest', (challenge: string) => (isOwner && device ? device.says(challenge) : null));
+  await page.addInitScript(() => {
+    const { makeTestKey, signForTest } = window as unknown as {
+      makeTestKey: () => Promise<Device['key'] | null>;
+      signForTest: (challenge: string) => Promise<OwnerProof | null>;
+    };
+    const bytes = (text: string) => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (letter) => letter.charCodeAt(0)).buffer;
+    const inWords = (data: Uint8Array) => btoa(String.fromCharCode(...data)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+    const orRefuse = <T,>(value: T | null): T => {
+      if (value === null) throw new DOMException('The owner turned away.', 'NotAllowedError');
+      return value;
+    };
+    const credentials = {
+      create: async () => {
+        const { credentialId, spki, alg } = orRefuse(await makeTestKey());
+        return { rawId: bytes(credentialId), response: { getPublicKey: () => bytes(spki), getPublicKeyAlgorithm: () => alg } };
+      },
+      get: async ({ publicKey }: { publicKey: { challenge: Uint8Array } }) => {
+        const { clientData, authData, signature } = orRefuse(await signForTest(inWords(publicKey.challenge)));
+        return { response: { clientDataJSON: bytes(clientData), authenticatorData: bytes(authData), signature: bytes(signature) } };
+      },
+    };
+    Object.defineProperty(navigator, 'credentials', { get: () => credentials });
+    if (!('PublicKeyCredential' in window)) Object.assign(window, { PublicKeyCredential: class {} });
+  });
+  return {
+    confirm: async (yes) => void (isOwner = yes),
+    ids: async () => (device ? [device.key.credentialId] : []),
   };
 }

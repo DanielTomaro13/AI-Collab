@@ -3,7 +3,7 @@ import { toolKey } from '../src/server/connections/store.js';
 import { ServiceError, type CallRow, type ConnectionRecord, type JsonObject, type RawTool } from '../src/server/connections/types.js';
 import { MAX_ACTIVITY_PER_MESSAGE } from '../src/shared/access.js';
 import { TOOL_LIMITS, type AskedBecause, type CallReason, type ToolRule } from '../src/shared/connections.js';
-import { callsIn, type CallsWorld } from './calls-harness.js';
+import { callsIn, type CallsWorld, type OneTurn } from './calls-harness.js';
 import { connect, CREATE, openWorld, SEARCH, type ConnectionsWorld } from './connections-harness.js';
 
 let w: ConnectionsWorld;
@@ -176,6 +176,25 @@ describe('when the owner is asked', () => {
     expect(w.store.onIn(thread)[mail.id]).toHaveLength(1);
     // In another run nothing was read yet.
     await goesOut('notes_search', { query: 'f' }, t.turn({ runId: 'run-2' }));
+  });
+
+  it('mixed: not after a service that could not be reached, because nothing came back', async () => {
+    use(FREE);
+    use(FREE, { name: 'Mail', url: 'https://mail.example.net/mcp' });
+    const fails = async (kind: 'away' | 'lost', turn: OneTurn) => {
+      t.service.onCall = () => {
+        throw new ServiceError(kind, 'No');
+      };
+      await turn.call('mail_search', { query: 'a' }).answer;
+      expect(last()).toMatchObject({ connectionName: 'Mail', state: 'failed', reason: kind, sentAt: expect.any(Number) });
+      t.service.onCall = () => {};
+    };
+    const [one, other] = [t.turn(), t.turn({ runId: 'run-2' })];
+    await fails('away', one);
+    await goesOut('notes_search', { query: 'a' }, one);
+    // Here nobody knows how far it got.
+    await fails('lost', other);
+    await asked('notes_search', { query: 'b' }, 'mixed', other);
   });
 
   it.each([

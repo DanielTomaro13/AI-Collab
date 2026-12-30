@@ -6,15 +6,13 @@ import {
 } from '../../shared/connections.js';
 import { AppError, ERROR_CODES, type ErrorCode } from '../../shared/errors.js';
 import { PROVIDER_IDS, type ProviderId } from '../../shared/types.js';
-import { addressesElsewhere, shownAddresses } from '../connections/addresses.js';
 import { ceilingDigest } from '../connections/digest.js';
 import { plainName } from '../connections/results.js';
-import { runFactsOf } from '../connections/run-facts.js';
 import { ConnectionStore, isOpen, toolKey } from '../connections/store.js';
 import { Widen } from '../connections/store-widen.js';
 import { oneLine } from '../connections/tools.js';
 import type { CallRow, ConnectionRecord, YesKey } from '../connections/types.js';
-import { isTooMany, mostTools, viewCall, viewCallWhole, viewConnection, type CallViews } from '../connections/view.js';
+import { factsOfCalls, isTooMany, mostTools, viewCall, viewCallWhole, viewConnection, type CallViews } from '../connections/view.js';
 import { redactSecrets } from '../hooks/secret-guard.js';
 import type { AuthContext } from '../security/auth.js';
 import { challengeFor, checkProof, isUsableKey, originsOf, ProofSchema, Signed, takeDeviceCode } from '../security/owner-yes.js';
@@ -119,7 +117,6 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
   const store = new ConnectionStore(repo.db);
   const widen = new Widen(repo.db);
   const permissions = new Permissions();
-  const runs = runFactsOf(repo.db);
 
   /** The key of the device that asks, as long as the app is still open at the address for which it was made. */
   function keyOf(auth: AuthContext): { sessionId: string; key: YesKey; origins: string[] } | null {
@@ -221,18 +218,12 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
   });
 
   const viewsFor = (auth: AuthContext, threadId: string): CallViews => ({
-    among: store.callsOf(threadId),
-    webIn: (messageId) => (repo.getMessage(messageId)?.activity ?? []).filter(({ kind, outcome }) => kind === 'web_search' && outcome === 'used').length,
+    ...factsOfCalls(threadId, repo, store),
     challengesOf({ id, digest }: CallRow) {
       const challenge = (answer: 'once' | 'always') => challengeOf(auth, { do: 'answer', call: id, digest, answer });
       const [once, always] = [challenge('once'), challenge('always')];
       return once && always ? { once, always } : null;
     },
-    addressesIn({ connectionId, argsJson, looks, runId }: CallRow) {
-      const connection = store.get(connectionId);
-      return connection ? shownAddresses(addressesElsewhere(JSON.parse(argsJson), { looks, connection, ownWords: runs.ownWords(runId) })) : [];
-    },
-    holdsTask: (call) => store.holdsTask(call),
   });
 
   app.get('/api/threads/:id/tool-calls', authed, (c) => {

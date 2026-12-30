@@ -26,7 +26,7 @@ let mac: ConnectedServer;
 let phone: Phone;
 let db: DbClient;
 test.beforeAll(async ({ browser }) => {
-  mac = await startConnectedServer(({ db: first, tools, url, dir }) => {
+  mac = await startConnectedServer({}, undefined, ({ db: first, tools, url, dir }) => {
     connect(first, { name: 'Mail', tools, url, atHome: true, rules: { search: 'free' }, agents: ['claude', 'antigravity'] });
     connect(first, { name: 'Diary', tools, url, atHome: true, rules: 'ask' });
     const shop = path.join(dir, 'Corner shop');

@@ -1,4 +1,4 @@
-import { TOOL_LIMITS, type CallReason, type ToolCallView } from '../../shared/connections.js';
+import { mayHaveAnswered, TOOL_LIMITS, type CallReason, type ToolCallView } from '../../shared/connections.js';
 import type { MessageRecord, RunRecord } from '../../shared/types.js';
 import { PROVIDER_DISPLAY_NAMES, formatMoment, joinNames } from '../../shared/wording.js';
 
@@ -7,7 +7,7 @@ import { PROVIDER_DISPLAY_NAMES, formatMoment, joinNames } from '../../shared/wo
  * record of a step, so its state decides which of them it is.
  */
 
-type Words = Pick<ToolCallView, 'agent' | 'because' | 'connection' | 'reason' | 'state' | 'words'>;
+type Words = Pick<ToolCallView, 'agent' | 'because' | 'connection' | 'decidedBy' | 'reason' | 'state' | 'words'>;
 
 export const isWaitingCall = (call: Pick<ToolCallView, 'state'>): boolean => call.state === 'waiting';
 /** It is over, so it can be looked up below the answer. */
@@ -22,13 +22,9 @@ export const titleOf = (call: ToolCallView): string => `${nameOf(call)} wants to
 export const kindOf = ({ looks }: Pick<ToolCallView, 'looks'>): string =>
   looks ? 'only looks something up' : 'changes something';
 
-/** It went out to the service, and something may have come back. */
-const wasSent = ({ state, reason }: ToolCallView): boolean =>
-  state === 'done' || state === 'unknown' || (state === 'failed' && ['service_error', 'lost', 'too_slow'].includes(reason ?? ''));
-
 /** What was read for this answer already, and so could travel along. */
 function whatCouldGo(call: ToolCallView, all: readonly ToolCallView[]): string {
-  const others = all.filter((one) => one.runId === call.runId && wasSent(one) && one.connection !== call.connection);
+  const others = all.filter((one) => one.runId === call.runId && mayHaveAnswered(one) && one.connection !== call.connection);
   const own = others.filter((one) => one.agent === call.agent);
   const from = own.length > 0 ? own : others;
   if (from.length === 0) return `Files of your project may have been read for this answer. Part of them could go to ${call.connection} with this.`;
@@ -58,12 +54,12 @@ export function warningsOf(call: ToolCallView, all: readonly ToolCallView[]): st
   if (question?.webInTurn) lines.push(`Before this, ${nameOf(call)} searched the web ${times(question.webInTurn)}.`);
   const earlier = all.slice(0, all.findIndex((one) => one.id === call.id));
   const twin = earlier.find((one) => isWaitingCall(one) && one.question?.digest === question?.digest);
-  if (question && twin) lines.push(`${nameOf(twin)} asks for exactly the same in a question above.`);
+  if (question && twin) lines.push(`${nameOf(twin)} asks for exactly the same in another question.`);
   return lines;
 }
 
 /** One sentence for each way a step ends without having worked. `null` for a state that says nothing went wrong. */
-export function reasonOf({ agent, because, connection, reason, state, words }: Words): string | null {
+export function reasonOf({ agent, because, connection, decidedBy, reason, state, words }: Words): string | null {
   const isLost = reason === 'lost' || reason === 'too_slow';
   if (state === 'unknown' || (isLost && state !== 'failed')) {
     return `The connection broke before ${connection} answered. It may have been done. Look there before you try again.`;
@@ -84,7 +80,7 @@ export function reasonOf({ agent, because, connection, reason, state, words }: W
     service_error: words ? `${connection} refused: “${words}”` : `${connection} refused.`,
     too_many: `${PROVIDER_DISPLAY_NAMES[agent]} used ${TOOL_LIMITS.callsInAnswer} steps in this answer. More are not allowed.`,
     too_big: 'This was too much text to send.',
-    restarted: 'The app was restarted before you answered. Nothing was done.',
+    restarted: `The app was restarted before ${decidedBy ? 'this was sent' : 'you answered'}. Nothing was done.`,
     program_gone: 'The answer was stopped. Nothing was done.',
   };
   if (reason) return sentences[reason];

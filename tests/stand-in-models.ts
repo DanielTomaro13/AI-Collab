@@ -13,6 +13,9 @@ export interface ScriptedCall {
 /** What the "model" calls first. A function decides by what it was told, for turns that run side by side. */
 export type Calls = ScriptedCall | ScriptedCall[] | null | ((told: string) => ScriptedCall[]);
 
+/** What the "model" answers in the end. A function gets what the program told it, and what came back from its calls. */
+export type Says = string | ((told: string, results: string[]) => string);
+
 type Json = Record<string, unknown>;
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
@@ -33,7 +36,7 @@ export const FOUND = { url: 'https://example.com/lts', says: 'Version 24 is curr
  */
 export async function startStandInModels() {
   let script: (told: string) => ScriptedCall[] = () => [];
-  let answer = 'Finished.';
+  let says: Says = 'Finished.';
   let told: string[] = [];
   let results: string[] = [];
   let offered: string[] = [];
@@ -64,6 +67,7 @@ export async function startStandInModels() {
         res.end(end);
       };
       const id = `call_${(count += 1)}`;
+      let answer = typeof says === 'string' ? says : '';
       /** Its place in the script, because programs may hand the results back in another order. */
       const place = (callId: unknown): number => Number(text(callId).split('_').at(-1));
       // Codex describes its tools beside the messages for some models.
@@ -81,7 +85,9 @@ export async function startStandInModels() {
         if (names.includes('session_title')) return [];
         const calls = script(now);
         if (names.length > 0 || calls.length > 0) offered = names;
-        if (back.length > 0) results = back.sort((a, b) => place(a.id) - place(b.id)).map(({ value }) => text(value));
+        const came = back.sort((a, b) => place(a.id) - place(b.id)).map(({ value }) => text(value));
+        if (came.length > 0) results = came;
+        if (typeof says === 'function') answer = says(now, came);
         return back.length === 0 ? calls.map((call, i) => ({ ...call, id: `${id}_${i}` })) : [];
       };
 
@@ -175,9 +181,9 @@ export async function startStandInModels() {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     /** From now on: the tool calls that come first, and the answer after them. */
-    play(calls: Calls, says = 'Finished.') {
+    play(calls: Calls, answer: Says = 'Finished.') {
       script = typeof calls === 'function' ? calls : () => (calls === null ? [] : [calls].flat());
-      answer = says;
+      says = answer;
       told = [];
       results = [];
       offered = [];

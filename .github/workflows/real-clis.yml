@@ -9,9 +9,14 @@ on:
       - ".github/workflows/real-clis.yml"
       - "src/server/adapters/**"
       - "src/server/sandbox/**"
-      - "src/server/connections/gateway.ts"
+      - "src/server/connections/**"
+      - "!src/server/connections/mac-page*"
       - "tests/real-*.ts"
       - "tests/stand-in-*.ts"
+      - "tests/connected-engine.ts"
+      - "tests/connections-harness.ts"
+      - "tests/e2e/connected.ts"
+      - "tests/e2e/whole-way.spec.ts"
   workflow_dispatch:
 
 permissions:
@@ -75,3 +80,17 @@ jobs:
         run: |
           command -v agy
           AI_COLLAB_REAL_AGY="$(command -v agy)" AI_COLLAB_REAL_AGY_SANDBOX=strict npx vitest run --no-file-parallelism tests/real-agy.test.ts tests/real-gateway.test.ts
+
+      # From the screen of a phone to a service and back, in every way of working.
+      - name: Ask all four together from the app
+        if: ${{ !cancelled() }}
+        run: |
+          for program in claude codex agy "$(brew --prefix)/bin/grok"; do command -v "$program"; done
+          npm run build:web
+          AI_COLLAB_REAL_CLAUDE="$(command -v claude)" \
+          AI_COLLAB_REAL_GROK="$(brew --prefix)/bin/grok" \
+          AI_COLLAB_REAL_CODEX="$(command -v codex)" \
+          AI_COLLAB_REAL_AGY="$(command -v agy)" \
+          AI_COLLAB_REAL_AGY_SANDBOX=strict \
+          PLAYWRIGHT_CHANNEL=chrome \
+          npx playwright test whole-way --project="iPhone 15"

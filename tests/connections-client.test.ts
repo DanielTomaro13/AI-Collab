@@ -209,6 +209,25 @@ describe('a call that waits for its key', () => {
   });
 });
 
+describe('keys that nobody can read any more', () => {
+  it('do not make a call that went out look like one that did not', async () => {
+    const lock = () =>
+      vi.spyOn(fs, 'readFileSync').mockImplementation(() => {
+        throw Object.assign(new Error('no'), { code: 'EACCES' });
+      });
+    const tools = notebook().map((tool) => ({ ...tool, answer: (args: Record<string, unknown>) => (lock(), tool.answer!(args)) }));
+    const session = await open({ tools });
+    try {
+      await expect(session.call('create_page', { title: 'x' }, once)).rejects.toMatchObject({ kind: 'lost' });
+      expect(service.calls).toHaveLength(1);
+      await expect(session.call('create_page', { title: 'x' }, once)).rejects.toMatchObject({ kind: 'sign_in' });
+      expect(service.calls).toHaveLength(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
+
 describe('a service that forgot the connection', () => {
   it('is greeted again, and the call goes out once', async () => {
     const session = await open();

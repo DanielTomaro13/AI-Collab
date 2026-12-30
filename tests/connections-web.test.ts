@@ -81,6 +81,7 @@ describe('words for a step', () => {
     expect(say('too_many')).toBe('Claude used 40 steps in this answer. More are not allowed.');
     expect(say('too_big')).toBe('This was too much text to send.');
     expect(say('restarted')).toBe('The app was restarted before you answered. Nothing was done.');
+    expect(say('restarted', { decidedBy: 'owner' })).toBe('The app was restarted before this was sent. Nothing was done.');
     expect(say('program_gone')).toBe('The answer was stopped. Nothing was done.');
     expect(reasonOf(over({ state: 'done' }))).toBeNull();
   });
@@ -131,7 +132,7 @@ describe('words for a step', () => {
     expect(to(['x@example.org', 'example.net', '2 more'])).toBe('It would send something to addresses that are not from you: x@example.org, example.net and 2 more.');
     expect(lines({ question: { ...call().question!, webInTurn: 2 } })).toEqual(['Before this, Claude searched the web 2 times.']);
     const other = call({ id: 'first', agent: 'grok' });
-    expect(warningsOf(call(), [other, call()])).toEqual(['Grok asks for exactly the same in a question above.']);
+    expect(warningsOf(call(), [other, call()])).toEqual(['Grok asks for exactly the same in another question.']);
     expect(warningsOf(other, [other, call()])).toEqual([]);
   });
 
@@ -228,7 +229,7 @@ describe('the question of an agent', () => {
     return result;
   };
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     answers = [];
     result = 'taken';
   });
@@ -290,18 +291,21 @@ describe('the question of an agent', () => {
     expect(button('Allow once')!.disabled).toBe(false);
   });
 
-  it('is only allowed after everything came out from behind the buttons', async () => {
+  it.each([
+    ['by a scroll', async () => act(async () => void document.body.dispatchEvent(new Event('scroll')))],
+    ['by something that got shorter above it', () => wait(300)],
+  ])('is only allowed after everything came out from behind the buttons, %s', async (_how, moved) => {
     let covered = 40;
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return { top: 0, bottom: this.tagName === 'SPAN' ? covered : 0 } as DOMRect;
     });
     await asked([call()]);
-    await wait(600);
+    await wait(900);
     expect(button('Allow once')!.disabled).toBe(true);
     expect(button('No')!.disabled).toBe(false);
     expect(host.textContent).toContain('To allow it, scroll down and look at all of it first.');
     covered = 0;
-    await act(async () => void document.body.dispatchEvent(new Event('scroll')));
+    await moved();
     expect(button('Allow once')!.disabled).toBe(false);
     expect(host.textContent).toContain('You have seen all of it.');
   });
