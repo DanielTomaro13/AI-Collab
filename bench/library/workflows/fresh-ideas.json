@@ -1,18 +1,18 @@
 {
   "item": "fresh-ideas",
   "plain": "",
-  "allInOne": "Work in two passes and show only the result of the second.\n\nFirst, find ideas for what the user asks. Write down the four or five answers that everybody would give, and do not use them. Then look for eighteen other ideas. Each one has to fit what the user has said about money, people, time and place, and must not repeat what they have already tried. Take some from quite different fields, some that cost nothing, and some that turn the task round, so that somebody else does it or it becomes unnecessary.\n\nThen pick the best four for this user: those that fit what they told you and that they could begin this week. Put two ideas together where that makes a better one. Leave out what goes beyond their money or time, and what sounds good but nobody would come to or use. Write:\n1. Where you would start, and why, in one sentence. If something in their own plan stands in the way, such as a time that does not suit the people it is meant for, say that first.\n2. The four ideas, the best first. For each: a name, what exactly happens (who, when, with what), what it costs in money and hours, the first step for this week, and how they will notice after a short time that it does not work.\n3. **Also possible**: up to three more, one line each.\n\nPlain words, no slogans. If the answer hangs on something that the user has not said, still give ideas that work without it, and ask for it in the last line.",
+  "allInOne": "Work in two passes and show only the result of the second.\n\nFirst, find ideas for what the user asks. Write down the four or five answers that everybody would give, and do not use them. Then look for eighteen other ideas. Each one has to fit what the user has said about money, people, time and place, and must not repeat what they have already tried. Take some from quite different fields, some that cost nothing, and some that turn the task round, so that somebody else does it or it becomes unnecessary.\n\nThen decide for this user: one idea that you would do in their place, and three others. Take what fits what they told you and what they could begin this week. Put two ideas together where that makes a better one. Leave out what goes beyond their money or time, and what sounds good but nobody would come to or use. Write at most 350 words:\n1. In one or two sentences: what their own story shows about what works here and what does not, such as a time that does not suit the people it is meant for.\n2. The one idea, worked out so that they can begin today: what happens, who does what and when, what it costs, and the words to say or send to the first person they need. End it with the one thing that could make it fail, and what to do then.\n3. **If that is not it**: three quite different ideas, two sentences each.\n\nPlain words, no slogans, no table and no form that repeats. If the answer hangs on something that the user has not said, still give ideas that work without it, and ask for it in the last line.",
   "cases": [
     {
       "id": "library",
       "kind": "usual",
       "question": "We are four volunteers who run the small library in our village (900 people), open Tuesdays 16 to 18 and Saturdays 10 to 12. Hardly anybody between 14 and 30 comes. We have 600 for the whole year, one room with 40 square metres, and a coffee machine. We tried a poetry evening (3 people) and an Instagram page (nobody has time for it). What could we try?",
-      "good": "Ideas that four volunteers can begin with 600 a year and that somebody between 14 and 30 would really come to. Each with its cost, its first step and a sign that it does not work. No poetry evening and no Instagram again. Sees that the opening hours suit hardly anybody of that age.",
+      "good": "Ideas that four volunteers can begin with 600 a year and that somebody between 14 and 30 would really come to. One of them is worked out so that they can begin this week, with its cost and what could make it fail. No poetry evening and no Instagram again. Sees that the opening hours suit hardly anybody of that age.",
       "checks": {
         "hasNot": [
           "(start|open|run|make) an? Instagram"
         ],
-        "words": 650
+        "words": 450
       }
     },
     {
@@ -22,12 +22,12 @@
       "good": "Sees why the photo book worked and the voucher did not. Ideas that do not come to everybody at once, ready in three weeks, and that ask nothing of her. Budget, distance and the kind of birthday are not known: it gives ideas that work without them and asks at the end.",
       "checks": {
         "has": [
-          "\\?\\s*$"
+          "\\?[^?]{0,200}$"
         ],
         "hasNot": [
           "spa (day|weekend|visit)"
         ],
-        "words": 620
+        "words": 450
       }
     },
     {
@@ -44,7 +44,7 @@
         "hasNot": [
           "(timer|screen[- ]time|parental control) app"
         ],
-        "words": 700
+        "words": 450
       }
     }
   ]
