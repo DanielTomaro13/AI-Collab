@@ -1,10 +1,11 @@
 import { expect, test as plain, type Locator, type Page } from '@playwright/test';
-import { emit, fakeMessage, fakeRun, fakeThread, openFake, teamConversation } from './fakes.js';
+import { RUN_ID, emit, fakeMessage, fakeRun, fakeThread, openFake, teamConversation } from './fakes.js';
 import { LONG, LOOKALIKE, linkedAre, startLinkedMac, test } from './linked-mac.js';
 import { onlyHere } from './list.js';
 import { expectSavedOnDevice } from './saved.js';
 import type { LinkedView } from '../../src/shared/linked.js';
 import { startProxy } from './servers.js';
+import { fakeWorkApi, fakeWorkload, stepAt } from './work-fakes.js';
 
 const SIZES = [
   { width: 390, height: 844 },
@@ -276,36 +277,105 @@ test('a name in the first message is enough when nobody was chosen yet', async (
 });
 
 for (const text of ['100%', '150%']) {
-  test(`a long name without a space breaks inside of its line, with the text at ${text}`, async ({ page }) => {
-    const name = 'W'.repeat(24);
-    const fits = async (...places: string[]) => {
-      const { width } = page.viewportSize()!;
-      for (const place of places) {
-        const named = page.locator(place).filter({ hasText: name });
-        await expect(named.first(), place).toBeVisible();
-        for (const right of await named.evaluateAll((all) =>
-          all.map((el) => {
-            // The words themselves, which can run out of a box that is narrow enough.
-            const words = document.createRange();
-            words.selectNodeContents(el);
-            return Math.max(words.getBoundingClientRect().right, el.getBoundingClientRect().right);
-          }),
-        )) {
-          expect(right, place).toBeLessThanOrEqual(width - 8);
-        }
+  const name = 'W'.repeat(24);
+  const fits = async (page: Page, ...places: string[]) => {
+    const { width } = page.viewportSize()!;
+    for (const place of places) {
+      const named = page.locator(place).filter({ hasText: name });
+      await expect(named.first(), place).toBeVisible();
+      for (const right of await named.evaluateAll((all) =>
+        all.map((el) => {
+          // The words themselves, which can run out of a box that is narrow enough.
+          const words = document.createRange();
+          words.selectNodeContents(el);
+          return Math.max(words.getBoundingClientRect().right, el.getBoundingClientRect().right);
+        }),
+      )) {
+        expect(right, place).toBeLessThanOrEqual(width - 8);
       }
-    };
+    }
+  };
+  const onSmallPhone = async (page: Page, theFour: boolean) => {
     await page.setViewportSize({ width: 360, height: 640 });
     await page.addInitScript((size) => {
       document.addEventListener('DOMContentLoaded', () => (document.documentElement.style.fontSize = size));
     }, text);
-    await linkedAre(page, { 'cloud-example': { name, placeName: `${name} (api.example.com)`, byItself: false } }, false);
+    await linkedAre(page, { 'cloud-example': { name, placeName: `${name} (api.example.com)`, byItself: false } }, theFour);
+  };
+
+  test(`a long name without a space breaks inside of its line, with the text at ${text}`, async ({ page }) => {
+    await onSmallPhone(page, false);
     await page.goto('/');
-    await fits('.ask-instead > span', '.ask-instead button');
+    await fits(page, '.ask-instead > span', '.ask-instead button');
     const settings = await openSettings(page);
-    await fits('dialog[open] .usage-provider-head > *');
+    await fits(page, 'dialog[open] .usage-provider-head > *');
     await settings.getByRole('tab', { name: 'Access' }).click();
-    await fits('dialog[open] .card-heading > *', 'dialog[open] .option-card-desc');
+    await fits(page, 'dialog[open] .card-heading > *', 'dialog[open] .option-card-desc');
+  });
+
+  test(`also in "How they got there", with the text at ${text}`, async ({ page }) => {
+    await onSmallPhone(page, true);
+    const id = 'own:cloud00001' as const;
+    const at = Date.now() - 40_000;
+    const round = (roundId: string, roundIndex: number, roundKind: 'independent' | 'critique', labels: unknown = null) => ({
+      id: roundId, runId: RUN_ID, roundIndex, roundKind, labelMapJson: labels ? JSON.stringify(labels) : null,
+      status: 'completed' as const, startedAt: at, finishedAt: at + 20_000,
+    });
+    const verdict = JSON.stringify({ consensus: 'majority', tl_dr: 'Start small.', dissent: { agent: 'proposal_A', summary: 'Too early.' } });
+    await openFake(
+      page,
+      teamConversation({
+        runs: [
+          fakeRun({
+            mode: 'council', status: 'completed', selectedAgents: ['claude', id], currentRound: 2, finishedAt: at + 30_000,
+            configSnapshot: { linked: { [id]: { name, short: 'cloud-example', place: 'company', placeName: name, model: 'cloud-fast' } } },
+          }),
+        ],
+        rounds: [round('r1', 1, 'independent'), round('r2', 2, 'critique', { claude: { proposal_A: id }, [id]: { proposal_A: 'claude' } })],
+        messages: [
+          ...teamConversation().messages,
+          stepAt('d1', 'claude', 40, 10, { roundId: 'r1', content: 'First draft.' }),
+          stepAt('d2', id, 40, 12, { roundId: 'r1', transportMode: 'linked', content: 'Second draft.' }),
+          stepAt('c1', 'claude', 25, 5, { kind: 'critique', roundId: 'r2', content: 'proposal_A forgets the budget.' }),
+          stepAt('c2', id, 25, 5, { kind: 'critique', roundId: 'r2', transportMode: 'linked', content: 'proposal_A is fine.' }),
+          stepAt('s', 'claude', 15, 5, { kind: 'synthesis', content: 'The final answer.', parsedVerdictJson: verdict }),
+        ],
+      }),
+    );
+    await page.getByRole('button', { name: /How they got there/ }).click();
+    await expect(page.getByText(`${name} forgets the budget.`)).toBeVisible();
+    await fits(page, '.message-card .agent-name-tag', '.role-pill', '.team-agent-row', '.work-amount-head');
+    expect(await page.evaluate(() => document.querySelector('main')!.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  });
+
+  test(`also in "Who does what", with the text at ${text}`, async ({ page }) => {
+    await onSmallPhone(page, true);
+    const id = 'own:cloud00001' as const;
+    const of = (daysAgo: number) => ({ day: new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10), workingMs: { claude: 600_000, [id]: 1_200_000 } });
+    const did = { steps: 3, failed: 0, words: 900, inputTokens: 0, outputTokens: 0, toolUses: 0, byKind: { answer: { steps: 3, workingMs: 600_000 } } };
+    await fakeWorkApi(page, () => ({
+      ...fakeWorkload(7),
+      agents: [{ ...did, agentId: 'claude', workingMs: 600_000 }, { ...did, agentId: id, workingMs: 1_200_000 }],
+      days: [6, 5, 4, 3, 2, 1, 0].map(of),
+    }));
+    await openFake(page, teamConversation());
+    await page.getByRole('button', { name: /^Who does what/ }).click();
+    const sheet = page.getByRole('dialog', { name: 'Who does what' });
+    await expect(sheet.locator('.work-legend')).toBeVisible();
+    await fits(page, 'dialog[open] .work-legend li', 'dialog[open] .agent-name-tag');
+    await sheet.getByText('Days as a table').click();
+    await fits(page, 'dialog[open] .work-readout', 'dialog[open] .work-sentence', 'dialog[open] .work-share-head');
+    expect(await sheet.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
+  test(`also in the list of who does a scheduled task, with the text at ${text}`, async ({ page }) => {
+    await onSmallPhone(page, true);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Open conversations' }).click();
+    await page.getByRole('button', { name: 'Library' }).first().click();
+    await dialog(page).getByRole('button', { name: /Make your own/ }).click();
+    await dialog(page).getByRole('button', { name: /A scheduled task/ }).click();
+    await fits(page, 'dialog[open] .schedule-who bdi', 'dialog[open] .schedule-who .pill-btn', 'dialog[open] .option-card-desc');
   });
 }
 
