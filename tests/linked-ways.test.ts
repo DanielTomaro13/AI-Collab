@@ -161,6 +161,51 @@ describe('Work Together with a linked AI as the lead', () => {
     expect(t.of('converge')[0]!.prompt).toContain('REVIEW_WORDS');
   });
 
+  it('takes nothing for a plan, a question or a finding that only repeats the example', async () => {
+    const t = await bootEngine({ linked: [SHED, LEADER], onlyLinked: true });
+    const example = (system: string) => system.slice(system.lastIndexOf('```ai-collab-'));
+    t.h.script = ({ phase, system }) => {
+      if (phase === 'plan') return `The plan:\n${example(system)}`;
+      if (phase === 'subtask') return `PART\n\n${example(system)}`;
+      return phase === 'review' ? `Fine.\n\n${example(system)}` : undefined;
+    };
+    const run = await work(t, 'collaborate', [shed, study]);
+    expect(run.status).toBe('completed');
+    expect(notices(t, run.id)).toEqual(['The app divided the work itself, because the plan of Study could not be read.']);
+    // Nobody was asked "...", and nothing had to be written again for it.
+    expect(asked(t).toSorted()).toEqual([
+      `converge ${study}`, `plan ${study}`, `review ${shed}`, `review ${study}`, `subtask ${shed}`, `subtask ${study}`,
+    ]);
+    const [{ prompt }] = t.of('converge') as [Call];
+    expect(prompt).toContain('PART');
+    expect(prompt).not.toContain('...');
+  });
+
+  it('asks once more for the part itself when only the notes for the others came', async () => {
+    const t = await bootEngine({ linked: [SHED, LEADER], onlyLinked: true });
+    const notes = fenced('', 'ai-collab-notes', { decisions: ['Blue'] });
+    t.h.script = ({ phase, agent, system }) => {
+      if (phase === 'plan') return planOf('shed', 'Study');
+      if (phase !== 'subtask') return undefined;
+      return agent === shed && system.includes('ai-collab-notes') ? notes : `PART of ${agent}`;
+    };
+    const run = await work(t, 'collaborate', [shed, study]);
+    expect(run.status).toBe('completed');
+    expect(t.messages(run.id, 'subtask').filter(({ agentId }) => agentId === shed)).toMatchObject([
+      { status: 'error', errorCode: 'MODEL_NO_ANSWER', errorDetail: 'Shed sent its notes without writing its part.' },
+      { status: 'completed', content: `PART of ${shed}` },
+    ]);
+    expect(run.artifactMd).toBe('MERGED ANSWER');
+
+    t.h.script = ({ phase }) => (phase === 'plan' ? planOf('shed', 'Study') : phase === 'subtask' ? notes : undefined);
+    const empty = await work(t, 'collaborate', [shed, study]);
+    expect(empty).toMatchObject({ status: 'failed', errorMessage: 'None of the agents could do its part.' });
+    t.calls.length = 0;
+    t.h.script = () => 'PART after all';
+    expect((await t.retry(t.messages(empty.id, 'subtask').at(-1)!.id)).message?.status).toBe('completed');
+    expect(t.of('subtask')[0]!.system).not.toContain('ai-collab-notes');
+  });
+
   it('still says that something is missing when one of the four writes no findings', async () => {
     const t = await bootEngine({ linked: [STUDY] });
     t.h.script = ({ phase, agent }) => {

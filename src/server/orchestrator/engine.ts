@@ -330,6 +330,9 @@ const FINAL_ANSWER_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'team_converge',
 ]);
 
+/** What the final answer of a team is made of. */
+const PART_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>(['subtask', 'team_revision']);
+
 /** The steps of a Collaborate run that have a prompt of their own. */
 const TEAM_STEP_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'team_plan',
@@ -339,6 +342,10 @@ const TEAM_STEP_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>([
   'team_review',
   'team_converge',
 ]);
+
+/** Of a linked AI, whose part then has an error of its own. */
+const sentOnlyNotes = ({ agentId, errorCode, rawText }: AgentStreamOutcome): boolean =>
+  !isBuiltIn(agentId) && errorCode === ERROR_CODES.MODEL_NO_ANSWER && rawText.trim() !== '';
 
 function describeMissingInput(item: WorkItemRecord, why: string): string {
   return `${item.subtaskId} "${item.title}" (${agentName(item.owner)}): ${why}`;
@@ -634,6 +641,8 @@ interface SubtaskInputs {
   };
   /** What a teammate had written when the user gave this subtask to someone else. */
   unfinished?: UnfinishedDraft;
+  /** Set when the agent sent nothing but its notes, so that this time it is not told of them. */
+  withoutNotes?: boolean;
 }
 
 interface UnfinishedDraft {
@@ -4443,7 +4452,7 @@ export class OrchestrationEngine {
     work: TeamWork,
     item: WorkItemRecord,
     owner: ProviderId,
-    { inputs, missingInputs, revision, unfinished }: SubtaskInputs,
+    { inputs, missingInputs, revision, unfinished, withoutNotes }: SubtaskInputs,
   ): AgentTurn {
     if (answersWhole(item) && !revision && !unfinished) {
       return this.buildSoloTurn(notes, thread, owner, this.repo.getRun(notes.runId)!.quality);
@@ -4522,7 +4531,7 @@ export class OrchestrationEngine {
       hasNotes: teamNotes !== '',
       ...(changesFiles ? { changesFiles } : {}),
       // After the reviews there is no time left for questions.
-      ...(revision
+      ...(revision || withoutNotes
         ? {}
         : { teammates: dedupeProviders(work.items.map((w) => w.owner)).filter((id) => id !== owner) }),
     });
@@ -5349,6 +5358,9 @@ export class OrchestrationEngine {
           askedAgain = true;
           // Nobody switched that off, so the page says it above the answer.
           if (outcome.errorMessage === FOLDER_AWAY) handle.degraded = true;
+        } else if (sentOnlyNotes(outcome) && !turn.revision && !askedAgain) {
+          askedAgain = true;
+          turn = { ...turn, withoutNotes: true };
         } else {
           break;
         }
@@ -6668,6 +6680,12 @@ export class OrchestrationEngine {
         errorMessage = `${agentName(opts.agentId)} sent its verdict without writing an answer.`;
         retryable = true;
       }
+    }
+    // A small model can repeat the example of the notes and take that for its part.
+    if (succeeded && !errorCode && isLinked && PART_KINDS.has(opts.message.kind) && !extractTeamNotes(displayText).cleanText.trim()) {
+      errorCode = ERROR_CODES.MODEL_NO_ANSWER;
+      errorMessage = `${agentName(opts.agentId)} sent its notes without writing its part.`;
+      retryable = true;
     }
 
     if (succeeded && !errorCode) {
@@ -7995,6 +8013,7 @@ export class OrchestrationEngine {
       const inputs: SubtaskInputs = { inputs: [], missingInputs: team.unavailable(item.subtaskId) };
       const unfinished = team.unfinishedBefore(existing);
       if (unfinished) inputs.unfinished = unfinished;
+      if (!isBuiltIn(agentId) && existing.errorCode === ERROR_CODES.MODEL_NO_ANSWER) inputs.withoutNotes = true;
       const planned = team.plan.subtasks.find((st) => st.id === item.subtaskId);
       for (const other of team.items) {
         if (!planned?.dependsOn.includes(other.subtaskId)) continue;
