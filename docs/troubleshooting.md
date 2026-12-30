@@ -207,6 +207,7 @@ rm -r "$HOME/~"
 - **"The database needs an upgrade, and the copy that is made first did not work":** nothing was changed. The message says why. Usually the disk is full: free some space (an upgrade can need about seven times the size of `data/ai-collab.db`; the message says how much) and start again.
 - **"The database file is damaged":** go back to the newest copy as above.
 - **"Another AI-Collab server is already running for this data folder":** only one server can use a data folder. The message names its process number; stop that one first. What a crash or a power cut leaves behind is ignored.
+- **"… another program already uses port 8787, so end that program, or give AI-Collab another PORT in .env.":** often it is AI-Collab itself, started from another folder. `lsof -i :8787` names the program. With another number behind `PORT`, run `tailscale serve` again with that number, as in the [setup for the phone](phone-tailscale-setup.md).
 
 ---
 

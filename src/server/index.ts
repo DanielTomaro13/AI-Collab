@@ -182,6 +182,9 @@ async function printInitialPairingBanner(
   }
 }
 
+const PORT_TAKEN = (port: number): string =>
+  `another program already uses port ${port}, so end that program, or give AI-Collab another PORT in .env.`;
+
 export async function startServer(overrides: StartServerOptions = {}): Promise<RunningServer> {
   // Enforce private owner-only default file creation mask before touching any state files
   process.umask(0o077);
@@ -402,10 +405,10 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
         },
       );
 
-      srv.once('error', (err) => {
+      srv.once('error', (err: NodeJS.ErrnoException) => {
         if (settled) return;
         settled = true;
-        reject(err);
+        reject(err.code === 'EADDRINUSE' ? new Error(PORT_TAKEN(config.port)) : err);
       });
     });
 

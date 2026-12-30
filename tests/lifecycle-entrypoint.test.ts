@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -289,5 +290,24 @@ describe('server process stays up when working threads are deleted', () => {
       { level: 'error', error: 'stray rejection' },
     ]);
     expect((await api('/api/health')).status).toBe(200);
+  });
+});
+
+describe('a port that is taken', () => {
+  it('is named in one plain sentence that says what to do', async () => {
+    const other = net.createServer();
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    const { port } = other.address() as net.AddressInfo;
+    try {
+      await expect(startEntrypoint({ PORT: String(port) })).rejects.toThrow(
+        `Server exited with 1: AI-Collab failed to start: another program already uses port ${port}, ` +
+          'so end that program, or give AI-Collab another PORT in .env.\n',
+      );
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
+    // It leaves nothing behind that would keep the next start waiting.
+    await startEntrypoint();
+    expectAliveAndQuiet();
   });
 });
