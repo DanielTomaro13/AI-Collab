@@ -351,10 +351,22 @@ const wroteNoPart = ({ agentId, errorCode, rawText }: AgentStreamOutcome): boole
 /** Nothing but a plan for a team: the one that came with the question, or one of its own. */
 function isOnlyPlan(prompt: string, written: string): boolean {
   const words = (text: string) => text.replace(/\s+/g, ' ').trim();
-  const text = words(written.replace(/^\s*```.*$/gm, ''));
-  if (!text.startsWith('{') || !text.endsWith('}')) return false;
+  const text = words(written.replace(/^[ \t]*```.*$/gm, ''));
+  if (!text.startsWith('{') || !text.endsWith('}') || text.length < 5) return false;
+  const given = [...prompt.matchAll(/<work_plan nonce="[^"]*">([^]*?)<\/work_plan>/g)].map(([, plan]) => words(plan!));
   // The second name is one of ours. Whoever was asked for a plan as JSON has no reason to use it.
-  return words(prompt).includes(text) || (/"subtasks" ?: ?\[/.test(text) && /"needsRevisionRound" ?:/.test(text));
+  return given.some((plan) => plan.includes(text)) || (/"subtasks" ?: ?\[/.test(text) && /"needsRevisionRound" ?:/.test(text));
+}
+
+/** What a small model sent in place of its part: the example of the notes, its task, or the plan of the team. */
+function sentInstead(written: string, prompt: string, part: { title: string; instructions: string; role: string }): string | null {
+  // Lines that only part a text, and signs that nobody sees.
+  if (!/[^\s\p{Default_Ignorable_Code_Point}]/u.test(written.replace(/^[ \t]*(?:-{3,}|\*{3,}|_{3,}|#{1,6})[ \t]*$/gm, ''))) return 'sent its notes';
+  if (isOnlyPlan(prompt, written)) return 'repeated its task';
+  // A title by itself can be the work, for example a greeting. Its instructions are none.
+  if (!part.instructions || !written.includes(part.instructions)) return null;
+  const own = [part.instructions, part.title, `Role: ${part.role}`].reduce((left, given) => left.replaceAll(given, ''), written);
+  return /[^\s*_#:.-]/.test(own) ? null : 'repeated its task';
 }
 
 function describeMissingInput(item: WorkItemRecord, why: string): string {
@@ -6710,14 +6722,11 @@ export class OrchestrationEngine {
       }
     }
     if (succeeded && !errorCode && isLinked && PART_KINDS.has(opts.message.kind)) {
-      const written = extractTeamNotes(displayText).cleanText;
       const { title = '', instructions = '' } = opts.part ?? {};
-      const task = [title, instructions, `Role: ${opts.message.stepRoleLabel}`];
-      const own = task.reduce((left, given) => left.replaceAll(given, ''), written);
-      // A small model can take the example of the notes, its task, or the plan of the team for the work itself.
-      if (!/[^\s*_#:.-]/.test(own) || isOnlyPlan(opts.prompt, written)) {
+      const part = { title, instructions, role: opts.message.stepRoleLabel ?? '' };
+      const instead = sentInstead(extractTeamNotes(displayText).cleanText, opts.prompt, part);
+      if (instead) {
         errorCode = ERROR_CODES.MODEL_NO_ANSWER;
-        const instead = written.trim() ? 'repeated its task' : 'sent its notes';
         errorMessage = `${agentName(opts.agentId)} ${instead} without writing its part.`;
         retryable = true;
       }

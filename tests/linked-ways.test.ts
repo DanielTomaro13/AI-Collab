@@ -261,11 +261,13 @@ describe('Work Together with a linked AI as the lead', () => {
       expect(t.messages(repeated.id, 'subtask').map(({ errorDetail }) => errorDetail).filter(Boolean)).toEqual(['Shed repeated its task without writing its part.']);
     }
 
-    // The owner can want such a file.
-    const wanted = '```json\n{ "goal": "Move house", "subtasks": ["Pack", "Drive"] }\n```';
-    t.h.script = ({ phase }) => (phase === 'plan' ? planOf('shed', 'Study') : phase === 'subtask' ? wanted : undefined);
-    const asked = await work(t, 'collaborate', [shed, study]);
-    expect(t.messages(asked.id, 'subtask').map(({ status, content }) => [status, content])).toEqual([['completed', wanted], ['completed', wanted]]);
+    // The owner can want such a file, or so few words, or something that he sent himself.
+    const plan = '```json\n{ "goal": "Move house", "subtasks": ["Pack", "Drive"] }\n```';
+    for (const wanted of [plan, '{ "port": 8080 }', '{}', '0', '... --- ...', 'Part 1', '**Part 2**', '-> :-)']) {
+      t.h.script = ({ phase }) => (phase === 'plan' ? planOf('shed', 'Study') : phase === 'subtask' ? wanted : undefined);
+      const asked = await work(t, 'collaborate', [shed, study], { content: 'What does {} give, and { "port": 8080 }?' });
+      expect(t.messages(asked.id, 'subtask').map(({ status, content }) => [status, content]), wanted).toEqual([['completed', wanted], ['completed', wanted]]);
+    }
 
     t.h.script = ({ phase }) => (phase === 'plan' ? planOf('shed', 'Study') : phase === 'subtask' ? notes : undefined);
     const empty = await work(t, 'collaborate', [shed, study]);
