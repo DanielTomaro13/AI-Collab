@@ -32,11 +32,12 @@ async function setUp(page: Page, name = 'Morning briefing'): Promise<void> {
   await expect(sheet(page).getByRole('heading', { name, level: 2 })).toBeVisible();
 }
 
+/** Pretended as a whole, because some browsers do not let a test change a part of the real one. */
 const setPermission = (page: Page, permission: NotificationPermission) =>
   page.addInitScript((value) => {
-    // Safari's engine has no part of its own for messages in these tests. Whoever was not asked yet has to have one.
+    Object.assign(window, { Notification: { permission: value, requestPermission: async () => value } });
+    // Whoever was not asked yet has to be able to get messages. Safari's engine has no part for that in these tests.
     if (value === 'default' && !('PushManager' in window)) Object.assign(window, { PushManager: class {} });
-    Object.defineProperty(Notification, 'permission', { get: () => value });
   }, permission);
 
 /** Everything that can be tapped is large enough, and nothing goes past the side. */
