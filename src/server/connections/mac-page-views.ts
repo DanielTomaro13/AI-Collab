@@ -380,7 +380,7 @@ export function removeSheet(base: string, { id, name, kind }: Connection): Sheet
 
 export const waitSheet = (base: string, job: { id: string; title: string; hint: string }): Sheet => ({
   title: job.title,
-  again: 2,
+  again: { seconds: 2 },
   body: html`<div class="head"><div class="turning" aria-hidden="true"></div><h1 role="status">${job.title}…</h1><p>${job.hint}</p></div>
 <div class="btns">${act(`${base}/wait/${job.id}/stop`, 'Stop')}</div>`,
 });

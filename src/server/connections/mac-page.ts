@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { serve, type ServerType } from '@hono/node-server';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { KNOWN_SERVICES } from '../../shared/known-services.js';
 import { PROVIDER_IDS } from '../../shared/types.js';
@@ -15,7 +15,7 @@ import { createLogger } from '../logger.js';
 import { openServiceWith } from './client.js';
 import { connectionRoutes } from './mac-page-connections.js';
 import { Desk, PageError, wordsOf, type Giving } from './mac-page-desk.js';
-import { sheet } from './mac-page-frame.js';
+import { AGAIN, sheet } from './mac-page-frame.js';
 import type { Outcome } from './mac-page-jobs.js';
 import { programRoutes, type ProgramSteps } from './mac-page-programs.js';
 import { questionRoutes } from './mac-page-questions.js';
@@ -247,6 +247,8 @@ interface PageOptions {
   host: string;
   once: string;
   onUse(): void;
+  /** Nobody has done anything here for so long that the page ends. */
+  isUnused(): boolean;
   end(): void;
   /** The folder of the owner, for what other apps keep there. */
   home: string;
@@ -258,8 +260,10 @@ interface PageOptions {
   linksAt?: string;
 }
 
+type Close = (c: Context, why: string) => Response | Promise<Response>;
+
 /** The pages behind the random part of the address. */
-function insideRoutes(desk: Desk, connections: ConnectionDesk, o: PageOptions): Hono {
+function insideRoutes(desk: Desk, connections: ConnectionDesk, o: PageOptions, close: Close): Hono {
   const app = new Hono();
   connectionRoutes(app, desk, connections);
   programRoutes(app, desk, connections, o.home, o.programs);
@@ -276,11 +280,7 @@ function insideRoutes(desk: Desk, connections: ConnectionDesk, o: PageOptions): 
     desk.jobs.get(c.req.param('job'))?.stop();
     return desk.go(c, `/wait/${c.req.param('job')}`);
   });
-  app.post('/close', (c) => {
-    // After the answer has left.
-    setTimeout(o.end, 200);
-    return desk.show(c, saySheet('This page is closed', 'What you chose counts from now on. To open the page again, run “npm run connections” in the Terminal.'));
-  });
+  app.post('/close', (c) => close(c, 'What you chose counts from now on.'));
   return app;
 }
 
@@ -288,6 +288,11 @@ function pageApp(desk: Desk, connections: ConnectionDesk, o: PageOptions): Hono 
   const app = new Hono({ strict: false });
   const origin = `http://${o.host}`;
   let isOpened = false;
+  const close: Close = (c, why) => {
+    // After the answer has left.
+    setTimeout(o.end, 200);
+    return desk.show(c, saySheet('This page is closed', `${why} To open the page again, run “npm run connections” in the Terminal.`));
+  };
 
   app.use(async (c, next) => {
     for (const [name, value] of Object.entries(HEADERS)) c.header(name, value);
@@ -297,7 +302,8 @@ function pageApp(desk: Desk, connections: ConnectionDesk, o: PageOptions): Hono 
     if (c.req.method !== 'GET' && (c.req.method !== 'POST' || c.req.header('origin') !== origin)) {
       return c.text('This did not come from the page itself.', 403);
     }
-    o.onUse();
+    if (c.req.query(AGAIN) === undefined) o.onUse();
+    else if (o.isUnused()) return close(c, 'Nobody used it for a while.');
     return next();
   });
   app.use(bodyLimit({ maxSize: MAX_FORM_BYTES, onError: (c) => c.text('This is too much text.', 413) }));
@@ -316,7 +322,7 @@ function pageApp(desk: Desk, connections: ConnectionDesk, o: PageOptions): Hono 
     return desk.work(c, 'Finishing the sign-in', 'This takes a few seconds.', (signal) => connections.finishSignIn(id, params, signal));
   });
 
-  app.route(desk.base, insideRoutes(desk, connections, o));
+  app.route(desk.base, insideRoutes(desk, connections, o, close));
   app.notFound((c) => c.text('There is nothing here.', 404));
   app.onError((error, c) => {
     if (error instanceof PageError) return desk.go(c, '/', { words: error.message });
@@ -362,13 +368,14 @@ export async function openMacPage({ config, db, port = MAC_PAGE_PORT, idleMs = I
       });
       sayEnded();
     })());
+  const isUnused = (): boolean => !desk.jobs.isBusy && Date.now() - lastUse > idleMs;
   const clock = setInterval(() => {
-    if (!desk.jobs.isBusy && Date.now() - lastUse > idleMs) void close();
+    if (isUnused()) void close();
   }, Math.min(30_000, idleMs));
   clock.unref();
 
   const logger = createLogger('warn', undefined, { stdoutWriter: (line) => process.stderr.write(line) });
   const library = createLibrary({ config, repo: new Repository(db), logger });
-  app = pageApp(desk, connections, { library, host, once, onUse: () => (lastUse = Date.now()), end: () => void close(), home, ...o });
+  app = pageApp(desk, connections, { library, host, once, onUse: () => (lastUse = Date.now()), isUnused, end: () => void close(), home, ...o });
   return { url: `http://${host}/${secret}/`, once: `http://${host}/open/${once}`, ended, close };
 }

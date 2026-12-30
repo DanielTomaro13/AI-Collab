@@ -31,6 +31,7 @@ const SAID: Record<'taken' | 'already' | 'over' | 'other', Note> = {
 /** The questions of the agents, answered on this Mac, and the number with which a phone may answer them. */
 export function questionRoutes(app: Hono, desk: Desk, giving: Giving, isAppRunning: () => Promise<boolean> = () => isRunning(desk.config)): void {
   const { base, store } = desk;
+  const isOver = (call?: CallRow): boolean => !call || (['refused', 'stopped'].includes(call.state) && call.decidedBy !== 'owner');
   const repo = new Repository(desk.db);
   const about = (call: CallRow): Question => ({ call, where: repo.getThread(call.threadId)?.title ?? 'a conversation' });
   const waiting = (): Question[] =>
@@ -41,7 +42,7 @@ export function questionRoutes(app: Hono, desk: Desk, giving: Giving, isAppRunni
 
   app.get('/questions/:id', async (c) => {
     const call = store.call(c.req.param('id'));
-    if (call?.state !== 'waiting') return desk.go(c, '/questions', call?.decidedBy === 'owner' ? SAID.already : OVER);
+    if (call?.state !== 'waiting') return desk.go(c, '/questions', isOver(call) ? OVER : SAID.already);
     const searched = repo.getMessage(call.messageId)?.activity?.filter(({ kind, outcome }) => kind === 'web_search' && outcome === 'used') ?? [];
     return desk.show(c, questionSheet(base, {
       ...about(call),
@@ -62,7 +63,8 @@ export function questionRoutes(app: Hono, desk: Desk, giving: Giving, isAppRunni
     const { answer, digest = '', sure, why = '' } = await typedIn(c);
     if (!call) return desk.go(c, '/questions', OVER);
     if (!(await isAppRunning())) return desk.go(c, `/questions/${call.id}`, { words: NOT_RUNNING });
-    if (answer === 'no') return desk.go(c, '/questions', refuse(call, why) ? { words: 'You said no. It goes on without it.', kind: 'good' } : SAID.already);
+    if (answer === 'no' && refuse(call, why)) return desk.go(c, '/questions', { words: 'You said no. It goes on without it.', kind: 'good' });
+    if (answer === 'no') return desk.go(c, '/questions', isOver(store.call(call.id)) ? OVER : SAID.already);
     if (answer === 'always' && !sure && call.state === 'waiting') return desk.show(c, alwaysSheet(base, about(call)));
     if (answer !== 'once' && answer !== 'always') return desk.go(c, `/questions/${call.id}`);
     const said = giving.allow(call.id, digest, answer);

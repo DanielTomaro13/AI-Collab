@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectionRecord, JsonObject, NewCall } from '../src/server/connections/types.js';
 import { takeDeviceCode } from '../src/server/security/owner-yes.js';
 import { Repository } from '../src/server/db/repo.js';
@@ -20,6 +20,12 @@ const ask = (args?: JsonObject, over?: Partial<NewCall>): NewCall => askFor(mac,
 const at = () => mac.visitor;
 const open = (call: NewCall) => at().open(`${mac.page.url}questions/${call.id}`);
 
+/** Where the list of questions leads by itself after a while. */
+const nextLook = (): string => {
+  const [, to = ''] = /^5; ?url=(.+)$/.exec(at().document.querySelector('meta[http-equiv="refresh"]')?.getAttribute('content') ?? '') ?? [];
+  return new URL(to, at().at).href;
+};
+
 describe('questions on the Mac', () => {
   it('are on the first page, and each one has a page of its own without a timer', async () => {
     ask();
@@ -28,7 +34,7 @@ describe('questions on the Mac', () => {
     await at().press('2 questions wait for your yes');
     expect(at().text).toContain('Claude wants to use Notes Create page · changes something In “Trip to Rome”');
     expect(at().text).toContain('Grok wants to use Notes Search · only looks something up');
-    expect(at().document.querySelector('meta[http-equiv="refresh"]')?.getAttribute('content')).toBe('5');
+    expect(at().document.querySelector('meta[http-equiv="refresh"]')?.getAttribute('content')).toMatch(/^5;/);
     expect(at().document.querySelectorAll('main button')).toHaveLength(0);
     await at().press('Stop that');
     expect(at().document.querySelector('meta[http-equiv="refresh"]')).toBeNull();
@@ -97,6 +103,51 @@ describe('questions on the Mac', () => {
     expect(at().note).toBe('This question is over. Nothing was done.');
     await open(call);
     expect(at().title).toBe('Questions of your agents');
+
+    const other = ask();
+    await open(other);
+    mac.store.move(other.id, ['waiting'], 'stopped', { reason: 'program_gone' });
+    await at().press('No');
+    expect(at().note).toBe('This question is over. Nothing was done.');
+  });
+
+  it('that something else allowed meanwhile is not called undone', async () => {
+    const [running, done] = [ask(), ask()];
+    mac.store.move(running.id, ['waiting'], 'running', { decidedBy: 'rule' });
+    mac.store.move(done.id, ['waiting'], 'done', { decidedBy: 'rule' });
+    for (const call of [running, done]) {
+      await open(call);
+      expect(at().note).toBe('This question was answered already.');
+    }
+  });
+
+  it('look again by themselves without saying the last thing once more', async () => {
+    await open(ask());
+    await at().press('Allow once');
+    expect(at().note).toBe('Allowed. It goes on now.');
+    await at().open(nextLook());
+    expect(at().title).toBe('Questions of your agents');
+    expect(at().note).toBe('');
+    // From then on it is always the same address.
+    expect(nextLook()).toBe(at().at);
+  });
+
+  it('do not keep the page open when nobody uses it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await at().open(`${mac.page.url}questions`);
+      const look = nextLook();
+      vi.setSystemTime(Date.now() + 29 * 60_000);
+      await at().open(look);
+      expect(at().title).toBe('Questions of your agents');
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      await at().open(look);
+      expect(at().title).toBe('This page is closed');
+      expect(at().document.querySelector('meta[http-equiv="refresh"]')).toBeNull();
+      await mac.page.ended;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('cannot be answered while the app does not run', async () => {

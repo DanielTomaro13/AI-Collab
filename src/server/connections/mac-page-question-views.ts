@@ -1,7 +1,7 @@
 import { html } from 'hono/html';
 import { TOOL_LIMITS } from '../../shared/connections.js';
 import { PROVIDER_DISPLAY_NAMES, formatMoment, joinNames } from '../../shared/wording.js';
-import { agentMark, chevron, type Html, type Sheet } from './mac-page-frame.js';
+import { AGAIN, agentMark, chevron, type Html, type Sheet } from './mac-page-frame.js';
 import { act, back, noteBox, type Note } from './mac-page-views.js';
 import { shownArgs } from './shown.js';
 import type { CallRow } from './types.js';
@@ -22,7 +22,7 @@ export interface Question {
 export function questionsSheet(base: string, questions: readonly Question[], o: { looksAgain: boolean; note: Note | null }): Sheet {
   return {
     title: 'Questions',
-    ...(o.looksAgain ? { again: 5 } : {}),
+    ...(o.looksAgain ? { again: { seconds: 5, at: `${base}/questions?${AGAIN}` } } : {}),
     body: html`${back(base)}
 <div class="head"><h1>Questions of your agents</h1><p>${questions.length > 0 ? 'Open one to read what would be done, and to answer.' : 'Nothing waits for your yes now.'}</p></div>
 ${noteBox(o.note)}

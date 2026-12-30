@@ -195,9 +195,12 @@ const APP_MARK = `<svg width="26" height="26" viewBox="0 0 512 512" aria-hidden=
 export interface Sheet {
   title: string;
   body: Html;
-  /** Asks for the page again after so many seconds. */
-  again?: number;
+  /** Asks for the page again after so many seconds. `at`: under this address, and not under the one it has now. */
+  again?: { seconds: number; at?: string };
 }
+
+/** In the address of a page that asks for itself: nobody did anything, so it does not keep the page open. */
+export const AGAIN = 'again';
 
 /** The whole document. There is no script in it, and its rules allow none. */
 export function sheet({ title, body, again }: Sheet): Html {
@@ -207,7 +210,7 @@ export function sheet({ title, body, again }: Sheet): Html {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-${again ? html`<meta http-equiv="refresh" content="${again}">` : ''}
+${again ? html`<meta http-equiv="refresh" content="${again.seconds}${again.at ? `; url=${again.at}` : ''}">` : ''}
 <title>${title} · AI-Collab</title>
 <style>${raw(STYLE)}</style>
 </head>
