@@ -63,6 +63,8 @@ describe('the words', () => {
     const done = step('Collect', 'done', 1, seat('claude', 'p1'), seat('grok', 'p1', { problem: 'limit' }));
     expect(describeSeats(done, [])).toBe('Claude');
     expect(describeGaps(done)).toEqual(['Only 1 of 2 answered here. Grok is at its limit.']);
+    const stopped = step('Collect', 'done', 1, seat('claude', 'p1'), seat('grok', 'p1', { problem: 'stopped' }));
+    expect(describeGaps(stopped)).toEqual(['Only 1 of 2 answered here. You stopped Grok.']);
     expect(describeGaps({ ...step('Pick', 'now', 2, seat('codex')), shortened: ['Collect 1'] })).toEqual([
       'Too long to finish in one piece: only the start and the end of "Collect 1" could be passed on.',
     ]);
@@ -82,6 +84,7 @@ describe('the words', () => {
     expect(describeEnd(view({ state: 'stopped', part: 2, steps, problem: { code: 'stopped' } }))).toBe(
       'You stopped it at step 2 of 2. What is done stays.',
     );
+    expect(describeEnd(view({ state: 'stopped', steps: [{ ...steps[0]!, state: 'failed' }, steps[1]!] }))).toBe('You stopped it at step 1 of 2.');
     expect(describeEnd(view({ state: 'gaps', steps: [steps[1]!], problem: { code: 'left_for_you' } }))).toBe(
       'Your plans are more than 85% used. The rest is left for you.',
     );
