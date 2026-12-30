@@ -44,8 +44,8 @@ export interface LibraryCase {
   allInOne?: string;
   web: boolean;
   folder?: { name: string; files: Record<string, string> };
-  /** Set for a scheduled task. */
-  task?: { dueAt: number; due: string; earlier: EarlierText[]; more: { title: string; text: string }[] };
+  /** Set for a scheduled task. `now` tells when it is, `earlier` holds the newest result first. */
+  task?: { dueAt: number; now: string; earlier: EarlierText[]; more: { title: string; text: string }[] };
   /** What a good answer does, for whoever reads the pair. The judge does not get it: it is our own opinion. */
   good: string;
   /** Says in plain words what is wrong; an empty list means that the answers pass. */
@@ -94,21 +94,26 @@ const workflowsOf = ({ plain, allInOne, cases }: WorkflowCases): Filled[] =>
   }));
 
 /** Local time, like the times of a task. `day` is midnight of that day in UTC, as `dayOf` gives it. */
-function timeOn(day: number, at: string): { dueAt: number; due: string } {
+function timeOn(day: number, at: string): { dueAt: number; now: string } {
   const [year = 0, month = 1, date = 1] = new Date(day).toISOString().slice(0, 10).split('-').map(Number);
   const [hour = 0, minute = 0] = at.split(':').map(Number);
+  const time = at.replace(/^0/, '');
   return {
     dueAt: new Date(year, month - 1, date, hour, minute).getTime(),
-    due: `${fillDates('{{0|full}}', day)}, ${at.replace(/^0/, '')}`,
+    now: fillDates(`This is for {{0|full}}, ${time}. It is ${time} now.`, day),
   };
 }
+
+/** The words of the scheduler (`src/server/schedules/briefing.ts`), as a task gets them. */
+const OLDER_TITLE = 'The first lines of your older results, oldest first';
+const SAID_TITLE = 'What the user wrote below your last result. It is a wish for the next results.';
 
 const tasksOf = ({ plain, at, web = false, cases }: TaskCases, today: number): Filled[] =>
   cases.map((one: TaskCase) => {
     const dayOfResult = ({ day = 0, date }: EarlierResult) => (date ? Date.parse(date) : today + day * DAY_MS);
     const more = [
-      { title: 'First lines of your results before those, the oldest first', text: (one.firstLines ?? []).join('\n') },
-      { title: 'What the user wrote below your last result. It is a wish for the next results.', text: (one.wrote ?? []).join('\n') },
+      { title: OLDER_TITLE, text: (one.firstLines ?? []).join('\n') },
+      { title: SAID_TITLE, text: (one.wrote ?? []).join('\n\n') },
     ];
     return {
       id: one.id, kind: one.kind, good: one.good, web,
@@ -118,8 +123,8 @@ const tasksOf = ({ plain, at, web = false, cases }: TaskCases, today: number): F
       ...(one.files ? { folder: { name: one.project ?? 'project', files: one.files } } : {}),
       task: {
         ...timeOn(today + (one.day ?? 0) * DAY_MS, at),
-        earlier: (one.earlier ?? []).map(({ text, from, ...when }, i) => ({
-          title: `${i === 0 ? 'Your last result' : 'An earlier result'}, ${timeOn(dayOfResult(when), at).due}`,
+        earlier: (one.earlier ?? []).map(({ text, from, ...when }) => ({
+          title: fillDates('Your result of {{0|full}}', dayOfResult(when)),
           text,
           from,
         })),

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { sayProblem } from '../../src/shared/library-words.js';
 import type { RunExtras } from '../../src/shared/run-extras.js';
 import type { MessageRecord, ProviderId, QualityTier } from '../../src/shared/types.js';
 import { ApiFailure, type StartRunBody, type ThreadChoices } from '../client.js';
@@ -14,6 +15,10 @@ import type { LibraryCase, Way } from './cases.js';
 const WORKFLOW_POLL_MS = 500;
 /** The judge is always asked to think longer, whatever the answers are made with. */
 const JUDGE_QUALITY: QualityTier = 'deep';
+
+/** The words of the scheduler (`src/server/schedules/briefing.ts`), as a task gets them. */
+const FIRST_TIME = 'This is the first time, so there are no results of yours yet.';
+const ONLY_NEWS = 'If there is nothing to report by these rules, write only NOTHING NEW.';
 
 /** What came back, and what is known about how it was made. */
 export interface Reply {
@@ -86,11 +91,12 @@ export class Player {
   private howFor({ item, allInOne, task }: LibraryCase, way: Way, earlier: readonly string[], choices: ThreadChoices): How {
     const { client } = this.opts.session;
     if (task) {
-      const more = [...task.earlier.map(({ title }, i) => ({ title, text: earlier[i]! })), ...task.more];
+      const more = [...task.earlier.map(({ title }, i) => ({ title, text: earlier[i]! })).reverse(), ...task.more];
       const text = [
         ...(way === 'ours' ? [item.text] : []),
-        `This is for ${task.due}.`,
-        ...(item.schedule?.tell === 'news' ? ['If nothing has changed since your last result, write only NOTHING NEW.'] : []),
+        task.now,
+        ...(task.earlier.length === 0 ? [FIRST_TIME] : []),
+        ...(item.schedule!.tell === 'news' ? [ONLY_NEWS] : []),
       ].join('\n\n');
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const begin = this.beginWith({
@@ -222,7 +228,8 @@ export class Player {
       if (view.state !== 'working') {
         const run = detail.runs.find(({ id: runId }) => runId === view.resultRunId);
         if (view.state !== 'done' || !run) {
-          throw new InfraError('WORKFLOW_UNFINISHED', view.problem ?? `The workflow ended as ${view.state}.`);
+          const code = view.problem?.code;
+          throw new InfraError(code ?? 'WORKFLOW_UNFINISHED', code ? sayProblem(code) : `The workflow ended as ${view.state}.`);
         }
         return readTurn(run, detail.messages).answers[0]!.text;
       }

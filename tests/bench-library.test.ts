@@ -119,14 +119,14 @@ describe('the cases of the library', () => {
   it('gives each task its time and names its earlier results by their days', () => {
     const [first, , third] = casesOn('2026-12-30', ['dinner-plan']).sort((a, b) => a.day - b.day);
     expect(first!.task).toMatchObject({
-      due: 'Wednesday 30 December 2026, 17:00',
+      now: 'This is for Wednesday 30 December 2026, 17:00. It is 17:00 now.',
       dueAt: new Date(2026, 11, 30, 17, 0).getTime(),
-      earlier: [{ title: 'Your last result, Wednesday 23 December 2026, 17:00' }],
+      earlier: [{ title: 'Your result of Wednesday 23 December 2026' }],
     });
     expect(first!.task!.earlier[0]!.text).toContain('- Monday 28 December: chicken');
-    expect(third!.task!.earlier).toMatchObject([{ from: 'second-week' }, { title: 'An earlier result, Wednesday 23 December 2026, 17:00' }]);
+    expect(third!.task!.earlier).toMatchObject([{ from: 'second-week' }, { title: 'Your result of Wednesday 23 December 2026' }]);
     const [, , happened] = casesOn('2026-12-30', ['watch-a-topic']);
-    expect(happened!.task!.earlier[0]!.title).toBe('Your last result, Tuesday 10 November 2026, 12:00');
+    expect(happened!.task!.earlier[0]!.title).toBe('Your result of Tuesday 10 November 2026');
   });
 
   it('counts links that stood in the last result already', () => {
@@ -143,7 +143,7 @@ describe('the blind comparison', () => {
 
   it('shows both answers in the same way and says nothing about where they come from', () => {
     const prompt = judgePrompt(one!, side('First plan'), side('Second plan'));
-    expect(prompt).toContain('this time it is for Wednesday 6 January 2027, 17:00');
+    expect(prompt).toContain('This is for Wednesday 6 January 2027, 17:00.');
     expect(prompt).toMatch(/<earlier_results_(\w+)>\nDinners of last week\n<\/earlier_results_\1>/);
     expect(prompt).toMatch(/<answer_A_(\w+)>\nFirst plan\n<\/answer_A_\1>\n\n<answer_B_\1>\nSecond plan\n<\/answer_B_\1>/);
     for (const word of [one!.good, one!.item.title, 'library', 'plain']) expect(prompt).not.toContain(word);
@@ -311,7 +311,7 @@ describe('a run with stand-ins for the agents', () => {
         { find: ['You improve a text', 'Shorter please'], reply: 'BETTER, and short' },
         { find: ['You improve a text'], reply: 'BETTER' },
         { find: ['name="Explain this project"', 'tool-shed'], reply: 'BETTER: npm start, lists/tools.json, SHED_MAIL' },
-        { find: ['name="Learn a little"', 'You already know the lesson called BETTER'], reply: 'Lesson 5?' },
+        { find: ['name="Learn a little"', 'Your result of', 'You already know the lesson called BETTER'], reply: 'Lesson 5?' },
         { find: ['Give the user the next small lesson', 'un vaso'], reply: 'You already know the lesson called BETTER: mí, un vaso?' },
         { find: ['Give the user the next small lesson'], reply: 'BETTER?' },
         { find: '', reply: 'Plain' },
@@ -344,12 +344,40 @@ describe('a run with stand-ins for the agents', () => {
     const tomorrow = fillDates('{{+1|full}}', dayOf(new Date())).replace(' ', ', ');
     expect(asked('claude').filter((text) => text.startsWith(`Today is ${tomorrow}`))).toHaveLength(2);
 
+    expect(asked('claude').filter((text) => text.includes('This is the first time'))).toHaveLength(2);
+
     const seen = asked('grok');
     expect(seen).toHaveLength(cases.length * 2);
     for (const text of seen) expect(text).not.toMatch(/name="Editor"|You improve a text|What a good answer does/);
     expect(stdout).toContain('| Editor | Role | 0/3 | 3 / 0 / 0 (3 clear) | - | no |');
     expect(fs.readFileSync(inside('out', 'pairs', 'editor.md'), 'utf8')).toContain('### With the library\n\n> BETTER\n\n> BETTER, and short');
     expect(leftovers()).toEqual([]);
+  }, E2E_TIMEOUT_MS);
+
+  it('plays a workflow with everybody and compares it with one agent that gets all steps', async () => {
+    const env = standIns(
+      [
+        { ...judges, prefers: 'BETTER' },
+        { find: 'Work in two passes', reply: 'All steps at once' },
+        { find: 'Three agents wrote the same thing', reply: 'BETTER text' },
+        { find: 'Two other agents write it too', reply: 'A draft' },
+        { find: '', reply: 'Plain' },
+      ],
+      { delayMs: 0 },
+    );
+    const { code, stdout } = await bench([...library, '--item', 'three-drafts', '--small'], env);
+    expect(code).toBe(0);
+    const { cases } = read();
+    for (const { ways, comparisons } of cases) {
+      expect(ways.map(({ way, answers, error }) => [way, answers, error])).toEqual([
+        ['ours', ['BETTER text'], null],
+        ['plain', ['Plain'], null],
+        ['all-in-one', ['All steps at once'], null],
+      ]);
+      expect(ways[0]).toMatchObject({ calls: 4, agents: expect.arrayContaining(['claude', 'grok']) as string[] });
+      expect(comparisons.map(({ against, result }) => [against, result])).toEqual([['plain', 'win'], ['all-in-one', 'win']]);
+    }
+    expect(stdout).toMatch(/\| Three drafts, one text \| Workflow \| \d\/3 \| 3 \/ 0 \/ 0 \(3 clear\) \| 3 \/ 0 \/ 0/);
   }, E2E_TIMEOUT_MS);
 
   it('calls it a tie when the judge only takes what stands first', async () => {

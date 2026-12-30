@@ -40,7 +40,7 @@ export function judgePrompt(one: LibraryCase, first: Side, second: Side): string
   return [
     HOW_TO_JUDGE,
     ...(one.task
-      ? [`The person has set this up once. It is done by itself at a set time, without anybody there, and this time it is for ${one.task.due}.`]
+      ? [`The person has set this up once. It is done by itself at a set time, without anybody there. ${one.task.now}`]
       : []),
     block('wrote', numbered(one.messages, 'message')),
     ...(files.length > 0 ? [block('their_files', files.join('\n\n'))] : []),
