@@ -44,5 +44,8 @@ export function whyNoAnswer(repo: Repository, one: Try, agent: ProviderId): Libr
   const leftOut = routing?.leftOut?.find((who) => who.agent === agent)?.why;
   if (leftOut === 'limit') return 'limit';
   if (leftOut === 'login') return 'signed_out';
-  return CODE_OF_ERROR[message?.errorCode ?? ''] ?? one.why ?? 'agent_failed';
+  const code = CODE_OF_ERROR[message?.errorCode ?? ''];
+  // An app that closes breaks off its answers the same way as the owner does.
+  if (code === 'stopped' && one.why === 'cut_off') return 'cut_off';
+  return code ?? one.why ?? 'agent_failed';
 }
