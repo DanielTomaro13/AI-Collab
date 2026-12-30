@@ -96,6 +96,27 @@ describe('how a linked AI is', () => {
   });
 });
 
+describe('an own computer', () => {
+  it('never rests, whatever its answers were', async () => {
+    const { registry, ask } = registryOf(desk);
+    const ai = link('ollama');
+    server.habit = 'breaks-off';
+    for (let n = 0; n < 6; n += 1) expect((await ask(ai, { userInitiated: false })).error).toMatchObject({ code: 'API_UPSTREAM_ERROR' });
+    expect(desk.db.get('SELECT * FROM provider_circuit_state WHERE provider = ?', ai.id)).toBeUndefined();
+    expect((await registry.getHealth(ai.id)).linked!.state).toBe('ready');
+    server.habit = null;
+    expect((await ask(ai, { userInitiated: false })).text).toBe(ANSWER);
+  });
+
+  it('is not even asked with a picture that it cannot see', async () => {
+    const { ask } = registryOf(desk);
+    const attachments = [{ id: 'a', messageId: 'm', filename: 'a.png', mimeType: 'image/png', sizeBytes: 1, storagePath: '/nowhere.png', createdAt: 0 }];
+    expect((await ask(link('ollama'), { request: { attachments } })).events).toEqual([
+      { type: 'error', code: 'PROVIDER_UNAVAILABLE', message: 'Study cannot look at pictures.', retryable: false },
+    ]);
+  });
+});
+
 describe('a company', () => {
   const setup = () => {
     const ai = link('company');

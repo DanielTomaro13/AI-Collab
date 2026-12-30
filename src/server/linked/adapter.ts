@@ -72,12 +72,7 @@ export class LinkedAdapter implements ProviderAdapter {
     }
     const { ai, permit } = link;
     yield { type: 'init', provider: id, transport: this.transport, model: ai.settings.models[req.quality] };
-    const attachments = req.attachments ?? [];
-    if (attachments.length > 0 && !ai.settings.seesPictures) {
-      yield problemEvent(ERROR_CODES.PROVIDER_UNAVAILABLE, `${agentName(id)} cannot look at pictures.`);
-      return;
-    }
-    const pictures = await readPictures(attachments);
+    const pictures = await readPictures(req.attachments ?? []);
     if (!pictures) {
       yield problemEvent(ERROR_CODES.VALIDATION_ERROR, 'A picture could not be read.');
       return;

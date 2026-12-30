@@ -198,9 +198,7 @@ describe('pictures', () => {
     });
   });
 
-  it('are not sent to a model without eyes, when they are gone, or when they are too large', async () => {
-    const blind = await ask(link('company'), { attachments: [picture()] });
-    expect(blind.error).toMatchObject({ code: 'PROVIDER_UNAVAILABLE', message: 'Cloud Example cannot look at pictures.' });
+  it('are not sent when they are gone, or when they are too large', async () => {
     const ai = link('ollama', { seesPictures: true });
     const gone = await ask(ai, { attachments: [{ ...picture(), storagePath: path.join(desk.dir, 'nothing.png') }] });
     expect(gone.error).toMatchObject({ code: 'VALIDATION_ERROR', message: 'A picture could not be read.' });
