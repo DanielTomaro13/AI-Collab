@@ -138,6 +138,52 @@ function whoCan(who: Who, seats: readonly Seat[], ready: readonly ProviderId[]):
   return others.length > 0 ? others : [...ready.slice(1), ready[0]!];
 }
 
+/**
+ * After this part it is known who really did the steps so far. Whoever should not have done one, or
+ * should be the same as there, is chosen again for the steps that have not begun. Null when nobody
+ * changes. `ready`: the agents that can answer, best first.
+ */
+export function castLater(
+  { seats, parts, steps }: Pick<WorkflowPlan, 'seats' | 'parts' | 'steps'>,
+  part: number,
+  answered: readonly Seat[],
+  ready: readonly ProviderId[],
+): Cast | null {
+  const begun = parts.slice(0, part);
+  const count = begun.flat().length;
+  const lastBegun = seats[count - 1]?.step ?? 0;
+  const cast = [...answered];
+  const later = seats.slice(count).map((seat) => {
+    const agent = seat.step > lastBegun ? chooseAgain(steps[seat.step - 1]!.who, seat, seats, cast, ready) : seat.agent;
+    cast.push({ ...seat, agent });
+    return { ...seat, agent };
+  });
+  if (later.every(({ agent }, i) => agent === seats[count + i]!.agent)) return null;
+  const laterParts = splitIntoParts(steps, later).map((places) => places.map((i) => count + i));
+  return { seats: [...seats.slice(0, count), ...later], parts: [...begun, ...laterParts] };
+}
+
+function chooseAgain(
+  who: Who,
+  seat: Seat,
+  planned: readonly Seat[],
+  cast: readonly Seat[],
+  ready: readonly ProviderId[],
+): ProviderId {
+  if (typeof who === 'string') return seat.agent;
+  if ('same' in who) {
+    const authors = agentsOf(cast, who.same);
+    return authors[seat.place % authors.length] ?? seat.agent;
+  }
+  const authorsIn = (all: readonly Seat[]) => who.not.flatMap((step) => agentsOf(all, step));
+  const authors = authorsIn(cast);
+  // With too few agents it was meant to be one of them from the start.
+  if (!authors.includes(seat.agent) || authorsIn(planned).includes(seat.agent)) return seat.agent;
+  const others = ready.filter((agent) => !authors.includes(agent));
+  const beside = agentsOf(cast, seat.step);
+  return others.find((agent) => !beside.includes(agent)) ?? others[0] ?? seat.agent;
+}
+
 /** Neighbours go into one run when they read the same and each has an agent of its own. */
 function splitIntoParts(steps: readonly WorkflowStep[], seats: readonly Seat[]): number[][] {
   const parts: number[][] = [];

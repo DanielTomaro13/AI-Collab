@@ -32,6 +32,14 @@ export interface Try {
   shortened: string[];
 }
 
+/** What becomes of a workflow. A problem or an end that is not named is over. */
+interface Change {
+  part?: number;
+  plan?: StoredPlan;
+  problem?: Work['problem'];
+  finishedAt?: number;
+}
+
 interface WorkRow {
   id: string;
   thread_id: string;
@@ -118,11 +126,13 @@ export class WorkflowStore {
       .map(({ id }) => id);
   }
 
-  move(id: string, state: WorkflowState, change: { part?: number; problem?: Work['problem']; finishedAt?: number } = {}): void {
+  move(id: string, state: WorkflowState, change: Change = {}): void {
     this.db.run(
-      `UPDATE workflow_runs SET state = ?, part = COALESCE(?, part), problem_json = ?, finished_at = ? WHERE id = ?`,
+      `UPDATE workflow_runs SET state = ?, part = COALESCE(?, part), plan_json = COALESCE(?, plan_json),
+       problem_json = ?, finished_at = ? WHERE id = ?`,
       state,
       change.part ?? null,
+      change.plan ? JSON.stringify(change.plan) : null,
       change.problem ? JSON.stringify(change.problem) : null,
       change.finishedAt ?? null,
       id,

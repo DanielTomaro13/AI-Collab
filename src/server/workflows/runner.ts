@@ -2,9 +2,11 @@ import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import { LOCK_SCREEN, type LibraryCode } from '../../shared/library-words.js';
 import { whyNotReady } from '../../shared/readiness.js';
 import { isTextFile } from '../../shared/text-files.js';
-import type { AttachmentInput, ProviderId } from '../../shared/types.js';
+import { PROVIDER_IDS, type AttachmentInput, type ProviderId } from '../../shared/types.js';
 import {
+  castLater,
   isNearlyUsedUp,
+  type Cast,
   type Seat,
   type WorkflowPlan,
   type WorkflowProblem,
@@ -19,7 +21,7 @@ import { refusal } from '../library/refuse.js';
 import { fileTextLimit } from '../orchestrator/attached-files.js';
 import type { StartRunOptions } from '../orchestrator/engine.js';
 import { listRoutableProviders, providerCanReceiveImages } from '../orchestrator/router.js';
-import { answersOf, isSameSeat, whyNoAnswer } from './answers.js';
+import { answersOf, isSameSeat, whyNoAnswer, type Answer } from './answers.js';
 import type { WorkflowDeps } from './index.js';
 import { runOptions } from './run-options.js';
 import { WorkflowStore, type StoredPlan, type Try, type Work } from './store.js';
@@ -313,7 +315,7 @@ export class Runner implements WorkflowRunner {
       if (timesCut < MAX_TRIES) return this.addTry(work, open.map(asked), tries);
       if (unanswered.length > 0) return this.giveUp(work, { code: 'cut_off' });
     }
-    if (unanswered.length === 0) return this.finishPart(work);
+    if (unanswered.length === 0) return this.finishPart(work, tries, answers);
 
     const able = await this.whoCan(work);
     const next: Seat[] = [];
@@ -322,7 +324,7 @@ export class Runner implements WorkflowRunner {
         .filter((one) => one.why !== 'cut_off')
         .flatMap((one) => one.seats.filter(({ step }) => step === seat.step).map(({ agent }) => ({ agent, one })));
       const times = new Set(failed.map(({ one }) => one.try)).size;
-      const others = this.standIns(work, seat, able).filter((agent) => !failed.some((f) => f.agent === agent));
+      const others = this.standIns(work, seat, able, answers).filter((agent) => !failed.some((f) => f.agent === agent));
       const latest = failed.at(-1);
       const agent = pickFor(seat, latest?.agent, others, able, next);
       if (latest && (times >= MAX_TRIES || agent === null)) {
@@ -342,11 +344,25 @@ export class Runner implements WorkflowRunner {
     return true;
   }
 
-  private finishPart(work: Work): boolean {
-    if (work.part >= work.plan.parts.length) return this.end(work, 'done');
-    this.store.move(work.id, 'working', { part: work.part + 1 });
+  private async finishPart(work: Work, tries: readonly Try[], answers: readonly Answer[]): Promise<boolean> {
+    const { plan, part } = work;
+    if (part >= plan.parts.length) return this.end(work, 'done');
+    const cast = await this.castRest(work, answers);
+    if (!this.isAsBefore(work, tries)) return true;
+    this.store.move(work.id, 'working', { part: part + 1, ...(cast ? { plan: { ...plan, ...cast } } : {}) });
     this.announce(work, 'working');
     return true;
+  }
+
+  /** A stand-in finishes what it wrote, and somebody else checks it. Null when nobody changes. */
+  private async castRest(work: Work, answers: readonly Answer[]): Promise<Cast | null> {
+    const { plan, part } = work;
+    // Who can answer is only looked up when somebody else has to take a later step.
+    if (!castLater(plan, part, answers, PROVIDER_IDS)) return null;
+    const isReplaced = (agent: ProviderId) =>
+      plan.seats.some((seat) => seat.agent === agent && answers.some((one) => isSameSeat(one, seat) && one.agent !== agent));
+    const able = takingPartFirst(plan, await this.whoCan(work));
+    return castLater(plan, part, answers, [...able.filter((agent) => !isReplaced(agent)), ...able.filter(isReplaced)]);
   }
 
   /** Nobody is there for a scheduled task, so it ends where another workflow waits for the user. */
@@ -395,13 +411,13 @@ export class Runner implements WorkflowRunner {
       .map(({ id }) => id);
   }
 
-  /** Those who take part already come first, because the user has seen their names. */
-  private standIns({ plan }: Work, seat: Seat, able: readonly ProviderId[]): ProviderId[] {
+  /** Whoever wrote what this step looks at comes last. */
+  private standIns({ plan }: Work, seat: Seat, able: readonly ProviderId[], answers: readonly Answer[]): ProviderId[] {
     const { who } = plan.steps[seat.step - 1]!;
-    const authors = typeof who === 'object' && 'not' in who ? plan.seats.filter(({ step }) => who.not.includes(step)) : [];
-    const rank = (agent: ProviderId): number =>
-      (authors.some((author) => author.agent === agent) ? 2 : 0) + (plan.seats.some((one) => one.agent === agent) ? 0 : 1);
-    return [...able].sort((a, b) => rank(a) - rank(b));
+    const not = typeof who === 'object' && 'not' in who ? who.not : [];
+    const isAuthor = (agent: ProviderId) => answers.some((one) => not.includes(one.step) && one.agent === agent);
+    const inOrder = takingPartFirst(plan, able);
+    return [...inOrder.filter((agent) => !isAuthor(agent)), ...inOrder.filter(isAuthor)];
   }
 
   private hasRoom({ plan }: Work, agent: ProviderId): boolean {
@@ -473,6 +489,12 @@ export class Runner implements WorkflowRunner {
     this.deps.logger.warn('workflow_check_failed', { reason: messageOf(err) });
   }
 }
+
+/** The user has seen their names. */
+const takingPartFirst = ({ seats }: Cast, able: readonly ProviderId[]): ProviderId[] => {
+  const takesPart = (agent: ProviderId) => seats.some((seat) => seat.agent === agent);
+  return [...able.filter(takesPart), ...able.filter((agent) => !takesPart(agent))];
+};
 
 /** The agent that the user chose takes the first open seat, and does nothing else in the same run. */
 function withAgent(open: readonly Seat[], agent: ProviderId): Seat[] {

@@ -142,6 +142,23 @@ describe('when an agent does not answer', () => {
     expect(t.asked().at(-1)).toMatchObject({ step: 'WEIGH', reads: ['OUT_AGAINST_antigravity', 'OUT_FOR_claude'] });
   });
 
+  it('a text by a stand-in is checked by somebody else and finished by its writer', async () => {
+    const t = await bootWorkflows();
+    t.h.fail = (call) => t.isStep(call, 'WRITE') && call.agent === 'claude';
+    const { id } = t.thread();
+    t.workflows.begin('w', id, planOf(WRITE));
+    const { steps } = await t.until(id, 'done');
+    const [write, check, finish] = steps.map(({ seats }) => seats[0]!);
+    expect(write).toMatchObject({ agent: 'grok', insteadOf: 'claude' });
+    expect(check!.agent).toBe('antigravity');
+    expect(finish!.agent).toBe('grok');
+    expect(finish).not.toHaveProperty('insteadOf');
+
+    t.h.fail = () => false;
+    t.workflows.act('w', { do: 'from', part: 1 });
+    expect((await t.until(id, 'done')).steps.map(({ seats }) => seats[0]!.agent)).toEqual(['claude', 'antigravity', 'claude']);
+  });
+
   it('counts an empty answer as none', async () => {
     const t = await bootWorkflows();
     const script = t.h.script;
