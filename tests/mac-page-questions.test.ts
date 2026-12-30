@@ -234,9 +234,9 @@ describe('questions on the Mac', () => {
       }
     });
 
-    it('that another agent asks for the same, wherever that question stands', async () => {
+    it('that another agent asks for the same', async () => {
       const other = ask(undefined, { agentId: 'grok' });
-      expect(await lines()).toEqual({ here: ['Grok asks for exactly the same in another question.'], inTheApp: ['Grok asks for exactly the same in a question above.'] });
+      expect(await said()).toEqual(['Grok asks for exactly the same in another question.']);
       await open(other);
       expect(at().document.querySelectorAll('.note li')).toHaveLength(0);
     });

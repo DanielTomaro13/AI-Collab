@@ -54,7 +54,7 @@ export function warningsOf(call: ToolCallView, all: readonly ToolCallView[]): st
   if (question?.webInTurn) lines.push(`Before this, ${nameOf(call)} searched the web ${times(question.webInTurn)}.`);
   const earlier = all.slice(0, all.findIndex((one) => one.id === call.id));
   const twin = earlier.find((one) => isWaitingCall(one) && one.question?.digest === question?.digest);
-  if (question && twin) lines.push(`${nameOf(twin)} asks for exactly the same in a question above.`);
+  if (question && twin) lines.push(`${nameOf(twin)} asks for exactly the same in another question.`);
   return lines;
 }
 
