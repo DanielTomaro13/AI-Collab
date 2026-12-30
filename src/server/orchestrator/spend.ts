@@ -44,7 +44,7 @@ function apiCostUsd(provider: ProviderId, model: string, usage: TokenUsage): num
  * while a turn is running, so only the events say which one answered.
  */
 export class TurnBill {
-  /** The API model that is answering now, or null while a subscription answers. */
+  /** The model of a paid API or of a linked AI that is answering now, or null while a subscription answers. */
   private model: string | null = null;
   private usage: TokenUsage = {};
   /** Paid attempts of this turn that have ended. */
@@ -55,14 +55,14 @@ export class TurnBill {
   add(event: AdapterEvent): void {
     if (event.type === 'init') {
       this.earlierUsd = this.paidUsd;
-      this.model = event.transport === 'api' ? event.model : null;
+      this.model = event.transport === 'api' || event.transport === 'linked' ? event.model : null;
       this.usage = {};
     } else if (event.type === 'usage' || event.type === 'done') {
       this.usage = { ...this.usage, ...event.usage };
     }
   }
 
-  /** Null when only a subscription was used. */
+  /** Null when only a subscription was used. An own computer says no price, so it comes to 0. */
   get paidUsd(): number | null {
     if (this.model === null) return this.earlierUsd;
     return (this.earlierUsd ?? 0) + apiCostUsd(this.provider, this.model, this.usage);

@@ -73,6 +73,15 @@ function formsOf(secret: string): string[] {
 
 const forRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
 
+/** Takes keys out of a text, in every form in which a service may send them back. Shorter ones than `SHORTEST_KEY` stay. */
+export function takeOut(secrets: readonly string[], text: string): string {
+  const whole = secrets.filter((secret) => secret.length >= SHORTEST_KEY);
+  const forms = [...new Set(whole.flatMap(formsOf))].filter((form) => form.length >= SHORTEST_KEY);
+  if (forms.length === 0) return text;
+  forms.sort((a, b) => b.length - a.length);
+  return text.replace(new RegExp(forms.map(forRegExp).join('|'), 'gi'), '[REDACTED]');
+}
+
 function fileOf(folder: string, id: string, ending: string): string {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error('This is not the id of a connection.');
   return path.join(folder, `${id}.${ending}`);
@@ -148,12 +157,7 @@ export function keysOf(dataDir: string): ConnectionKeyFiles {
       // Also what a crash left behind while the file was written.
       for (const name of names.filter((n) => n.startsWith(file))) fs.rmSync(path.join(folder, name), { force: true });
     },
-    scrub(id, text) {
-      const forms = [...new Set(secretsIn(read(id)).flatMap(formsOf))].filter((form) => form.length >= SHORTEST_KEY);
-      if (forms.length === 0) return text;
-      forms.sort((a, b) => b.length - a.length);
-      return text.replace(new RegExp(forms.map(forRegExp).join('|'), 'gi'), '[REDACTED]');
-    },
+    scrub: (id, text) => takeOut(secretsIn(read(id)), text),
     async alone(id, work) {
       const mine = path.basename(fileOf(folder, id, `${randomBytes(8).toString('hex')}.lock`));
       while (!tryLock(folder, id, mine)) await sleep(LOCK_LOOK_MS * (1 + Math.random()));

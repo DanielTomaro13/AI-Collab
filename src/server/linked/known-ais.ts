@@ -1,0 +1,137 @@
+import type { QualityTier } from '../../shared/types.js';
+import type { LinkedAi, Price, Thinks } from './types.js';
+
+/** Something that is linked with a few taps, because its address and its ways are known. */
+export interface KnownAi {
+  /** Kept in `linked_ais.choice`. */
+  key: string;
+  name: string;
+  /** On the owner's own computers. Otherwise a company, with a key. */
+  isHome: boolean;
+  speaks: LinkedAi['speaks'];
+  /** What every path is put behind. Missing: the owner types it. */
+  address?: string;
+  /** Another form of the address that the owner may have, for example of a region. */
+  otherAddress?: string;
+  /** Where its server is looked for on this Mac, the usual port first. */
+  ports?: readonly number[];
+  /** The list of its models, below the address. */
+  list: string;
+  /** What a model can do, counted from the top of that server and not from the address. */
+  facts?: string;
+  /** Suggested only when the server lists them. */
+  models?: Record<QualityTier, string>;
+  context?: number;
+  seesPictures?: Record<QualityTier, boolean>;
+  thinks: Thinks;
+  price?: Record<QualityTier, Price>;
+  /** It sends questions on to other companies. */
+  passesOn?: true;
+  /** Fields that every question to it has. */
+  extras?: Record<string, unknown>;
+}
+
+/** When a person last compared the table with the pages of the services. */
+export const KNOWN_AIS_AT = Date.UTC(2026, 11, 30);
+export const OTHER_ADDRESS = 'other';
+
+/** Dollars per million tokens. Nobody asked these services with a real key yet. */
+export const KNOWN_AIS: readonly KnownAi[] = [
+  {
+    key: 'ollama',
+    name: 'Ollama',
+    isHome: true,
+    speaks: 'ollama',
+    address: 'http://127.0.0.1:11434',
+    ports: [11434],
+    list: '/api/tags',
+    facts: '/api/show',
+    thinks: 'ollama',
+  },
+  {
+    key: 'lm-studio',
+    name: 'LM Studio',
+    isHome: true,
+    speaks: 'chat',
+    address: 'http://127.0.0.1:1234/v1',
+    ports: [1234],
+    list: '/models',
+    facts: '/api/v1/models',
+    thinks: 'no',
+  },
+  {
+    key: 'llama-cpp',
+    name: 'llama.cpp',
+    isHome: true,
+    speaks: 'chat',
+    address: 'http://127.0.0.1:9931/v1',
+    // Older versions listen on the second one.
+    ports: [9931, 8080],
+    list: '/models',
+    facts: '/props',
+    thinks: 'no',
+  },
+  {
+    key: 'deepseek',
+    name: 'DeepSeek',
+    isHome: false,
+    speaks: 'chat',
+    address: 'https://api.deepseek.com',
+    list: '/models',
+    models: { fast: 'deepseek-flash', deep: 'deepseek-v4-pro' },
+    context: 1_000_000,
+    seesPictures: { fast: true, deep: false },
+    thinks: 'deepseek',
+    price: { fast: { in: 0.3, out: 1.2 }, deep: { in: 1.32, out: 3.96 } },
+  },
+  {
+    key: 'qwen',
+    name: 'Qwen',
+    isHome: false,
+    speaks: 'chat',
+    address: 'https://maas.qwencloudapi.com/compatible-mode/v1',
+    otherAddress: 'https://….maas.aliyuncs.com/compatible-mode/v1',
+    list: '/models',
+    models: { fast: 'qwen3.8-flash', deep: 'qwen4-max' },
+    context: 1_000_000,
+    seesPictures: { fast: true, deep: true },
+    thinks: 'qwen',
+    price: { fast: { in: 0.15, out: 0.47 }, deep: { in: 1.5, out: 4.5 } },
+  },
+  {
+    key: 'hugging-face',
+    name: 'Hugging Face',
+    isHome: false,
+    speaks: 'chat',
+    address: 'https://router.huggingface.co/v1',
+    list: '/models',
+    models: { fast: 'deepseek-ai/DeepSeek-V4.1-Flash', deep: 'zai-org/GLM-5.4' },
+    thinks: 'effort',
+    passesOn: true,
+  },
+  {
+    key: 'openrouter',
+    name: 'OpenRouter',
+    isHome: false,
+    speaks: 'chat',
+    address: 'https://openrouter.ai/api/v1',
+    list: '/models',
+    models: { fast: 'deepseek/deepseek-v4.1-flash', deep: 'qwen/qwen4-max' },
+    thinks: 'nested',
+    passesOn: true,
+    extras: { provider: { data_collection: 'deny' } },
+  },
+  { key: OTHER_ADDRESS, name: 'Another address', isHome: false, speaks: 'chat', list: '/models', thinks: 'no' },
+];
+
+/** Buttons under "Another address". They fill in a name and an address and know nothing else. */
+export const ADDRESS_BUTTONS: ReadonlyArray<{ name: string; address: string }> = [
+  { name: 'Mistral', address: 'https://api.mistral.ai/v1' },
+  { name: 'Kimi', address: 'https://api.moonshot.ai/v1' },
+  { name: 'Z.ai', address: 'https://api.z.ai/api/paas/v4' },
+  { name: 'Groq', address: 'https://api.groq.com/openai/v1' },
+  { name: 'OpenAI API', address: 'https://api.openai.com/v1' },
+  { name: 'Google Gemini', address: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+];
+
+export const knownAi = (key: string): KnownAi => KNOWN_AIS.find((one) => one.key === key) ?? KNOWN_AIS.at(-1)!;

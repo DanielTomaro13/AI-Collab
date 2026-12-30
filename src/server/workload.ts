@@ -1,7 +1,10 @@
+import { linkedOnes } from '../shared/linked.js';
 import { readRunTeam } from '../shared/saved-teams.js';
 import {
   PROVIDER_IDS,
   TeamPlanSchema,
+  isAgentId,
+  isBuiltIn,
   type AgentMap,
   type MessageKind,
   type MessageStatus,
@@ -80,9 +83,6 @@ function listSteps(repo: Repository, scope: StepScope): AgentStep[] {
     .map((row) => ({ ...row, runActive: row.runActive === 1 }));
 }
 
-const isKnownAgent = (id: string): id is ProviderId =>
-  (PROVIDER_IDS as readonly string[]).includes(id);
-
 interface MeasuredStep extends AgentStep {
   agentId: ProviderId;
   work: WorkKind;
@@ -98,7 +98,7 @@ interface MeasuredStep extends AgentStep {
  */
 function measureStep(step: AgentStep, now: number): MeasuredStep | null {
   const work = workKindOf(step.kind);
-  if (!work || !isKnownAgent(step.agentId)) return null;
+  if (!work || !isAgentId(step.agentId)) return null;
   if (step.status === 'completed' && step.latencyMs === null) return null;
   if (!gotPlace(step)) return null;
   const running = step.status === 'streaming' && step.runActive;
@@ -165,7 +165,11 @@ function dayName(startMs: number): string {
 
 function groupByAgent(steps: readonly MeasuredStep[]): Map<ProviderId, MeasuredStep[]> {
   const groups = new Map<ProviderId, MeasuredStep[]>(PROVIDER_IDS.map((id) => [id, []]));
-  for (const step of steps) groups.get(step.agentId)!.push(step);
+  for (const step of steps) {
+    const own = groups.get(step.agentId);
+    if (own) own.push(step);
+    else groups.set(step.agentId, [step]);
+  }
   return groups;
 }
 
@@ -179,6 +183,8 @@ export class WorkloadService {
   constructor(
     private readonly repo: Repository,
     private readonly now: () => number = Date.now,
+    /** The agents that there are now, so that a linked AI is in the lists before it did anything. */
+    private readonly there: () => readonly ProviderId[] = () => PROVIDER_IDS,
   ) {}
 
   getOverview(scope: WorkloadScope): WorkloadOverview {
@@ -192,16 +198,19 @@ export class WorkloadService {
       .filter((s) => s.end > since || s.start >= since);
     const byAgent = groupByAgent(steps);
     const wordsOf = this.wordCounter(steps);
+    const workOf = (id: ProviderId) => summarizeAgent(id, byAgent.get(id) ?? [], since, wordsOf);
+    const linked = linkedOnes(new Set([...this.there(), ...byAgent.keys()]));
 
     return {
       since,
       now: this.listActiveRuns(),
-      agents: PROVIDER_IDS.map((id) => summarizeAgent(id, byAgent.get(id)!, since, wordsOf)),
+      agents: PROVIDER_IDS.map(workOf),
+      ...(linked.length > 0 ? { linked: linked.map(workOf) } : {}),
       days: starts.slice(0, -1).map((start, i) => ({
         day: dayName(start),
         workingMs: Object.fromEntries(
-          PROVIDER_IDS.flatMap((id) => {
-            const { workingMs } = measureWork(clip(byAgent.get(id)!, start, starts[i + 1]!));
+          [...PROVIDER_IDS, ...linked].flatMap((id) => {
+            const { workingMs } = measureWork(clip(byAgent.get(id) ?? [], start, starts[i + 1]!));
             return workingMs > 0 ? [[id, workingMs]] : [];
           }),
         ),
@@ -240,10 +249,8 @@ export class WorkloadService {
             agentCount: run.selectedAgents.length,
             status: run.status as RunStatus,
             startedAt: run.startedAt,
-            steps: describeActiveSteps(
-              run,
-              listSteps(this.repo, { runId: id }),
-              this.repo.listWorkItemsByRun(id),
+            ...apartFromLinked(
+              describeActiveSteps(run, listSteps(this.repo, { runId: id }), this.repo.listWorkItemsByRun(id)),
             ),
           },
         ];
@@ -266,6 +273,13 @@ export class WorkloadService {
   }
 }
 
+/** An older app knows only the four, so it does not get what somebody else does. */
+function apartFromLinked(all: readonly ActiveStep[]): Pick<ActiveRun, 'steps' | 'linkedSteps'> {
+  const isOfFour = (step: ActiveStep) => [step, ...step.waitsFor].every(({ agentId }) => isBuiltIn(agentId));
+  const linkedSteps = all.filter((step) => !isOfFour(step));
+  return { steps: all.filter(isOfFour), ...(linkedSteps.length > 0 ? { linkedSteps } : {}) };
+}
+
 /** What each agent does now in a run that is still going, and what is known to come after it. */
 export function describeActiveSteps(
   run: RunRecord,
@@ -274,7 +288,7 @@ export function describeActiveSteps(
 ): ActiveStep[] {
   const working = steps.flatMap((step): ActiveStep[] => {
     const kind = workKindOf(step.kind);
-    if (step.status !== 'streaming' || !kind || !isKnownAgent(step.agentId)) return [];
+    if (step.status !== 'streaming' || !kind || !isAgentId(step.agentId)) return [];
     const item = workItems.find((w) => w.messageId === step.id);
     const placed = gotPlace(step);
     return [

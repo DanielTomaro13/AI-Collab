@@ -15,6 +15,7 @@ import type { FileRef } from '../../shared/changes.js';
 import { decisionEffect } from '../../shared/decisions.js';
 import { AppError, ERROR_CODES, FOLDER_AWAY, getActionHint, type ErrorCode } from '../../shared/errors.js';
 import { chosenTexts } from '../../shared/library.js';
+import type { AnswerStage, LinkedStatus } from '../../shared/linked.js';
 import { parseMentions } from '../../shared/mentions.js';
 import {
   CouncilConfigSchema,
@@ -23,6 +24,7 @@ import {
   SynthesisVerdictSchema,
   TeamPlanSchema,
   TeamReviewSchema,
+  isBuiltIn,
   valuesOf,
   type AdapterEvent,
   type AdapterTurnRequest,
@@ -33,6 +35,7 @@ import {
   type DecisionCard,
   type DecisionOption,
   type LeftOut,
+  type LinkedId,
   type MessageKind,
   type MessageRecord,
   type PlanCheck,
@@ -58,7 +61,7 @@ import {
 } from '../../shared/types.js';
 import { describeFirstBack, describeNotReady, whyNotReady } from '../../shared/readiness.js';
 import { coverMissingSteps, type ThreadTeam } from '../../shared/saved-teams.js';
-import { agentName, nameAgents } from '../../shared/wording.js';
+import { agentName, nameAgents, promptName } from '../../shared/wording.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
 import { accessInRun, lookAtFolder, resolveTurnAccess, snapshotRunAccess } from '../access.js';
 import { NO_CHANGES } from '../changes/none.js';
@@ -77,6 +80,7 @@ import { readChosenTexts } from '../db/chosen-texts.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
 import { removeFromSearch } from '../db/search.js';
 import { HookRegistry } from '../hooks/registry.js';
+import { assertCalled, assertLinked } from '../linked/check.js';
 import { createLogger, sanitizePublicErrorDetail, type Logger } from '../logger.js';
 import { TraceStore, type RunTracer } from '../observability/trace.js';
 import {
@@ -367,6 +371,8 @@ export interface StartRunOptions {
   noAutoApi?: boolean;
   /** The team this was asked with, when that is not the one chosen in the conversation now. */
   team?: ThreadTeam | null;
+  /** Companies that the screen named before this was sent. Auto asks no other one. */
+  shownCompanies?: readonly LinkedId[];
   extras?: RunExtras;
 }
 
@@ -783,7 +789,7 @@ function formatTallyBlock(tally: CritiqueTally, roundIndex: number, nonce: strin
   if (tally.rankingScores.length > 0) {
     lines.push(
       `Ranking Tally (Borda points): ${tally.rankingScores
-        .map((r) => `${sanitizeUntrustedModelOutput(r.agentId)}=${r.points}`)
+        .map((r) => `${sanitizeUntrustedModelOutput(promptName(r.agentId))}=${r.points}`)
         .join(', ')}`,
     );
   }
@@ -792,8 +798,8 @@ function formatTallyBlock(tally: CritiqueTally, roundIndex: number, nonce: strin
       `Per-Agent Stances: ${tally.revisions
         .map(
           (r) =>
-            `${r.agentId}:${r.stance}${
-              r.refutedBy ? `(refuted_by:${sanitizeUntrustedModelOutput(r.refutedBy)})` : ''
+            `${promptName(r.agentId)}:${r.stance}${
+              r.refutedBy ? `(refuted_by:${sanitizeUntrustedModelOutput(promptName(r.refutedBy))})` : ''
             }`,
         )
         .join(', ')}`,
@@ -802,13 +808,13 @@ function formatTallyBlock(tally: CritiqueTally, roundIndex: number, nonce: strin
   if (tally.topRisks.length > 0) {
     lines.push(
       `Top Risks:\n${tally.topRisks
-        .map((r) => `- ${r.agentId}: ${sanitizeUntrustedModelOutput(r.risk)}`)
+        .map((r) => `- ${promptName(r.agentId)}: ${sanitizeUntrustedModelOutput(r.risk)}`)
         .join('\n')}`,
     );
   }
   if (tally.missingCritiques.length > 0) {
     lines.push(
-      `Missing R${roundIndex} Critiques (failed/aborted): ${tally.missingCritiques.join(', ')}`,
+      `Missing R${roundIndex} Critiques (failed/aborted): ${tally.missingCritiques.map(promptName).join(', ')}`,
     );
   }
   return fenceWithNonce('critique_tally', nonce, lines.join('\n'));
@@ -990,7 +996,13 @@ export class OrchestrationEngine {
     // A part of a workflow names its agents itself, and brings along what they are told.
     const isPart = Boolean(extras?.partOf);
     const fixedAgents = opts.fixedAgents || isPart;
-    const parsedMentions = parseMentions(fixedAgents ? '' : routingPrompt);
+    const parsedMentions = parseMentions(fixedAgents ? '' : routingPrompt, this.adapters.linkedMentions());
+    assertCalled(this.adapters, parsedMentions.mentionedAgents);
+    // A team goes on without those that are gone, like without anybody else who is not ready.
+    if (!isPart && !(opts.team === undefined ? thread.team : opts.team)) {
+      const steps = opts.relayConfig?.map((step) => step.agentId) ?? [];
+      assertLinked(this.adapters, [...(opts.selectedAgents ?? []), ...steps], 'Nobody was asked.');
+    }
     const qualityHint: QualityTier = opts.quality ?? thread.defaultQuality;
     const routingPolicy = resolveRoutingPolicy({
       routing: opts.routing,
@@ -1025,6 +1037,7 @@ export class OrchestrationEngine {
             : opts.selectedAgents,
         hasAttachments: Boolean(pictures),
         prefer: PROVIDER_IDS.filter((id) => access?.agents[id]?.changes),
+        shownCompanies: opts.shownCompanies,
       },
     );
 
@@ -3307,8 +3320,8 @@ export class OrchestrationEngine {
 
         const labelOf = (agentId: ProviderId): string =>
           handle.councilConfig.anonymizePeers
-            ? (shuffled.agentToLabel[agentId] ?? agentId)
-            : agentId;
+            ? (shuffled.agentToLabel[agentId] ?? promptName(agentId))
+            : promptName(agentId);
         const labelsIn = (critique: CouncilCritique): string =>
           this.critiqueLabels(handle.councilConfig, critique, (agentId) =>
             agentId === reviewerId ? 'you' : `your ${labelOf(agentId)}`,
@@ -3394,6 +3407,7 @@ export class OrchestrationEngine {
               nonce: critiqueNonce,
               anonymizePeers: handle.councilConfig.anonymizePeers,
               agentId: reviewerId,
+              peers: shuffled.peers.map((peer) => peer.agentId),
               ...(roundKind === 'rebuttal' ? { rebuttalRound: roundIndex } : {}),
             }),
             critiqueNonce,
@@ -3509,13 +3523,13 @@ export class OrchestrationEngine {
     const synthesisNonce = generateNonce();
     const sources = [
       ...r1Drafts.map((d) => ({
-        id: `${d.agentId}_round1`,
+        id: `${promptName(d.agentId)}_round1`,
         labels: '',
         text: withSources(d.content, d.citations),
       })),
       ...critiques.map((c) => ({
-        id: `${c.agentId}_round${c.roundIndex}`,
-        labels: this.critiqueLabels(handle.councilConfig, c, (agentId) => agentId),
+        id: `${promptName(c.agentId)}_round${c.roundIndex}`,
+        labels: this.critiqueLabels(handle.councilConfig, c, promptName),
         text: withSources(c.content, c.citations),
       })),
     ];
@@ -4068,6 +4082,11 @@ export class OrchestrationEngine {
     return null;
   }
 
+  /** What linked AIs in this conversation do before the first word of their answers, for a page that was just loaded. */
+  stagesOf(_threadId: string): { [messageId: string]: AnswerStage } {
+    return {};
+  }
+
   /** The user is busy with the plan, so the team does not start before the answer. */
   holdPlan(runId: string): void {
     const handle = this.activeRuns.get(runId);
@@ -4352,24 +4371,24 @@ export class OrchestrationEngine {
     const changesFiles = notes.copy.isOn && this.teamAccess(notes, [owner])[owner]?.changes === true;
     const peers = [
       ...inputs.map((s) => ({
-        label: `${s.item.owner}_${s.item.subtaskId}`,
+        label: `${promptName(s.item.owner)}_${s.item.subtaskId}`,
         text: withFacts(s),
       })),
       ...(revision?.reviews ?? []).map((r) => ({
-        label: `${r.agentId}_review`,
+        label: `${promptName(r.agentId)}_review`,
         text: withSources(formatReview(r, about, notes.copy.isOn), r.citations),
       })),
       ...(unfinished
         ? [
             {
-              label: `${unfinished.author}_unfinished`,
+              label: `${promptName(unfinished.author)}_unfinished`,
               text: withSources(unfinished.text, unfinished.citations),
             },
           ]
         : []),
     ];
     const draft = revision ? [withFacts(revision.draft)] : [];
-    const roles = work.items.map((w) => `- ${w.owner}: ${w.role} (${w.title})`);
+    const roles = work.items.map((w) => `- ${promptName(w.owner)}: ${w.role} (${w.title})`);
     const teamNotes = revision
       ? formatTeamNotes(revision.sections, work.questions)
       : // Nobody has been asked anything yet.
@@ -4476,7 +4495,7 @@ export class OrchestrationEngine {
     const nonce = generateNonce();
     const authors = [...new Set(sections.map((s) => s.item.owner))];
     const own = this.teamAccess(notes, [reviewer])[reviewer];
-    const peerLabel = (s: TeamSection) => `${s.item.owner}_${s.item.subtaskId}`;
+    const peerLabel = (s: TeamSection) => `${promptName(s.item.owner)}_${s.item.subtaskId}`;
     const teamNotes = formatTeamNotes(sections, work.questions);
     const prompt = this.buildSharedPrompt(notes, thread, nonce, {
       readers: [reviewer],
@@ -4550,7 +4569,7 @@ export class OrchestrationEngine {
               { forPrompt: true },
             ),
           ),
-          ...reviews.map((r, i) => fencePeerOutput(`${r.agentId}_review`, nonce, reviewTexts[i]!)),
+          ...reviews.map((r, i) => fencePeerOutput(`${promptName(r.agentId)}_review`, nonce, reviewTexts[i]!)),
         ];
       },
     });
@@ -4824,7 +4843,7 @@ export class OrchestrationEngine {
     if (await this.failIfThreadMissing(handle)) return;
     const thread = this.repo.getThread(handle.threadId)!;
 
-    const healthyNow = (await listRoutableProviders(this.adapters)).map((p) => p.id);
+    const healthyNow = (await listRoutableProviders(this.adapters, null, handle.selectedAgents)).map((p) => p.id);
     const participants = handle.selectedAgents.filter((id) => healthyNow.includes(id));
     if (participants.length === 0) {
       await this.finalizeRunAndPostProcess(handle, 'failed', {
@@ -6781,7 +6800,8 @@ export class OrchestrationEngine {
     relayConfig: RelayStepConfig[],
     leftOut: LeftOut[] = [],
   ): Promise<{ steps: RelayStepConfig[]; leftOut: LeftOut[] }> {
-    const ready = (await listRoutableProviders(this.adapters)).map((p) => p.id);
+    const inTeam = relayConfig.map((step) => step.agentId);
+    const ready = (await listRoutableProviders(this.adapters, null, inTeam)).map((p) => p.id);
     const { steps, standIns } = coverMissingSteps(relayConfig, ready);
     const covered = [...standIns].map(async ([agent, by]): Promise<LeftOut> => {
       const known = leftOut.find((one) => one.agent === agent);
@@ -7381,7 +7401,7 @@ export class OrchestrationEngine {
             ...others.map((text, i) => {
               const peer = peers[i]!;
               return fencePeerOutput(
-                councilConfig.anonymizePeers ? peer.label : peer.agentId,
+                councilConfig.anonymizePeers ? peer.label : promptName(peer.agentId),
                 critiqueNonce,
                 text,
               );
@@ -7407,13 +7427,13 @@ export class OrchestrationEngine {
       const synthesisNonce = generateNonce();
       const blocks = [
         ...answers.map((d) => ({
-          id: `${d.agentId}_round1`,
+          id: `${promptName(d.agentId)}_round1`,
           labels: '',
           text: withSources(d.content, d.citations),
         })),
         ...critiques.map((c) => ({
-          id: `${c.agentId}_round${c.roundIndex}`,
-          labels: this.critiqueLabels(councilConfig, c, (agentId) => agentId),
+          id: `${promptName(c.agentId)}_round${c.roundIndex}`,
+          labels: this.critiqueLabels(councilConfig, c, promptName),
           text: withSources(c.content, c.citations),
         })),
       ];
@@ -8274,7 +8294,7 @@ export class OrchestrationEngine {
     if (forced || !readExtras(run)?.neverPaid) {
       return this.assertDailyBudget(agents, this.attachmentsOf(run) !== undefined, forced);
     }
-    if (agents.some((id) => this.adapters.getConfiguredTransport(id) !== 'api')) return;
+    if (agents.some((id) => !this.adapters.costsMoney(id))) return;
     throw new AppError({
       code: ERROR_CODES.PROVIDER_UNAVAILABLE,
       message: agents.map((agent) => `${describeNotReady({ agent, why: 'paid' })}.`).join(' '),
@@ -8299,7 +8319,7 @@ export class OrchestrationEngine {
 
   /** Whether a turn may cost money. Turns on a subscription never do, whatever price their CLI estimates. */
   private mayUsePaidApi(agentId: ProviderId, hasImages: boolean, forced = false): boolean {
-    if (this.adapters.getConfiguredTransport(agentId) === 'api') return true;
+    if (this.adapters.costsMoney(agentId)) return true;
     const sentToApi =
       forced ||
       this.config.autoApiFallback ||
@@ -8325,11 +8345,13 @@ export class OrchestrationEngine {
         const health = await Promise.race([this.adapters.getHealth(target.agentId), stopped]);
         if (!health || controller.signal.aborted) return;
         if (this.shuttingDown || this.repo.db.isClosed) return;
+        const { linked } = health;
+        if (!linked && !isBuiltIn(target.agentId)) return;
         this.eventBus.publish({
           threadId: target.threadId,
           runId: target.runId,
           type: 'provider.status',
-          payload: { provider: target.agentId, health },
+          payload: linked ? ({ provider: linked.id, linked } satisfies LinkedStatus) : { provider: target.agentId, health },
         });
       } catch (err) {
         this.logger.warn('Provider status update failed', {

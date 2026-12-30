@@ -140,7 +140,7 @@ export class StartGate {
   private onPlan({ who }: ScheduledTask): ProviderId[] {
     const { adapters } = this.deps;
     return PROVIDER_IDS.filter(
-      (agent) => (who.length === 0 || who.includes(agent)) && adapters.getConfiguredTransport(agent) !== 'api',
+      (agent) => (who.length === 0 || who.includes(agent)) && !adapters.costsMoney(agent),
     );
   }
 

@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ERROR_CODES } from '../../shared/errors.js';
-import type {
-  AdapterTurnRequest,
-  AgentMap,
-  BuiltInId,
-  ProviderHealth,
-  ProviderId,
-  TransportMode,
+import {
+  isBuiltIn,
+  type AdapterTurnRequest,
+  type AgentMap,
+  type BuiltInId,
+  type ProviderHealth,
+  type ProviderId,
+  type TransportMode,
 } from '../../shared/types.js';
 import type { ProviderUsage, UsageOverview } from '../../shared/usage.js';
 import { agentName } from '../../shared/wording.js';
@@ -315,11 +316,13 @@ export class UsageService {
       await this.refreshing;
     }
     const totals = this.deps.repo.getProviderTotals(this.now() - WEEK_MS);
+    const totalsOf = (provider: ProviderId) => totals[provider] ?? { messages: 0, inputTokens: 0, outputTokens: 0 };
+    const linked = this.deps.adapters.ids().filter((id) => !isBuiltIn(id));
     return {
-      providers: providers.map((provider) => ({
-        ...this.describe(provider),
-        last7Days: totals[provider] ?? { messages: 0, inputTokens: 0, outputTokens: 0 },
-      })),
+      providers: providers.map((provider) => ({ ...this.describe(provider), last7Days: totalsOf(provider) })),
+      ...(linked.length > 0
+        ? { linked: linked.map((provider) => ({ provider, windows: [], last7Days: totalsOf(provider), canRefresh: false })) }
+        : {}),
     };
   }
 
@@ -339,7 +342,7 @@ export class UsageService {
 
   private whyEmpty(provider: ProviderId, canRefresh: boolean): string {
     const name = agentName(provider);
-    if (this.deps.adapters.getConfiguredTransport(provider) === 'api') {
+    if (this.deps.adapters.costsMoney(provider)) {
       return `${name} runs on a paid API key here, so there is no plan limit to show.`;
     }
     return canRefresh

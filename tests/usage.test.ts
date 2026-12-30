@@ -33,6 +33,7 @@ import type {
   TransportMode,
 } from '../src/shared/types.js';
 import type { UsageOverview, UsageWindow } from '../src/shared/usage.js';
+import { noLinked } from './linked-harness.js';
 
 const NOW = Date.now();
 const HOUR = 60 * 60 * 1000;
@@ -318,6 +319,7 @@ describe('usage service', () => {
     const health = (provider: ProviderId, extra: Partial<ProviderHealth>) =>
       ({ provider, enabled: true, authStatus: 'ok', ...extra }) as ProviderHealth;
     const adapters = {
+      ...noLinked(() => transport),
       getAllHealth: async () => [
         health('claude', {}),
         health('grok', { authStatus: 'unknown' }),

@@ -379,7 +379,7 @@ export class WaitingMessages {
   /** Whether the agent answers this message over its paid API, limits aside. */
   private costsMoney(agent: ProviderId, message: MessageForLater): boolean {
     const { adapters } = this.deps;
-    if (adapters.getConfiguredTransport(agent) === 'api') return true;
+    if (adapters.costsMoney(agent)) return true;
     const hasPictures = message.attachments?.some((file) => !isTextFile(file)) ?? false;
     return (
       hasPictures && !adapters.getCapabilities(agent).supportsImages && adapters.hasApiFallback(agent)

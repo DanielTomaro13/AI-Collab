@@ -421,7 +421,8 @@ export class Runner implements WorkflowRunner {
     const { task, seats, files } = work.plan;
     const hasPictures = files?.attachments.some((file) => !isTextFile(file)) ?? false;
     const chosen = (agent: ProviderId) => !task && seats.some((seat) => seat.agent === agent);
-    const ready = await listRoutableProviders(adapters);
+    const named = [...seats.map((seat) => seat.agent), ...(task?.who ?? [])];
+    const ready = await listRoutableProviders(adapters, null, named);
     return ready
       .filter(({ id }) => !task || (task.who.includes(id) && this.hasRoom(work, id)))
       .filter(({ id }) => !this.isPaid(id) || chosen(id))
@@ -444,7 +445,7 @@ export class Runner implements WorkflowRunner {
   }
 
   private isPaid(agent: ProviderId): boolean {
-    return this.deps.adapters.getConfiguredTransport(agent) === 'api';
+    return this.deps.adapters.costsMoney(agent);
   }
 
   private isTooLate({ plan }: Work): boolean {

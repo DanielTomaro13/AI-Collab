@@ -8,6 +8,7 @@ import type {
   PlanDecision,
   ProfileRecord,
   ProviderHealth,
+  LinkedId,
   ProviderId,
   QualityTier,
   RelayStepConfig,
@@ -266,6 +267,8 @@ export interface StartRunInput {
   attachments?: AttachmentInput[];
   /** Ids of skills for this message only. */
   skills?: string[];
+  /** Companies that the screen named, so that Auto asks no other one. */
+  shownCompanies?: LinkedId[];
 }
 
 export interface StartRunResponse {

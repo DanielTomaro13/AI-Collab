@@ -7,6 +7,7 @@ import {
   underCeiling,
   NO_ACCESS,
   allowChangesCommand,
+  type AccessEntry,
   type AccessOverview,
   type RunAccessSnapshot,
   type RunAgentAccess,
@@ -14,7 +15,14 @@ import {
   type TurnAccess,
 } from '../shared/access.js';
 import { AppError, ERROR_CODES } from '../shared/errors.js';
-import { PROVIDER_IDS, valuesOf, type ProviderCapabilities, type ProviderId, type ThreadRecord } from '../shared/types.js';
+import {
+  PROVIDER_IDS,
+  isBuiltIn,
+  valuesOf,
+  type ProviderCapabilities,
+  type ProviderId,
+  type ThreadRecord,
+} from '../shared/types.js';
 import { copiesDirFor } from './changes/copies-dir.js';
 import { programsDirFor } from './connections/programs-dir.js';
 import { ConnectionStore } from './connections/store.js';
@@ -168,19 +176,22 @@ export function assertMayChangeFiles(
 
 export function getAccessOverview(deps: {
   repo: Repository;
-  adapters: CapabilitySource;
+  adapters: CapabilitySource & { ids(): ProviderId[] };
   config: AccessConfig;
 }): AccessOverview {
+  const entryOf = (provider: ProviderId): AccessEntry => {
+    const supported = { ...(deps.adapters.getCapabilities(provider).access ?? NO_ACCESS) };
+    return {
+      provider,
+      limit: deps.repo.getAccessLimit(provider),
+      supported,
+      ...(supported.changes && !supported.files ? { text: true } : {}),
+    };
+  };
+  const linked = deps.adapters.ids().filter((id) => !isBuiltIn(id));
   return {
-    agents: PROVIDER_IDS.map((provider) => {
-      const supported = { ...(deps.adapters.getCapabilities(provider).access ?? NO_ACCESS) };
-      return {
-        provider,
-        limit: deps.repo.getAccessLimit(provider),
-        supported,
-        ...(supported.changes && !supported.files ? { text: true } : {}),
-      };
-    }),
+    agents: PROVIDER_IDS.map(entryOf),
+    ...(linked.length > 0 ? { linked: linked.map(entryOf) } : {}),
     projects: deps.repo.listProjects().map((p) => ({
       id: p.id,
       name: p.name,

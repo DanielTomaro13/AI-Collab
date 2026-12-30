@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import { ProviderIdSchema } from '../../shared/types.js';
 import { WorkSharePatchSchema, type WorkloadDays } from '../../shared/workload.js';
+import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { Repository } from '../db/repo.js';
 import { WorkloadService } from '../workload.js';
 
@@ -21,10 +22,9 @@ function invalid(message: string): AppError {
 export function registerWorkloadRoutes<E extends Env>(
   app: Hono<E>,
   authed: MiddlewareHandler,
-  deps: { repo: Repository },
+  { repo, adapters }: { repo: Repository; adapters: Pick<AdapterRegistryLike, 'ids'> },
 ): void {
-  const { repo } = deps;
-  const workload = new WorkloadService(repo);
+  const workload = new WorkloadService(repo, Date.now, () => adapters.ids());
 
   app.get('/api/workload', authed, (c) => {
     const query = WorkloadQuerySchema.safeParse(c.req.query());

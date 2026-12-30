@@ -8,6 +8,7 @@ import { AccessLimitPatchSchema } from '../../shared/access.js';
 import { TOOL_LIMITS } from '../../shared/connections.js';
 import { AppError, ERROR_CODES, type ApiErrorEnvelope } from '../../shared/errors.js';
 import { LibraryChoiceSchema, MessageSkillsSchema, viewChosen } from '../../shared/library.js';
+import { ShownCompaniesSchema, type ProvidersAnswer } from '../../shared/linked.js';
 import { runForDevices } from '../../shared/run-extras.js';
 import { ThreadTeamSchema } from '../../shared/saved-teams.js';
 import { isTextFile, MessageAttachmentsSchema, TEXT_FILE_MIME } from '../../shared/text-files.js';
@@ -34,6 +35,7 @@ import { readChosenTexts, writeChosenTexts } from '../db/chosen-texts.js';
 import { RunConflictError, type Repository } from '../db/repo.js';
 import { changeChoice, textsForMessage } from '../library/choose.js';
 import { NO_LIBRARY, type Library } from '../library/index.js';
+import { assertLinked } from '../linked/check.js';
 import type { Logger } from '../logger.js';
 import type { TraceStore } from '../observability/trace.js';
 import { fileTextLimit } from '../orchestrator/attached-files.js';
@@ -202,6 +204,14 @@ const UpdateThreadSchema = z.object({
   ...LibraryChoiceSchema.shape,
 });
 
+/** Of a conversation without a team. What a team names was looked at when the team was saved. */
+function assertChoiceLinked(
+  adapters: AdapterRegistryLike,
+  { team, defaultAgents = [], relayConfig = [] }: Pick<z.infer<typeof UpdateThreadSchema>, 'defaultAgents' | 'relayConfig'> & { team?: unknown },
+): void {
+  if (!team) assertLinked(adapters, [...defaultAgents, ...relayConfig.map((step) => step.agentId)]);
+}
+
 const UpdateBriefSchema = z.object({
   briefMd: z.string().max(6000),
 });
@@ -226,6 +236,7 @@ const StartRunSchema = z
     skills: MessageSkillsSchema.optional(),
     parentTurnId: z.string().min(1).max(128).nullable().optional(),
     forkedFromRunId: z.string().min(1).max(128).nullable().optional(),
+    shownCompanies: ShownCompaniesSchema.optional(),
   })
   .refine(
     (v) =>
@@ -857,8 +868,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   app.get('/api/providers/health', authed, async (c) => {
     const refreshParam = c.req.query('refresh');
     const forceRefresh = refreshParam === '1' || refreshParam === 'true';
-    const providers = await adapters.getAllHealth(forceRefresh);
-    return c.json({ providers });
+    const [providers, linked] = await Promise.all([adapters.getAllHealth(forceRefresh), adapters.linkedAnswer()]);
+    return c.json({ providers, ...(linked ? { linked } : {}) } satisfies ProvidersAnswer);
   });
 
   app.post('/api/providers/:id/reset', authed, async (c) => {
@@ -898,8 +909,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   });
 
   registerUsageRoutes(app, authed, { repo, adapters });
-  registerWorkloadRoutes(app, authed, { repo });
-  const savedTeams = registerSavedTeamRoutes(app, authed, { repo, config });
+  registerWorkloadRoutes(app, authed, { repo, adapters });
+  const savedTeams = registerSavedTeamRoutes(app, authed, { repo, config, adapters });
   registerSearchRoutes(app, authed, { db: repo.db });
   registerAgainRoutes(app, authed, { config, repo, engine });
   registerWaitingRoutes(app, authed, waiting);
@@ -997,6 +1008,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
 
   app.post('/api/threads', authed, async (c) => {
     const body = guardJobs(await parseJsonBody(c, CreateThreadSchema), config.secretGuardMode);
+    assertChoiceLinked(adapters, body);
     const guardedBrief =
       body.briefMd !== undefined
         ? applySecretGuardToStoredText(body.briefMd, config.secretGuardMode)
@@ -1043,6 +1055,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     const messages = repo.listMessages(id);
     const workItems = repo.listWorkItemsByThread(id);
     const latestSeq = repo.getLatestSeq(id);
+    const stages = engine.stagesOf(id);
 
     return c.json({
       thread,
@@ -1056,6 +1069,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       latestSeq,
       planWaiting: engine.getPlanWaiting(id),
       waiting: waiting.view(id),
+      ...(Object.keys(stages).length > 0 ? { stages } : {}),
       ...extrasOf(id),
     });
   });
@@ -1072,6 +1086,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   app.patch('/api/threads/:id', authed, async (c) => {
     const id = c.req.param('id');
     const body = guardJobs(await parseJsonBody(c, UpdateThreadSchema), config.secretGuardMode);
+    assertChoiceLinked(adapters, body);
     assertProjectExists(repo, body.workspaceId);
     assertMayChangeFiles({ repo, changes }, body, repo.getThread(id));
     assertProfileExists(repo, body.profileId);
@@ -1327,6 +1342,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         ...(attachments.length > 0 ? { attachments, attachmentNotices: notices } : {}),
         parentTurnId: body.parentTurnId,
         forkedFromRunId: body.forkedFromRunId,
+        shownCompanies: body.shownCompanies,
         ...(texts ? { extras: { texts } } : {}),
       })
       .catch((err: unknown) => {

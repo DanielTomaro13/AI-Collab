@@ -1,4 +1,5 @@
 import { AppError, ERROR_CODES, getActionHint, getLoginCommand } from '../../shared/errors.js';
+import { linkedOnes } from '../../shared/linked.js';
 import { parseMentions } from '../../shared/mentions.js';
 import {
   describeNoneReady,
@@ -13,6 +14,7 @@ import {
   RouteDecisionSchema,
   RouterLlmDecisionSchema,
   type LeftOut,
+  type LinkedId,
   type ProviderHealth,
   type ProviderId,
   type QualityTier,
@@ -105,6 +107,11 @@ export interface RoutePromptInput {
    * one of them, if any is ready. It never replaces an agent the owner chose or named.
    */
   prefer?: readonly ProviderId[];
+  /**
+   * Companies that the screen named before the question was sent. Auto asks no other one. Undefined when nobody saw a
+   * screen: then it asks none.
+   */
+  shownCompanies?: readonly LinkedId[];
 }
 
 export interface RouterDeps {
@@ -130,13 +137,20 @@ export function resolveRoutingPolicy(opts: {
 /**
  * Lists the providers a turn may be routed to. `addressed` is the one provider the user sent
  * the prompt to, if any: it stays listed while its login is expired, so that the turn can
- * check whether the user has logged in again.
+ * check whether the user has logged in again. `named`: whom the owner chose. Linked AIs are in the list only when they
+ * are among them, so the app takes none by itself.
  */
 export async function listRoutableProviders(
   adapters: AdapterRegistryLike,
   addressed?: ProviderId | null,
+  named: Iterable<ProviderId> = [],
 ): Promise<RoutableProvider[]> {
-  const health = await adapters.getAllHealth(true);
+  const chosen = new Set(linkedOnes(named));
+  const linked = chosen.size > 0 ? await adapters.getLinkedHealth(true) : [];
+  const health = [
+    ...(await adapters.getAllHealth(true)),
+    ...linked.filter(({ linked: view }) => view && chosen.has(view.id)),
+  ];
   const routable: RoutableProvider[] = [];
 
   for (const snapshot of health) {
@@ -533,7 +547,7 @@ function excerptForClassifier(prompt: string): string {
 function overDailyLimit({ config, repo, adapters }: RouterDeps, id: ProviderId): boolean {
   if (config.maxDailyCostUsd <= 0 || repo.getDailySpend().costUsd < config.maxDailyCostUsd) return false;
   return (
-    adapters.getConfiguredTransport(id) === 'api' || (config.autoApiFallback && adapters.hasApiFallback(id))
+    adapters.costsMoney(id) || (config.autoApiFallback && adapters.hasApiFallback(id))
   );
 }
 
@@ -680,7 +694,7 @@ export async function pickStandIn(
   const free = (await listRoutableProviders(adapters)).filter(
     ({ id, health }) =>
       id !== chosen &&
-      adapters.getConfiguredTransport(id) !== 'api' &&
+      !adapters.costsMoney(id) &&
       (!opts.hasAttachments || health.capabilities.supportsImages),
   );
   const ids = free.map(({ id }) => id);
@@ -690,9 +704,6 @@ export async function pickStandIn(
   const healthById = new Map(free.map(({ id, health }) => [id, health]));
   return pickSpecialistForPrompt(opts.prompt, route.taskClass, candidates, healthById);
 }
-
-const answersOverApi = ({ adapters }: RouterDeps, id: ProviderId): boolean =>
-  adapters.getConfiguredTransport(id) === 'api';
 
 /** Why agents that were asked for do not take part. One that could answer costs money or cannot look at the pictures. */
 async function whyLeftOut(
@@ -704,7 +715,7 @@ async function whyLeftOut(
     agents.map(async (agent): Promise<LeftOut> => {
       const reason = whyNotReady(await deps.adapters.getHealth(agent));
       if (reason) return { agent, ...reason };
-      if (deps.neverPaid && answersOverApi(deps, agent)) return { agent, why: 'paid' };
+      if (deps.neverPaid && deps.adapters.costsMoney(agent)) return { agent, why: 'paid' };
       return { agent, why: input.hasAttachments ? 'pictures' : 'rest' };
     }),
   );
@@ -741,12 +752,13 @@ function setUpHint({ agent, why }: LeftOut): string {
 export async function routePrompt(deps: RouterDeps, input: RoutePromptInput): Promise<RouteDecision> {
   const policy = resolveRoutingPolicy(input);
   const quality = input.quality;
-  const mentions = parseMentions(input.prompt);
+  const mentions = parseMentions(input.prompt, deps.adapters.linkedMentions());
   let healthy = await listRoutableProviders(
     deps.adapters,
     addressedProvider(policy, mentions, input),
+    mentions.mentionedAgents ?? (policy === 'manual' ? input.selectedAgents : []),
   );
-  if (deps.neverPaid) healthy = healthy.filter(({ id }) => !answersOverApi(deps, id));
+  if (deps.neverPaid) healthy = healthy.filter(({ id }) => !deps.adapters.costsMoney(id));
   const taskClass = classifyTaskClass(input.prompt, input.hasAttachments);
 
   if (healthy.length === 0) {

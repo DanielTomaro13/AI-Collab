@@ -53,10 +53,9 @@ export async function planWorkflow(
 
 /** Whoever is ready of those that were shown. When none of them is any more, whoever else is. */
 async function readyFor(adapters: AdapterRegistryLike, shown: readonly ProviderId[], hasPictures: boolean): Promise<ProviderId[]> {
-  const ready = await listRoutableProviders(adapters);
-  const isPaid = (agent: ProviderId) => adapters.getConfiguredTransport(agent) === 'api';
+  const ready = await listRoutableProviders(adapters, null, shown);
   const able = ready
-    .filter(({ id, health }) => !hasPictures || providerCanReceiveImages(health, adapters, !isPaid(id)))
+    .filter(({ id, health }) => !hasPictures || providerCanReceiveImages(health, adapters, !adapters.costsMoney(id)))
     .map(({ id }) => id);
   if (ready.length > 0 && able.length === 0) {
     throw new AppError({
@@ -67,7 +66,7 @@ async function readyFor(adapters: AdapterRegistryLike, shown: readonly ProviderI
     });
   }
   const inOrder = [...new Set(shown)].filter((agent) => able.includes(agent));
-  return inOrder.length > 0 ? inOrder : able.filter((agent) => !isPaid(agent));
+  return inOrder.length > 0 ? inOrder : able.filter((agent) => !adapters.costsMoney(agent));
 }
 
 function withRole(library: Library, step: WorkflowStep): WorkflowStep {

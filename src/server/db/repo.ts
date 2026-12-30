@@ -822,7 +822,7 @@ function mapPushSubscription(row: PushSubscriptionRow): PushSubscriptionRecord {
 }
 
 /** Events that do not make a conversation unread. */
-const NOT_NEWS = `'message.delta', 'message.thinking', 'message.activity', 'message.place',
+const NOT_NEWS = `'message.delta', 'message.thinking', 'message.activity', 'message.place', 'message.stage',
   'thread.updated', 'waiting.updated', 'changes.updated', 'tools.updated', 'workflow.updated',
   'schedule.updated'`;
 
@@ -2182,13 +2182,17 @@ export class Repository {
     const rows = this.db.all<ProviderUsage['last7Days'] & { provider: ProviderId }>(
       `SELECT agent_id AS provider, COUNT(*) AS messages,
               COALESCE(SUM(input_tokens), 0) AS inputTokens,
-              COALESCE(SUM(output_tokens), 0) AS outputTokens
+              COALESCE(SUM(output_tokens), 0) AS outputTokens,
+              COALESCE(SUM(estimated_cost_usd), 0) AS costUsd
        FROM messages
        WHERE role = 'assistant' AND status = 'completed' AND agent_id IS NOT NULL AND created_at >= ?
        GROUP BY agent_id`,
       sinceMs,
     );
-    return Object.fromEntries(rows.map(({ provider, ...totals }) => [provider, totals]));
+    // What the programs of the four report is an estimate of something that the plan already pays.
+    return Object.fromEntries(
+      rows.map(({ provider, costUsd, ...totals }) => [provider, isBuiltIn(provider) ? totals : { ...totals, costUsd }]),
+    );
   }
 
   resolveDecisionCard(
@@ -2370,7 +2374,9 @@ export class Repository {
     return rows.map(mapThreadSummaryRecord);
   }
 
+  /** A server can say any number. One that is none or below 0 would switch the limits off, so it does not count. */
   addSpend(costUsd: number, dayUtc: string = getUtcDayString()): DailySpendRecord {
+    if (!Number.isFinite(costUsd) || costUsd < 0) return this.getDailySpend(dayUtc);
     return this.db.transaction(() => {
       const now = Date.now();
       this.db.run(

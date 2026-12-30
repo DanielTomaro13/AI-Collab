@@ -273,6 +273,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       logger,
       semaphore,
       circuitBreaker,
+      linked: { db, dataDir: config.dataDir },
       primaryOverrides: overrides.primaryAdapterOverrides,
       mockOptions: overrides.mockOptions,
       onRateLimit: createUsageRecorder({ repo, eventBus, logger }),

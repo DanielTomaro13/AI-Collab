@@ -7,6 +7,7 @@ import {
   type RunRecord,
   type ThreadRecord,
 } from '../../shared/types.js';
+import { promptName } from '../../shared/wording.js';
 import type { ThreadSummaryRecord } from '../db/repo.js';
 import { withFinishedWork } from './finished-work.js';
 import { fenceTaggedBlock, fenceWithNonce, sanitizeUntrustedModelOutput } from './prompts.js';
@@ -168,7 +169,7 @@ function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): Ca
     answers = replies.length;
     for (const reply of replies) {
       add(
-        `${reply.agentId ?? 'assistant'}${reply.starred ? ` ${PREFERRED_NOTE}` : ''}`,
+        `${promptName(reply.agentId ?? 'assistant')}${reply.starred ? ` ${PREFERRED_NOTE}` : ''}`,
         withMisfits(reply.content, reply.activity),
         answers > 1 && !reply.starred ? DEFAULT_PARALLEL_REPLY_MAX_CHARS : DEFAULT_TURN_ITEM_MAX_CHARS,
       );
@@ -186,7 +187,7 @@ function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): Ca
         if (kind === 'reply' && agentId) drafts.set(agentId, { agentId, content });
       }
       add(
-        latestSynthesis.agentId ? `Council Synthesis (${latestSynthesis.agentId})` : 'Council Synthesis',
+        latestSynthesis.agentId ? `Council Synthesis (${promptName(latestSynthesis.agentId)})` : 'Council Synthesis',
         withFinishedWork(latestSynthesis.content, {
           request: [promptMsg, ...interjections].map((m) => m?.content ?? '').join('\n'),
           drafts: [...drafts.values()],
@@ -202,7 +203,7 @@ function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): Ca
       .filter((m) => m.kind === 'team_converge' || m.kind === 'synthesis')
       .at(-1);
     if (latest) {
-      add(`Collaborate Final (${latest.agentId ?? 'assistant'})`, latest.content);
+      add(`Collaborate Final (${promptName(latest.agentId ?? 'assistant')})`, latest.content);
     } else if (run.artifactMd && run.artifactMd.trim().length > 0) {
       // One agent did the work alone, and its answer became the work of the team.
       const text = run.artifactMd.trim();
@@ -217,7 +218,7 @@ function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): Ca
     const wasCutShort = runMessages.filter((m) => m.kind === 'relay_step').at(-1) !== finalStep;
     for (const step of wasCutShort ? steps : steps.slice(-1)) {
       const rolePart = step.stepRoleLabel ? ` [${step.stepRoleLabel}]` : '';
-      add(`Relay ${step === finalStep ? 'Final' : 'Step'} (${step.agentId ?? 'assistant'}${rolePart})`, step.content);
+      add(`Relay ${step === finalStep ? 'Final' : 'Step'} (${promptName(step.agentId ?? 'assistant')}${rolePart})`, step.content);
     }
   } else {
     addReplies(completedAssistant.filter((m) => m.kind === 'reply'));

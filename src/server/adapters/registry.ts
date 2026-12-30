@@ -1,18 +1,28 @@
 import { ERROR_CODES } from '../../shared/errors.js';
+import { goneHealth, type LinkedAnswer, type Place } from '../../shared/linked.js';
+import type { LinkedMention } from '../../shared/mentions.js';
+import { describeNotReady, whyNotReady } from '../../shared/readiness.js';
 import {
+  PROVIDER_IDS,
   isBuiltIn,
   type AdapterEvent,
   type AdapterTurnRequest,
   type AgentMap,
   type BuiltInId,
+  type LeftOut,
   type ProviderAdapter,
   type ProviderCapabilities,
   type ProviderHealth,
   type ProviderId,
+  type QualityTier,
   type TransportMode,
 } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
 import type { AppConfig } from '../config.js';
+import type { DbClient } from '../db/client.js';
+import { LinkedAdapter } from '../linked/adapter.js';
+import { LinkedAis } from '../linked/linked-ais.js';
+import type { LinkedAi } from '../linked/types.js';
 import type { Logger } from '../logger.js';
 import { probeSeatbelt } from '../sandbox/seatbelt.js';
 import { AntigravityApiAdapter, AntigravityCliAdapter, parseAgyNdjsonLine } from './antigravity.js';
@@ -61,6 +71,8 @@ export interface AdapterRegistryOptions {
   versionWaitMs?: number;
   /** Replaces the check whether the macOS sandbox works here (for tests). */
   probeSandbox?: typeof probeSeatbelt;
+  /** Where the linked AIs are. Without it there are only the four. */
+  linked?: { db: DbClient; dataDir: string };
   /** Optional custom primary adapters (useful for unit/integration tests). */
   primaryOverrides?: AgentMap<ProviderAdapter>;
   /** Optional custom API fallback adapters. */
@@ -68,6 +80,17 @@ export interface AdapterRegistryOptions {
   /** Optional default fault options applied when constructing MockProviderAdapters. */
   mockOptions?: AgentMap<MockFaultOptions>;
 }
+
+/** The codes of what keeps a linked AI from answering. */
+const LINKED_CODES: Partial<Record<LeftOut['why'], string>> = {
+  gone: ERROR_CODES.AI_NOT_LINKED,
+  off: ERROR_CODES.AI_NOT_LINKED,
+  not_here: ERROR_CODES.AI_NOT_LINKED,
+  away: ERROR_CODES.AI_AWAY,
+  login: ERROR_CODES.API_AUTH_INVALID,
+  limit: ERROR_CODES.API_QUOTA_EXCEEDED,
+  rest: ERROR_CODES.CIRCUIT_OPEN,
+};
 
 interface HealthCacheEntry {
   base: ProviderHealth;
@@ -122,6 +145,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
   private readonly versionWaitMs: number;
   private readonly probeSandbox: typeof probeSeatbelt;
   private sandboxNote?: Promise<string | null>;
+  private readonly linked: LinkedAis | null;
 
   constructor(opts: AdapterRegistryOptions) {
     this.config = opts.config;
@@ -142,6 +166,15 @@ export class AdapterRegistry implements AdapterRegistryLike {
     this.circuitBreaker =
       opts.circuitBreaker ??
       new ProviderCircuitBreaker(opts.circuitStore, opts.circuitBreakerOptions);
+
+    this.linked = opts.linked
+      ? new LinkedAis({
+          ...opts.linked,
+          isMock: opts.config.defaultTransport === 'mock',
+          contextBudgetTokens: opts.config.contextBudgetTokens,
+          overrides: opts.primaryOverrides,
+        })
+      : null;
 
     this.primaryAdapters = {
       antigravity:
@@ -233,13 +266,12 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   getAdapter(provider: ProviderId): ProviderAdapter {
-    const adapter = this.primaryAdapters[provider];
-    if (!adapter) throw new Error(`There is no agent ${provider}.`);
-    return adapter;
+    if (!isBuiltIn(provider)) return this.linked?.adapterOf(provider) ?? new LinkedAdapter(provider);
+    return this.primaryAdapters[provider]!;
   }
 
   private hasKey(provider: ProviderId): boolean {
-    return !isBuiltIn(provider) || Boolean(this.config.providers[provider].apiKey);
+    return isBuiltIn(provider) && Boolean(this.config.providers[provider].apiKey);
   }
 
   getApiFallbackAdapter(provider: ProviderId): ProviderAdapter | null {
@@ -259,6 +291,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   getCapabilities(provider: ProviderId): ProviderCapabilities {
+    if (!isBuiltIn(provider)) return (this.linked?.known(provider) ?? goneHealth(provider)).capabilities;
     const { capabilities, transport } = this.getAdapter(provider);
     if (transport !== 'cli-oneshot' || capabilities.connections) return capabilities;
     return { ...capabilities, connections: this.canUseTools(provider) ? 'yes' : 'too_old' };
@@ -290,6 +323,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
   }
 
   async getHealth(provider: ProviderId, forceRefresh = false): Promise<ProviderHealth> {
+    if (!isBuiltIn(provider)) return this.linked?.health(provider, forceRefresh) ?? goneHealth(provider);
     const now = Date.now();
     const cached = this.healthCache.get(provider);
 
@@ -341,16 +375,49 @@ export class AdapterRegistry implements AdapterRegistryLike {
     return 'Runs without the macOS sandbox, which does not work here. `npm run doctor` shows why.';
   }
 
-  /** The four and every linked AI, in the order they were linked. */
-  ids(): ProviderId[] {
-    return Object.keys(this.primaryAdapters) as ProviderId[];
+  async getAllHealth(forceRefresh = false): Promise<ProviderHealth[]> {
+    return Promise.all(PROVIDER_IDS.map((provider) => this.getHealth(provider, forceRefresh)));
   }
 
-  async getAllHealth(forceRefresh = false): Promise<ProviderHealth[]> {
-    return Promise.all(this.ids().map((provider) => this.getHealth(provider, forceRefresh)));
+  async getLinkedHealth(look = false): Promise<ProviderHealth[]> {
+    return this.linked?.allHealth(look) ?? [];
+  }
+
+  ids(): ProviderId[] {
+    return [...PROVIDER_IDS, ...(this.linked?.there() ?? []).map(({ id }) => id)];
+  }
+
+  has(provider: ProviderId): boolean {
+    return isBuiltIn(provider) || this.linkedOf(provider) !== null;
+  }
+
+  linkedOf(provider: ProviderId): LinkedAi | null {
+    return this.linked?.get(provider) ?? null;
+  }
+
+  linkedMentions(): LinkedMention[] {
+    return this.linked?.mentions() ?? [];
+  }
+
+  async linkedAnswer(): Promise<LinkedAnswer | null> {
+    return this.linked?.answer() ?? null;
+  }
+
+  /** One that is gone counts as a company, which may do least. */
+  placeOf(provider: ProviderId): Place | 'built-in' {
+    return isBuiltIn(provider) ? 'built-in' : (this.linkedOf(provider)?.place ?? 'company');
+  }
+
+  costsMoney(provider: ProviderId): boolean {
+    return isBuiltIn(provider) ? this.getConfiguredTransport(provider) === 'api' : this.placeOf(provider) === 'company';
+  }
+
+  roomOf(provider: ProviderId, quality: QualityTier): number | null {
+    return this.linked?.roomOf(provider, quality) ?? null;
   }
 
   canAskUsage(provider: ProviderId): boolean {
+    if (!isBuiltIn(provider)) return false;
     const primary = this.getAdapter(provider);
     return primary.readUsage !== undefined || canAskPlan(provider, primary.transport);
   }
@@ -383,6 +450,11 @@ export class AdapterRegistry implements AdapterRegistryLike {
     provider: ProviderId,
     forceApiFallback = false,
   ): Promise<{ ok: boolean; code?: string; message?: string; resetsAtMs?: number }> {
+    if (!isBuiltIn(provider)) {
+      const problem = whyNotReady(await this.getHealth(provider));
+      if (!problem) return { ok: true };
+      return { ok: false, code: LINKED_CODES[problem.why], message: `${describeNotReady({ agent: provider, ...problem })}.` };
+    }
     if (forceApiFallback) {
       if (this.hasApiFallback(provider)) {
         return { ok: true };
@@ -441,6 +513,15 @@ export class AdapterRegistry implements AdapterRegistryLike {
   async *streamTurn(opts: StreamWithControlOptions): AsyncGenerator<AdapterEvent, void, void> {
     const { request, messageId, forceApiFallback, neverPaid, userInitiated, onQueue } = opts;
     const provider = request.provider;
+    if (!isBuiltIn(provider) && neverPaid && this.has(provider) && this.costsMoney(provider)) {
+      yield {
+        type: 'error',
+        code: ERROR_CODES.PROVIDER_UNAVAILABLE,
+        message: `${agentName(provider)} may cost money, so it does not answer here by itself.`,
+        retryable: false,
+      };
+      return;
+    }
     const primary = this.getAdapter(provider);
     const apiFallback =
       neverPaid || request.planOnly ? null : this.getApiFallbackAdapter(provider);
@@ -677,7 +758,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     const seen = new Set<ProviderAdapter>();
     const toDispose: ProviderAdapter[] = [];
 
-    for (const provider of this.ids()) {
+    for (const provider of PROVIDER_IDS) {
       const p = this.getAdapter(provider);
       if (!seen.has(p)) {
         seen.add(p);
@@ -690,6 +771,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
       }
     }
 
+    toDispose.push(...(this.linked?.allAdapters() ?? []));
     await Promise.allSettled(toDispose.map((adapter) => adapter.dispose?.() ?? Promise.resolve()));
     this.healthCache.clear();
   }

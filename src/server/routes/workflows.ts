@@ -5,6 +5,7 @@ import { LibraryIdSchema } from '../../shared/library.js';
 import { isTextFile, MessageAttachmentsSchema } from '../../shared/text-files.js';
 import { ProviderIdSchema } from '../../shared/types.js';
 import { refusal } from '../library/refuse.js';
+import { assertLinked } from '../linked/check.js';
 import { planWorkflow } from '../workflows/plan.js';
 import type { AppEnv, PartDeps } from './parts.js';
 
@@ -28,7 +29,7 @@ const ActSchema = z.discriminatedUnion('do', [
 
 /** `POST /api/threads/:id/workflows` begins one, `POST /api/workflows/:id` stops it or goes on from a part. */
 export function registerWorkflowRoutes(app: Hono<AppEnv>, authed: MiddlewareHandler<AppEnv>, deps: PartDeps): void {
-  const { repo, library, workflows } = deps;
+  const { repo, library, workflows, adapters } = deps;
 
   app.post('/api/threads/:id/workflows', authed, async (c) => {
     const { id, workflowId, question, attachments = [], agents } = await readBody(c, BeginSchema);
@@ -40,6 +41,7 @@ export function registerWorkflowRoutes(app: Hono<AppEnv>, authed: MiddlewareHand
     if (known) return c.json({ workflow: known }, 202);
     const entry = library.get('workflow', workflowId);
     if (!entry) throw refusal('gone', 404);
+    assertLinked(adapters, agents, 'Nobody was asked.');
     const hasPictures = attachments.some((file) => !isTextFile(file));
     const plan = await planWorkflow(deps, thread, entry, { question, hasPictures, agents });
     const workflow = workflows.begin(id, thread.id, plan, attachments);
