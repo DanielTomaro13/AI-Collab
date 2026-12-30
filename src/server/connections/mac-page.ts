@@ -14,7 +14,7 @@ import { createLibrary, type Library } from '../library/index.js';
 import { createLogger } from '../logger.js';
 import { openServiceWith } from './client.js';
 import { connectionRoutes } from './mac-page-connections.js';
-import { Desk, PageError, wordsOf, type Giving } from './mac-page-desk.js';
+import { Desk, orStopped, PageError, STOPPED, wordsOf, type Giving } from './mac-page-desk.js';
 import { AGAIN, sheet } from './mac-page-frame.js';
 import type { Outcome } from './mac-page-jobs.js';
 import { programRoutes, type ProgramSteps } from './mac-page-programs.js';
@@ -102,8 +102,8 @@ export class ConnectionDesk implements Giving {
       await o.prepare?.(connection);
       return await this.reach(connection, o.signal);
     } catch (error) {
-      await removeConnection(connection, this.desk);
-      return o.otherwise(wordsOf(error));
+      if (!begun) await removeConnection(connection, this.desk);
+      return o.otherwise(o.signal.aborted ? STOPPED : wordsOf(error));
     }
   }
 
@@ -125,8 +125,10 @@ export class ConnectionDesk implements Giving {
     try {
       list = await this.toolsOf(connection, signal);
     } catch (error) {
+      // That says nothing about the service.
+      if (signal.aborted) throw new PageError(STOPPED);
       if (error instanceof ServiceError) store.setProblem(id, error.kind === 'slow' || error.kind === 'lost' ? 'away' : error.kind);
-      if (error instanceof ServiceError && error.kind === 'sign_in' && kind === 'web') return this.askToSignIn(connection, error.message);
+      if (error instanceof ServiceError && error.kind === 'sign_in' && kind === 'web') return this.askToSignIn(connection, error.message, signal);
       throw error;
     }
     store.setProblem(id, null);
@@ -145,24 +147,26 @@ export class ConnectionDesk implements Giving {
     }
   }
 
-  private async askToSignIn(connection: ConnectionRecord, why: string): Promise<Outcome> {
+  private async askToSignIn(connection: ConnectionRecord, why: string, signal: AbortSignal): Promise<Outcome> {
     const { id, service } = connection;
     const { headers, url } = this.desk.keys.read(id);
-    const hasKey = headers !== undefined || url !== undefined || KNOWN_SERVICES.find(({ key }) => key === service)?.how === 'key';
-    if (hasKey) return { to: this.desk.pathWith(`/c/${id}/key`, { words: headers ? 'The service did not take this key.' : why }) };
-    return this.beginSignIn(connection);
+    if (headers) return { to: this.desk.pathWith(`/c/${id}/key`, { words: 'The service did not take this key.' }) };
+    if (KNOWN_SERVICES.find(({ key }) => key === service)?.how === 'key') return { to: `/c/${id}/key` };
+    // What stands in the address may be a key, or only a choice such as a project.
+    return this.beginSignIn(connection, signal, url ? why : undefined);
   }
 
-  async beginSignIn(connection: ConnectionRecord): Promise<Outcome> {
+  /** `why`: what is said when nobody can sign in there. */
+  async beginSignIn(connection: ConnectionRecord, signal: AbortSignal, why?: string): Promise<Outcome> {
     const { id } = connection;
     try {
-      const { state, ...way } = await this.signIns.beginSignIn(connection, this.backTo);
+      const { state, ...way } = await orStopped(this.signIns.beginSignIn(connection, this.backTo), signal);
       this.begun.set(state, id);
       this.ways.set(id, way);
       return { to: `/c/${id}/sign-in` };
     } catch (error) {
       if (!wantsKeyInstead(error)) throw error;
-      return { to: this.desk.pathWith(`/c/${id}/key`, { words: `${wordsOf(error)} If it gave you a key, enter it here.` }) };
+      return { to: this.desk.pathWith(`/c/${id}/key`, { words: why ?? `${wordsOf(error)} If it gave you a key, enter it here.` }) };
     }
   }
 

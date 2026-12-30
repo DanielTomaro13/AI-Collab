@@ -166,9 +166,20 @@ describe('a program on this Mac', () => {
     stopped = true;
     await send(`${origin}${headers.location!}/stop`, { method: 'POST', headers: { origin } });
     await at().open(origin + headers.location!);
-    expect(at().note).toBe('The installation was stopped.');
+    expect(at().note).toBe('It was stopped.');
     expect(mac.store.list()).toEqual([]);
   });
+});
+
+it('stops at once while npm is being asked, also when npm does not answer', async () => {
+  await mac.close();
+  mac = await openMac({ programs: { ...steps, resolvePackage: () => new Promise(() => {}) }, home: '/nowhere' });
+  const headers = { origin: new URL(mac.page.url).origin, 'content-type': 'application/x-www-form-urlencoded' };
+  const { headers: { location } } = await send(`${mac.page.url}new/program`, { method: 'POST', headers, body: 'package=tool' });
+  await send(`${headers.origin}${location}/stop`, { method: 'POST', headers });
+  const { body } = await send(headers.origin + location!);
+  expect(body).toContain('It was stopped.');
+  expect(body).toContain('value="tool"');
 });
 
 describe('what was found on this Mac', () => {

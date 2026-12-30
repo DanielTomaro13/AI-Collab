@@ -1,4 +1,5 @@
 import type { Context, Hono } from 'hono';
+import { html } from 'hono/html';
 import type { ToolRule } from '../../shared/connections.js';
 import { KNOWN_SERVICES } from '../../shared/known-services.js';
 import { PROVIDER_IDS } from '../../shared/types.js';
@@ -159,7 +160,7 @@ export function connectionRoutes(app: Hono, desk: Desk, connections: ConnectionD
     if ('variables' in target) return target.variables.length > 0 ? 'key' : 'none';
     const { signIn, headers, url } = desk.keys.read(id);
     const how = KNOWN_SERVICES.find(({ key }) => key === service)?.how;
-    if (headers || url || target.restInKeys || how === 'key') return 'key';
+    if (!signIn && (headers || url || target.restInKeys || how === 'key')) return 'key';
     return signIn || how === 'sign_in' || problem?.kind === 'sign_in' || kind !== 'web' ? 'sign_in' : 'none';
   };
 
@@ -179,8 +180,8 @@ export function connectionRoutes(app: Hono, desk: Desk, connections: ConnectionD
   });
   app.post('/c/:id/sign-in', (c) => {
     const connection = connectionOf(c);
-    return desk.work(c, `Asking ${connection.name} where to sign in`, 'This takes a few seconds.', () =>
-      connections.beginSignIn(connection).catch((error: unknown) => ({ to: desk.pathWith(`/c/${connection.id}/sign-in`, { words: wordsOf(error) }) })),
+    return desk.work(c, `Asking ${connection.name} where to sign in`, 'This takes a few seconds.', (signal) =>
+      connections.beginSignIn(connection, signal).catch((error: unknown) => ({ to: desk.pathWith(`/c/${connection.id}/sign-in`, { words: wordsOf(error) }) })),
     );
   });
 
@@ -191,20 +192,25 @@ export function connectionRoutes(app: Hono, desk: Desk, connections: ConnectionD
     const note = desk.noteOf(c);
     if ('variables' in target) return desk.show(c, newKeysSheet(base, connection, programKeys(target.variables), note));
     if (target.restInKeys) {
-      const whole: Field = { name: 'address', label: 'The whole address, with the key in it', type: 'password', required: true, hint: `It begins with ${target.url}.` };
-      return desk.show(c, newKeysSheet(base, connection, [whole], note));
+      const isThere = desk.keys.read(id).url !== undefined;
+      const whole: Field = { name: 'address', label: 'The whole address', type: 'password', required: !isThere, hint: `It begins with ${target.url}.${isThere ? ' Leave it empty to keep the one that you entered.' : ''}` };
+      const beside: Field = { name: 'key', label: 'A key beside it', type: 'password', hint: html`Only when the service gave you one that is not in the address. It goes only to <strong>${new URL(target.url).host}</strong>.` };
+      return desk.show(c, newKeysSheet(base, connection, [whole, beside], note));
     }
     const help = KNOWN_SERVICES.find(({ key }) => key === service)?.keyHelp;
     return desk.show(c, keySheet({
       name, help, note, action: `${base}/c/${id}/key`, back: back(base, `/c/${id}`, name), goesTo: new URL(target.url).host, mayName: !help, isFirst: isUnfinished(connection),
     }));
   });
-  const newKeys = ({ target, service }: ConnectionRecord, typed: Typed): ConnectionKeys => {
+  const newKeys = ({ id, target, service }: ConnectionRecord, typed: Typed): ConnectionKeys => {
     if ('variables' in target) return { variables: Object.fromEntries(target.variables.map((name) => [name, cleanKey(typed[`variable.${name}`] ?? '')])) };
     if (target.restInKeys) {
+      const { url, ...before } = desk.keys.read(id);
+      const beside = typed.key?.trim() ? { headers: keyHeader(typed) } : before;
+      if (url && beside !== before && !typed.address?.trim()) return { url, ...beside };
       const address = cleanKey(typed.address ?? '');
       if (!URL.canParse(address) || new URL(address).origin !== target.url) throw new PageError(`The address has to begin with ${target.url}.`);
-      return { url: address };
+      return { url: address, ...beside };
     }
     const help = KNOWN_SERVICES.find(({ key }) => key === service)?.keyHelp;
     return { headers: help ? { [help.header]: `${help.prefix ?? ''}${cleanKey(typed.key ?? '', help.prefix)}` } : keyHeader(typed) };

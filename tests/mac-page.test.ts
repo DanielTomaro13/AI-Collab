@@ -1,9 +1,13 @@
+import { once } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { keysOf } from '../src/server/connections/keys.js';
 import { openMacPage } from '../src/server/connections/mac-page.js';
-import { KNOWN_SERVICES } from '../src/shared/known-services.js';
+import { Widen } from '../src/server/connections/store-widen.js';
+import { KNOWN_SERVICES, type KnownService } from '../src/shared/known-services.js';
 import { openMac, send, Visitor, type MacWorld } from './mac-page-visitor.js';
 import { answerAt, notebook, STAND_IN_KEY, startStandInService, type StandInOptions, type StandInService } from './stand-in-service.js';
 
@@ -29,6 +33,31 @@ async function connectTo(options: StandInOptions = {}, name = 'Notes'): Promise<
   await mac.visitor.press('Connect a service');
   await mac.visitor.press('Another address');
   return mac.visitor.press('Connect', { address: service.url, name, home: true });
+}
+
+/** Something at home that takes requests and never answers, except for turning away whoever comes without a key. */
+async function startSilent(turnsAway: (request: http.IncomingMessage) => boolean = () => false): Promise<{ url: string; close(): Promise<void> }> {
+  const server = http.createServer((request, response) => void (turnsAway(request) && response.writeHead(401).end())).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`,
+    async close() {
+      server.closeAllConnections();
+      server.close();
+      await once(server, 'close');
+    },
+  };
+}
+/** Sends a form that takes its time, stops that, and looks where it leads. */
+async function stopped(to: string, fields: Record<string, string> = {}): Promise<void> {
+  const { origin } = new URL(mac.page.url);
+  const headers = { origin, 'content-type': 'application/x-www-form-urlencoded' };
+  const { headers: { location } } = await send(mac.page.url + to, { method: 'POST', headers, body: new URLSearchParams(fields).toString() });
+  expect(location).toContain('/wait/');
+  await send(`${origin}${location}/stop`, { method: 'POST', headers });
+  const { body } = await send(origin + location!);
+  expect(body).not.toContain('/stop"');
+  await mac.visitor.open(origin + location!);
 }
 
 describe('the address of the page', () => {
@@ -240,6 +269,32 @@ describe('signing in', () => {
     expect(at.note).toContain('This service lets in only apps that it knows.');
   });
 
+  it('is begun also where the address has a part that only the owner knows', async () => {
+    service = await startStandInService({ access: 'sign_in' });
+    const at = await mac.visitor.open(`${mac.page.url}new/address`);
+    await at.press('Connect', { address: `${service.url}?project=blue-house`, name: 'Notes', home: true });
+    expect(at.title).toBe('You go to Notes now');
+    await at.open(await backFrom(at.link('Go to Notes').href));
+    expect(at.title).toBe('Notes has 3 tools');
+    expect(keysOf(mac.config.dataDir).read(only().id)).toMatchObject({ url: `${service.url}?project=blue-house`, signIn: { accessToken: expect.any(String) } });
+    await at.press('Go on');
+    await at.press('All four');
+    await at.open(`${mac.page.url}c/${only().id}`);
+    expect(at.link('Sign in again').href).toBe(`${mac.page.url}c/${only().id}/sign-in`);
+  });
+
+  it('can be stopped while the service does not say where', async () => {
+    const slow = await startSilent((request) => request.method === 'POST');
+    try {
+      await mac.visitor.open(`${mac.page.url}new/address`);
+      await stopped('new/address', { address: slow.url, name: 'Slow', home: 'yes' });
+      expect([mac.visitor.title, mac.visitor.note]).toEqual(['Another address', 'It was stopped.']);
+      expect(mac.store.list()).toEqual([]);
+    } finally {
+      await slow.close();
+    }
+  });
+
   it('is made once more when the service wants that', async () => {
     const at = await begin();
     await at.open(await backFrom(at.link('Go to Notes').href));
@@ -301,6 +356,38 @@ describe('a key', () => {
     await at.press('Save', { key: 'a-slip-of-the-hand' });
     expect(at.note).toBe('The service did not take this key.');
     expect(keys().headers).toEqual({ Authorization: `Bearer ${STAND_IN_KEY}` });
+  });
+
+  it('can be given beside an address that is kept to itself', async () => {
+    service = await startStandInService({ access: 'key' });
+    const at = await mac.visitor.open(`${mac.page.url}new/address`);
+    await at.press('Connect', { address: `${service.url}?project=blue-house`, name: 'Notes', home: true });
+    expect(at.title).toBe('Keys of Notes');
+    expect(at.text).not.toContain('blue-house');
+    await at.press('Save');
+    expect(at.note).toBe('Paste the key first.');
+    await at.press('Save', { key: STAND_IN_KEY });
+    expect(at.title).toBe('Notes has 3 tools');
+    expect(keys()).toEqual({ url: `${service.url}?project=blue-house`, headers: { Authorization: `Bearer ${STAND_IN_KEY}` } });
+    // Another address leaves the key as it is.
+    await at.open(`${mac.page.url}c/${only().id}/key`);
+    await at.press('Save', { address: `${service.url}?project=red-house` });
+    expect(keys()).toEqual({ url: `${service.url}?project=red-house`, headers: { Authorization: `Bearer ${STAND_IN_KEY}` } });
+  });
+
+  it('is asked for without a complaint when nobody gave one yet', async () => {
+    service = await startStandInService({ access: 'key' });
+    const known = { ...KNOWN_SERVICES.find(({ key }) => key === 'github')!, key: 'notes', name: 'Notes', url: service.url };
+    (KNOWN_SERVICES as KnownService[]).push(known);
+    try {
+      const at = await mac.visitor.open(`${mac.page.url}new/address`);
+      await at.press('Connect', { address: service.url, home: true });
+      expect([at.title, at.note]).toEqual(['127.0.0.1 works with a key', '']);
+      await at.press('Go on', { key: 'not-this-one' });
+      expect(at.note).toBe('The service did not take this key.');
+    } finally {
+      (KNOWN_SERVICES as KnownService[]).pop();
+    }
   });
 
   it('cannot go into a field that the app needs itself', async () => {
@@ -386,6 +473,33 @@ describe('a connection that is there', () => {
     expect(mac.store.list()).toEqual([]);
     expect(fs.readdirSync(path.join(mac.config.dataDir, 'connections'))).toEqual([]);
     expect((await at.open(`${mac.page.url}c/${id}`)).note).toBe('This connection is not there any more.');
+  });
+
+  it('is no worse off when the owner stops looking at it', async () => {
+    const at = await connected();
+    const slow = await startSilent();
+    try {
+      mac.db.run('UPDATE connections SET target_json = ?', JSON.stringify({ url: slow.url, atHome: true }));
+      await stopped(`c/${only().id}/look`);
+      expect([at.title, at.note]).toEqual(['Notes', 'It was stopped.']);
+      expect(only().problem).toBeNull();
+    } finally {
+      await slow.close();
+    }
+  });
+
+  it('that was begun stays when going on with it does not work this time', async () => {
+    // Without https nothing is asked at all.
+    (KNOWN_SERVICES as KnownService[]).push({ ...KNOWN_SERVICES[0]!, key: 'notes', name: 'Notebook', url: 'http://notes.example.com/mcp' });
+    try {
+      const begun = new Widen(mac.db).add({ slug: 'notes', name: 'Notebook', service: 'notes', kind: 'web', target: { url: 'http://notes.example.com/mcp' }, fromPlugin: null });
+      const at = await mac.visitor.open(`${mac.page.url}new`);
+      await at.press('Notebook');
+      expect(at.note).toBe('Notebook: The address has to begin with https://.');
+      expect(mac.store.list().map(({ id }) => id)).toEqual([begun.id]);
+    } finally {
+      (KNOWN_SERVICES as KnownService[]).pop();
+    }
   });
 
   it('can be left and finished later', async () => {

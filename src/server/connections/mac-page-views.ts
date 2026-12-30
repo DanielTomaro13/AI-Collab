@@ -197,12 +197,12 @@ ${help ? html`<div class="card"><h2>Where you get it</h2><ol>${help.steps.map((w
   };
 }
 
-/** For a connection whose whole address is a key, and for a program that gets keys. */
-export function newKeysSheet(base: string, { id, name }: Connection, fields: Field[], note: Note | null): Sheet {
+/** For a connection whose address is kept with the keys, and for a program that gets keys. */
+export function newKeysSheet(base: string, { id, name, kind }: Connection, fields: Field[], note: Note | null): Sheet {
   return {
     title: `Keys of ${name}`,
     body: html`${back(base, `/c/${id}`, name)}
-<div class="head"><h1>Keys of ${name}</h1><p>They stay on this Mac, in a file that only you can read. Enter all of them again: the old ones are replaced.</p></div>
+<div class="head"><h1>Keys of ${name}</h1><p>They stay on this Mac, in a file that only you can read.${kind === 'program' ? ' Enter all of them again: the old ones are replaced.' : ''}</p></div>
 ${noteBox(note)}
 <form class="form" method="post" action="${base}/c/${id}/key">${fields.map(field)}<div class="btns"><button class="btn main">Save</button></div></form>`,
   };

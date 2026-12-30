@@ -11,8 +11,20 @@ import { ServiceError, type ConnectionKeys, type ConnectionRecord, type NewConne
 
 const KEPT_NOTES = 100;
 
+export const STOPPED = 'It was stopped.';
+
 /** Something the owner entered cannot be used. The words are for them. */
 export class PageError extends Error {}
+
+/** For work that does not listen to `signal`: it ends some time later, and nobody waits for it. */
+export function orStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const stop = (): void => reject(new PageError(STOPPED));
+    if (signal.aborted) stop();
+    signal.addEventListener('abort', stop, { once: true });
+    work.then(resolve, reject);
+  });
+}
 
 /** What may be said on the page about an error. Everything else goes to the Terminal. */
 export function wordsOf(error: unknown): string {

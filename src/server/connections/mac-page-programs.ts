@@ -7,7 +7,7 @@ import { expandHomeDir } from '../config.js';
 import { isPrivateAddress } from '../security/private-address.js';
 import { APP_NAMES, foundOn, readCommand, splitWords, type FoundProgram, type FoundWhat } from './found-here.js';
 import { isObject } from './json-rpc.js';
-import { PageError, typedIn, wordsOf, type Desk, type Giving } from './mac-page-desk.js';
+import { orStopped, PageError, typedIn, wordsOf, type Desk, type Giving } from './mac-page-desk.js';
 import type { Outcome } from './mac-page-jobs.js';
 import { foundSheet, MOST_KEYS, programSheet, startsProgramSheet, type Draft } from './mac-page-program-views.js';
 import { addressSheet, type Typed } from './mac-page-views.js';
@@ -93,10 +93,10 @@ export function programRoutes(app: Hono, desk: Desk, giving: Giving, home: strin
     return desk.show(c, programSheet(base, drafts.get(draft ?? '')?.typed ?? { ...typed, ...(plugin ? { plugin } : {}) }, desk.noteOf(c)));
   });
 
-  const prepare = async (typed: Typed, keys: Record<string, string>): Promise<Outcome> => {
+  const prepare = async (typed: Typed, keys: Record<string, string>, signal: AbortSignal): Promise<Outcome> => {
     const program = readProgram(typed);
     const folder = typed.folder?.trim() ? readFolder(typed.folder.trim()) : program.folder && readFolder(program.folder);
-    const facts = await steps.resolvePackage(program.package, program.version);
+    const facts = await orStopped(steps.resolvePackage(program.package, program.version), signal);
     const words = (typed.args ?? '').split(/\r?\n/).map((word) => word.trim()).filter(Boolean);
     const target: ProgramTarget = {
       package: facts.name,
@@ -122,9 +122,9 @@ export function programRoutes(app: Hono, desk: Desk, giving: Giving, home: strin
     const sent = await typedIn(c);
     // A tick that is not set does not arrive at all.
     const typed: Typed = { ...sent, tellFolder: sent.tellFolder ?? 'no', internet: sent.internet ?? 'no' };
-    return desk.work(c, 'Looking it up on npm', 'This takes a few seconds.', async () => {
+    return desk.work(c, 'Looking it up on npm', 'This takes a few seconds.', async (signal) => {
       try {
-        return await prepare(typed, readKeys(typed));
+        return await prepare(typed, readKeys(typed), signal);
       } catch (error) {
         return { show: programSheet(base, withoutKeys(typed), { words: wordsOf(error) }) };
       }
