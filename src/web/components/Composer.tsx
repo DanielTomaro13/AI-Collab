@@ -23,10 +23,9 @@ import {
   noReadyProviders,
   type ComposerIntent,
 } from '../lib/format.js';
-import { describeNoneReady } from '../../shared/readiness.js';
 import { agentName } from '../../shared/wording.js';
 import { resizeImageFile } from '../lib/image-resize.js';
-import { AIS_COMMAND, linkedViews } from '../lib/linked.js';
+import { AIS_COMMAND, linkedViews, sayNobodyReady } from '../lib/linked.js';
 import { isPdf } from '../lib/pdf-files.js';
 import { usePendingPdfs, type ChangePdf, type PdfPart, type PendingPdf } from '../lib/pending-pdfs.js';
 import { pictureNote, whoCanLook } from '../lib/pictures.js';
@@ -224,7 +223,6 @@ export function Composer({
   // A name that the owner gave can be long.
   const hasOwnName = isTeam || linkedViews(providers).some(({ name }) => pillLabel.includes(name));
   const noneReady = noReadyProviders(providers);
-  const noneReadyText = `No agent is ready. ${describeNoneReady(providers)}`;
   const nobodySetUp = noneReady && !providers.some((health) => isSetUp(health) || health.linked);
 
   // The first message creates the conversation. What was added to it moves there, whether or not the
@@ -346,7 +344,7 @@ export function Composer({
     const cleaned = draft.trim();
     if (!cleaned || sending || readOnly) return;
     if (noneReady) {
-      onToast(noneReadyText);
+      onToast(sayNobodyReady(providers));
       return;
     }
     if (obstacle) {
@@ -507,7 +505,7 @@ export function Composer({
 
       {!running && noneReady && (
         <div className="attachment-warning composer-provider-warning" role="status">
-          <WithCode text={noneReadyText} />
+          <WithCode text={sayNobodyReady(providers)} />
           {nobodySetUp && (
             <>
               <CommandLine command="npm run doctor" />

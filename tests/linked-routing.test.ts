@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ApiErrorEnvelope } from '../src/shared/errors.js';
 import { isBuiltIn, type ProviderId, type RouteDecision, type RunRecord } from '../src/shared/types.js';
 import { bootEngine, closeAll } from './engine-harness.js';
-import { CLOUD, GARAGE, STUDY, type LinkedInput } from './linked-harness.js';
+import { CLOUD, FREE, GARAGE, STUDY, type LinkedInput } from './linked-harness.js';
 import { onlyReady, setStates } from './linked-states.js';
 
 /** Who answers a question on the real server when AIs are linked, and what the owner reads when nobody does. */
@@ -79,6 +79,14 @@ describe('Auto', () => {
     expect([status, error!.code]).toEqual([422, 'PROVIDER_UNAVAILABLE']);
     expect(error!.message).toBe('Cloud Example may cost money, so the app does not ask it by itself.');
     expect(error!.actionHint).toBe('Choose it yourself.');
+    expect(t.calls).toEqual([]);
+  });
+
+  it('says of one whose price is 0 where a question goes, and not that it costs money', async () => {
+    const t = await bootEngine({ linked: [FREE], onlyLinked: true });
+    const question = await ask(t, { routing: 'auto', shownCompanies: [] });
+    expect(question.error).toMatchObject({ code: 'AI_ASK_FIRST', companies: [CLOUD_ID], message: 'Ask Cloud Example? Your question then goes to a company.' });
+    expect((await ask(t, { routing: 'auto' })).error!.message).toBe('The app does not ask Cloud Example by itself.');
     expect(t.calls).toEqual([]);
   });
 

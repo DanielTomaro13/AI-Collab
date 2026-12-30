@@ -5,6 +5,7 @@ import {
   chosenByItself,
   costWords,
   goneHealth,
+  isFree,
   linkedHealth,
   linkedOnes,
   mentionsOf,
@@ -23,12 +24,12 @@ import {
 } from '../../shared/linked.js';
 import { ERROR_CODES, getActionHint } from '../../shared/errors.js';
 import { parseMentions, type LinkedMention } from '../../shared/mentions.js';
-import { describeNotReady, isSetUp, whyNotReady } from '../../shared/readiness.js';
-import { MAX_AGENTS_PER_RUN, inOrder, isBuiltIn, type LeftOut, type LinkedId, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../../shared/types.js';
+import { describeNoneReady, describeNotReady, isSetUp, whyNotReady } from '../../shared/readiness.js';
+import { MAX_AGENTS_PER_RUN, inOrder, isBuiltIn, type LeftOut, type LinkedId, type MessageKind, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import { agentName, hasName, joinNames, nameAgents, setLinkedNames, type LinkedName } from '../../shared/wording.js';
 import { tellApart } from './tell-apart.js';
-import { getProviderChipBadge, listAvailableAgents, listByItself, type ComposerIntent } from './format.js';
+import { getProviderChipBadge, isLoginExpired, listAvailableAgents, listByItself, type ComposerIntent } from './format.js';
 
 /** Links another AI, or changes one that is linked. Only the Mac can do that. */
 export const AIS_COMMAND = 'npm run ais';
@@ -78,8 +79,6 @@ export const hasOnlyLinked = (providers: readonly ProviderHealth[]): boolean =>
   linkedViews(providers).length > 0 && !providers.some((health) => isBuiltIn(health.provider) && isSetUp(health));
 
 const isCompany = ({ place }: LinkedView): boolean => place === 'company';
-const isFree = ({ price }: LinkedView): boolean =>
-  price === null || (price !== 'unknown' && price.fast === 0 && price.deep === 0);
 
 const viewsOf = (ids: readonly ProviderId[], providers: readonly ProviderHealth[]): LinkedView[] =>
   ids.flatMap((id) => providers.find(({ provider }) => provider === id)?.linked ?? []);
@@ -136,6 +135,19 @@ export function pickerWords(id: ProviderId, providers: readonly ProviderHealth[]
     long: [whereWords(view), ...(isAway ? [stateWords(view)] : []), costWords(view), NO_WEB_SEARCH].join(' · '),
     isOut: false,
   };
+}
+
+/** Only the owner knows that the account of a company was topped up. */
+export const hasNoCredit = ({ linked }: ProviderHealth): boolean => linked?.state === 'no_credit';
+
+/** Each of them has a line of its own that says what to do, with a button (`ProviderReconnect`). */
+export const needsOwner = (health: ProviderHealth): boolean => isLoginExpired(health) || hasNoCredit(health);
+
+/** Above those lines, when nobody can answer. What the line of a linked AI says does not stand there as well. */
+export function sayNobodyReady(providers: readonly ProviderHealth[]): string {
+  const inLines = providers.filter((health) => health.linked && needsOwner(health));
+  const advice = describeNoneReady(providers);
+  return inLines.length > 0 && describeNoneReady(inLines) === advice ? 'No agent is ready.' : `No agent is ready. ${advice}`;
 }
 
 /** Who can be asked at once with one tap: linked AIs only while nothing keeps them from answering. */
@@ -286,15 +298,15 @@ export function whyNobodyByItself(providers: readonly ProviderHealth[]): Obstacl
   if (chosenByItself(providers, 'auto').length > 0) return null;
   const ready = providers.filter((health) => health.enabled && health.ready).flatMap(({ linked }) => linked ?? []);
   if (ready.length === 0) return null;
-  const companies = ready.filter(isCompany);
-  const own = ready.filter((view) => !isCompany(view));
-  const away = own.filter(({ state, byItself, onlyByHand }) => state === 'away' && byItself && !onlyByHand);
+  const away = ready.filter(({ state, byItself, onlyByHand }) => state === 'away' && byItself && !onlyByHand);
+  // The money is no reason any more where the owner allowed it.
+  const costly = ready.filter((view) => isCompany(view) && !isFree(view) && !away.includes(view));
   const [names, why] =
-    companies.length > 0
-      ? [companies, 'may cost money']
+    costly.length > 0
+      ? [costly, 'may cost money']
       : away.length > 0
         ? [away, away.length === 1 ? 'does not answer right now' : 'do not answer right now']
-        : [own, null];
+        : [ready, null];
   const who = joinNames(names.map(({ name }) => name));
   const it = names.length === 1 ? 'it' : 'them';
   const says = why ? `${who} ${why}, so Auto does not ask ${it} by itself.` : `Auto does not ask ${who} by itself.`;
@@ -312,10 +324,11 @@ export function whyNobodyByItself(providers: readonly ProviderHealth[]): Obstacl
 /** What is known of answers that are being written, by message. */
 export type AnswerNotes = Record<string, Omit<MessageStage, 'messageId'>>;
 
-export const STAGE_WORDS: Record<AnswerStage, string> = {
-  loading: 'Loading the model. This can take some minutes.',
-  reading: 'Reading your question.',
-};
+/** `isStep`: of a workflow. Only a first answer and the plan of a team read just what the owner wrote. */
+export function stageWords(stage: AnswerStage, kind: MessageKind, isStep = false): string {
+  if (stage === 'loading') return 'Loading the model. This can take some minutes.';
+  return !isStep && (kind === 'reply' || kind === 'team_plan') ? 'Reading your question.' : 'Reading.';
+}
 
 export const notesOf = (stages: Record<string, AnswerStage> = {}): AnswerNotes =>
   Object.fromEntries(Object.entries(stages).map(([id, stage]) => [id, { stage }]));

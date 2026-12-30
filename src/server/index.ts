@@ -182,6 +182,15 @@ async function printInitialPairingBanner(
   }
 }
 
+/**
+ * How long a connection may wait for its next request. Whoever is in front must be the first to close it, as `tailscale serve`
+ * does after about 90 seconds: otherwise a request can meet a connection that is just being closed, and is lost.
+ */
+const KEEP_ALIVE_MS = 120_000;
+
+const PORT_TAKEN = (port: number): string =>
+  `another program already uses port ${port}, so end that program, or give AI-Collab another PORT in .env.`;
+
 export async function startServer(overrides: StartServerOptions = {}): Promise<RunningServer> {
   // Enforce private owner-only default file creation mask before touching any state files
   process.umask(0o077);
@@ -393,6 +402,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
           fetch: app.fetch,
           hostname: config.host,
           port: config.port,
+          serverOptions: { keepAliveTimeout: KEEP_ALIVE_MS },
         },
         (info) => {
           if (settled) return;
@@ -402,10 +412,10 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
         },
       );
 
-      srv.once('error', (err) => {
+      srv.once('error', (err: NodeJS.ErrnoException) => {
         if (settled) return;
         settled = true;
-        reject(err);
+        reject(err.code === 'EADDRINUSE' ? new Error(PORT_TAKEN(config.port)) : err);
       });
     });
 

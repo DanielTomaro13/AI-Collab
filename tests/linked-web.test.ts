@@ -9,6 +9,7 @@ import type { ToolCallView } from '../src/shared/connections.js';
 import type { UsageOverview } from '../src/shared/usage.js';
 import type { Who } from '../src/shared/workflows.js';
 import { PROVIDER_IDS, type LinkedId, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../src/shared/types.js';
+import { describeNoneReady } from '../src/shared/readiness.js';
 import { agentName, setLinkedNames } from '../src/shared/wording.js';
 import { wordsFor, type Reason } from '../src/server/linked/problems.js';
 import { viewOf } from '../src/server/linked/view.js';
@@ -58,6 +59,7 @@ import {
   sayFilesAsText,
   sayMissed,
   sayMoney,
+  sayNobodyReady,
   sayNotLinked,
   sayPlace,
   sayPlaceAndMoney,
@@ -76,7 +78,7 @@ import { describeRows } from '../src/web/lib/work.js';
 import { castNow } from '../src/web/lib/workflows.js';
 import { tellApart } from '../src/web/lib/tell-apart.js';
 import { warningsOf } from '../src/web/lib/tool-calls.js';
-import { CLOUD, GARAGE, STUDY, linkedAi, type LinkedInput } from './linked-harness.js';
+import { CLOUD, FREE, GARAGE, STUDY, linkedAi, type LinkedInput } from './linked-harness.js';
 
 const STUDY_ID = STUDY.id as LinkedId;
 const GARAGE_ID = GARAGE.id as LinkedId;
@@ -274,12 +276,29 @@ describe('who can be asked', () => {
     expect(whyNobodyByItself(mac(viewsWith(STUDY, { state: 'away' }), NOBODY))!.words).toBe(
       'Study does not answer right now, so Auto does not ask it by itself. Choose it yourself.',
     );
+    // Whoever allowed a company already is not told that it may cost money.
+    expect(whyNobodyByItself(mac(viewsWith(CLOUD, { state: 'away' }), NOBODY))!.words).toBe(
+      'Cloud Example does not answer right now, so Auto does not ask it by itself. Choose it yourself.',
+    );
     // The company is named, and not the computer that answers only by hand.
     const both = mac([...viewsWith(CLOUD, { byItself: false }), ...views([GARAGE]).map((view) => ({ ...view, byItself: false }))], NOBODY);
     expect(whyNobodyByItself(both)!.words).toContain('Cloud Example may cost money, so Auto does not ask it');
     expect(whyNobodyByItself(both)!.choose).toEqual([CLOUD_ID, GARAGE_ID]);
     expect(whyNobodyByItself(mac(views([STUDY]), NOBODY))).toBeNull();
     expect(whyNobodyByItself(mac(viewsWith(CLOUD, { byItself: false })))).toBeNull();
+  });
+
+  it('one whose price is 0 may not cost money, and is still not asked without a yes', () => {
+    const free = mac([...viewsWith(FREE, { byItself: false }), ...views([GARAGE])], NOBODY);
+    expect(whyNobodyByItself(free)!.words).toBe(
+      'Auto does not ask Cloud Example and Garage by itself. Choose them yourself, or allow it on your Mac.',
+    );
+    expect(sayBefore({ intent: 'single', agents: [CLOUD_ID] }, free)).toBe('Goes to Cloud Example (api.example.com).');
+    // As soon as one of its answers costs something, it says so again.
+    for (const price of ['unknown', { fast: 0, deep: 0.004, asOf: 0 }] as const) {
+      const words = whyNobodyByItself(mac(viewsWith(CLOUD, { byItself: false, price }), NOBODY))!.words;
+      expect(words).toContain('Cloud Example may cost money, so Auto does not ask it');
+    }
   });
 
   it('a linked AI with an empty account is at no limit that ends by itself', () => {
@@ -543,6 +562,17 @@ describe('an answer', () => {
     expect(card(writing, notesOf({ m: 'loading' }))).toContain('Loading the model. This can take some minutes.');
     expect(card(writing, notesOf({ m: 'reading' }))).toContain('Reading your question.');
     expect(card({ ...writing, content: 'Now' }, notesOf({ m: 'reading' }))).not.toContain('Reading your question.');
+    // Whoever reads the work of others, or an earlier step, does not only read the question.
+    const reads = (kind: MessageRecord['kind'], isStep = false) => {
+      const message = { ...writing, kind } as MessageRecord;
+      const turn = createElement(MessageCard, { message, isStep, onToast: () => {} } as never);
+      return /Reading[^<]*/.exec(renderToStaticMarkup(createElement(NotesOfAnswers.Provider, { value: notesOf({ m: 'reading' }) }, turn)))?.[0];
+    };
+    expect(reads('team_plan')).toBe('Reading your question.');
+    for (const kind of ['critique', 'synthesis', 'relay_step', 'subtask', 'team_answer', 'team_review', 'team_revision'] as const) {
+      expect(reads(kind), kind).toBe('Reading.');
+    }
+    expect(reads('reply', true)).toBe('Reading.');
     expect(waitsFor(STUDY_ID)).toBe('Waits for its turn');
     expect(waitsFor('claude')).not.toBe('Waits for its turn');
   });
@@ -550,8 +580,11 @@ describe('an answer', () => {
   it('says so in the picture of who does what as well', () => {
     const run = { id: 'r', mode: 'parallel', status: 'running', selectedAgents: [CLOUD_ID], configSnapshot: {}, startedAt: 0 } as unknown as RunRecord;
     const step = { id: 'm', agentId: CLOUD_ID, kind: 'answer', state: 'working', words: 0, start: 0, end: null, asked: [], message: answer({ status: 'streaming', content: '' }) } as never;
-    const detail = (notes = {}) => describeRows(run, [step], { live: true, now: 1000, notes })[0]!.detail;
+    const detail = (notes = {}, of = run) => describeRows(of, [step], { live: true, now: 1000, notes })[0]!.detail;
     expect(detail(notesOf({ m: 'loading' }))).toBe('Loading the model. This can take some minutes.');
+    expect(detail(notesOf({ m: 'reading' }))).toBe('Reading your question.');
+    const part = { ...run, configSnapshot: { extras: { partOf: { workflow: 'w', step: 's', part: 2, of: 3, title: 'Check' } } } } as unknown as RunRecord;
+    expect(detail(notesOf({ m: 'reading' }), part)).toBe('Reading.');
     expect(detail()).toBe('Thinking');
   });
 
@@ -607,6 +640,21 @@ describe('an answer', () => {
     expect(offers([healthOf('claude', { ready: false, circuitState: 'open_quota' })])).toBe('');
   });
 
+  it('above that line the box does not give the same advice once more', () => {
+    const offline = (providers: ProviderHealth[]) => {
+      const lines = renderToStaticMarkup(createElement(ProviderReconnect, { providers, onReconnect: async () => {} }));
+      return `${sayNobodyReady(providers)} ${lines.replace(/<[^>]+>/g, '')}`;
+    };
+    const alone = (state: LinkedState, input = CLOUD) => mac(viewsWith(input, { state }), NOBODY);
+    expect(offline(alone('no_credit'))).toBe('No agent is ready. Cloud Example: top up your account there.Try again');
+    expect(offline(alone('key'))).toBe('No agent is ready. Cloud Example: enter a new key with npm run ais on your Mac.Try again');
+    // Whatever has no line of its own is said as before.
+    expect(offline(alone('off'))).toBe('No agent is ready. Switch on Cloud Example in Settings, then try again. ');
+    const both = mac([...viewsWith(CLOUD, { state: 'no_credit' }), ...viewsWith(STUDY, { state: 'off' })], NOBODY);
+    expect(sayNobodyReady(both)).toBe('No agent is ready.');
+    expect(sayNobodyReady(NOBODY)).toBe(`No agent is ready. ${describeNoneReady(NOBODY)}`);
+  });
+
   it('nothing stands there twice', () => {
     mac(views([CLOUD]));
     const card = (reason: Reason, choice = 'other'): (string | null)[] => {
@@ -630,6 +678,11 @@ describe('an answer', () => {
       'This is too long for Cloud Example.',
       'It takes in about 18 pages at once.',
       'Shorten the message, start a new conversation, or ask another agent.',
+    ]);
+    expect(card('no-model')).toEqual([
+      'Cloud Example does not know the chosen model.',
+      'The model big:70b is not there any more.',
+      'Choose another model for Cloud Example on your Mac with `npm run ais`.',
     ]);
     expect(card('other')[1]).toBe('Cloud Example says: “Try later”');
     expect(card('content')).toEqual([
@@ -708,6 +761,7 @@ describe('money, files and tasks', () => {
       'Cloud Example may cost money, so it cannot do scheduled tasks.',
       'Garage answers only when you choose it yourself, so it cannot do scheduled tasks.',
     ]);
+    expect(sayBarred(mac(views([FREE])))).toEqual(['Cloud Example answers at a company, so it cannot do scheduled tasks.']);
     expect(whoeverHasRoom(providers())).toEqual([...PROVIDER_IDS]);
     expect(whoeverHasRoom(mac(views([STUDY, GARAGE, CLOUD]), NOBODY))).toEqual([STUDY_ID]);
     expect(whoeverHasRoom(mac(views([CLOUD]), NOBODY))).toEqual([]);

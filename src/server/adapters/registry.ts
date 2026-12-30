@@ -25,6 +25,7 @@ import type { DbClient } from '../db/client.js';
 import { LinkedAdapter } from '../linked/adapter.js';
 import type { LinkedLimits } from '../linked/asking.js';
 import { LinkedAis } from '../linked/linked-ais.js';
+import { whyNoCompany } from '../linked/money.js';
 import type { LinkedAi } from '../linked/types.js';
 import { serverOf } from '../linked/view.js';
 import type { Logger } from '../logger.js';
@@ -770,7 +771,7 @@ export class AdapterRegistry implements AdapterRegistryLike {
     }
     const isCompany = ai.place === 'company';
     if (neverPaid && isCompany) {
-      yield refusal(ERROR_CODES.PROVIDER_UNAVAILABLE, `${agentName(id)} may cost money, so it does not answer here by itself.`);
+      yield refusal(ERROR_CODES.PROVIDER_UNAVAILABLE, `${describeNotReady({ agent: id, why: whyNoCompany(ai) })}, so it does not answer here by itself.`);
       return;
     }
     if (request.attachments?.length && !ai.settings.seesPictures) {

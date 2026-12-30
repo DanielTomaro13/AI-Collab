@@ -33,6 +33,7 @@ import { AgentMark } from '../AgentMark.js';
 import { SegmentedChoice, SwitchRow } from '../Choices.js';
 import { ConfirmButton } from '../ConfirmButton.js';
 import { GlobeIcon } from '../Icons.js';
+import { WithCode } from '../WithCode.js';
 import type { EditedSchedule } from './ScheduleSheet.js';
 import { ConnectionChoice } from './ConnectionChoice.js';
 import { NewerWords } from './NewerWords.js';
@@ -448,7 +449,7 @@ export function ScheduleForm(props: ScheduleFormProps) {
       <div className="sheet-footer" hidden={isAsking}>
         {(refused ?? missing) && (
           <p className="attachment-warning team-problem" role={refused ? 'alert' : 'status'}>
-            {refused ?? missing}
+            <WithCode text={refused ?? missing ?? ''} />
           </p>
         )}
         <button type="button" className="btn-secondary" disabled={saving || missing !== null} onClick={() => void act(() => go('try'))}>

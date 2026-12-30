@@ -207,6 +207,7 @@ rm -r "$HOME/~"
 - **"The database needs an upgrade, and the copy that is made first did not work":** nothing was changed. The message says why. Usually the disk is full: free some space (an upgrade can need about seven times the size of `data/ai-collab.db`; the message says how much) and start again.
 - **"The database file is damaged":** go back to the newest copy as above.
 - **"Another AI-Collab server is already running for this data folder":** only one server can use a data folder. The message names its process number; stop that one first. What a crash or a power cut leaves behind is ignored.
+- **"… another program already uses port 8787, so end that program, or give AI-Collab another PORT in .env.":** often it is AI-Collab itself, started from another folder. `lsof -i :8787` names the program. With another number behind `PORT`, run `tailscale serve` again with that number, as in the [setup for the phone](phone-tailscale-setup.md).
 
 ---
 
@@ -572,14 +573,14 @@ If the page itself does not open, look [above](#the-page-does-not-open): it is t
 - **It worked by hand and not in the service:** macOS can ask whether a program may look for devices in your home network. Look at **System Settings → Privacy & Security → Local Network**, and allow it for Node.js. Nobody has tried this on a Mac yet. An address in Tailscale should not need it.
 - **"The model … is not there any more. Choose another one on your Mac."** It was deleted or has a new name. The app never takes another one by itself. Run `npm run ais`, open the AI, and choose under **Model**.
 - **"The model was not loaded after 10 minutes. Try a smaller one."**, **"There is not enough memory for this model…"** Close other programs, take a smaller model, or fewer pages.
-- **"… has no credit left."** Top up your account at that company, then tap **Try again** above the message box.
+- **"… has no credit left."** Top up your account at that company, then tap **Try again** above the message box, or **Check again** in the settings.
 - **"This is too long for …"** The question alone is longer than it can read at once. Send less, give it more pages, or ask another agent.
 - **"This address does not lead to … any more, so the app stopped."** Another program answers there now, the name leads to another place, or the certificate is not right. Look at it with `npm run ais`. If the address is a new one, enter it there.
 - **"… is switched off. Nobody was asked."** Switch it on in **Settings → General**, or ask another agent.
 - **"… is not linked any more. Nobody was asked."** Somebody removed it on the Mac. Link it again with `npm run ais`, or ask another agent.
 - **"You removed that … The one that is linked now is @…"** An AI that you link again is a new one, with its own name behind the `@`. The old name stays with the old answers. Write the one that the sentence gives, and take the new one into your teams and tasks.
 - **"… is not linked on this Mac."** The entry comes from a backup of another Mac. Run `npm run ais`, open it, and link it here.
-- **"… may cost money, so it cannot do scheduled tasks."** Only your own computers can do them.
+- **"… may cost money, so it cannot do scheduled tasks."**, **"… answers at a company, so it cannot do scheduled tasks."** Only your own computers can do them, also when a company asks for no money.
 - **"… does scheduled tasks only if this Mac never leaves your home network."** Its address can belong to somebody else in another network. Use its address in Tailscale. Or say so on the page, under **Name and choice**.
 - **Auto does not ask it:** Auto takes it only when none of the four can answer, and only when **The app may choose this AI** is chosen on the page.
 - **It is not in the team:** it reads too little at once. Give it at least about 6 pages.

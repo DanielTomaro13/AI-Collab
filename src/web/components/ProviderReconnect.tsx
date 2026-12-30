@@ -2,22 +2,18 @@ import { useState } from 'react';
 import { getLoginCommand } from '../../shared/errors.js';
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
-import { isLoginExpired } from '../lib/format.js';
-import { AIS_COMMAND } from '../lib/linked.js';
+import { AIS_COMMAND, hasNoCredit, needsOwner } from '../lib/linked.js';
 
 interface ProviderReconnectProps {
   providers: ProviderHealth[];
   onReconnect: (provider: ProviderId) => Promise<void>;
 }
 
-/** Only the owner knows that the account of a company was topped up. */
-const hasNoCredit = ({ linked }: ProviderHealth): boolean => linked?.state === 'no_credit';
-
 /** For each provider whose login expired, and each company without credit: what to do, and a way back in. */
 export function ProviderReconnect({ providers, onReconnect }: ProviderReconnectProps) {
   const [pending, setPending] = useState<ProviderId | null>(null);
 
-  return providers.filter((one) => isLoginExpired(one) || hasNoCredit(one)).map((h) => (
+  return providers.filter(needsOwner).map((h) => (
     <div key={h.provider} className="settings-row provider-reconnect">
       <span className="option-card-desc">
         {hasNoCredit(h) ? (

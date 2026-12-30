@@ -44,6 +44,7 @@ function Texts({ messages, step, wide = false, providers, ...actions }: TextsPro
           key={message.id}
           message={message}
           roleOverride={step}
+          isStep={step !== undefined}
           providerHealth={providers.find(({ provider }) => provider === message.agentId)}
           {...actions}
         />

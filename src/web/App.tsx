@@ -118,6 +118,7 @@ import { useConnections } from './lib/use-connections.js';
 import {
   calledName,
   companiesAmong,
+  hasNoCredit,
   keepNames,
   keepRunNames,
   linkedViews,
@@ -182,6 +183,7 @@ import { TeamsSheet } from './components/TeamsSheet.js';
 import { ThreadDrawer } from './components/ThreadDrawer.js';
 import { TopBar } from './components/TopBar.js';
 import { WaitingLine } from './components/WaitingLine.js';
+import { WithCode } from './components/WithCode.js';
 import { WorkSheet } from './components/WorkSheet.js';
 import { WorkStepDetails } from './components/WorkStepDetails.js';
 import { ConnectionsPane } from './components/connections/ConnectionsPane.js';
@@ -975,6 +977,13 @@ export function App() {
       return false;
     }
   }, []);
+
+  /** The button in Settings. An account that was topped up and a computer that was switched on count at once. */
+  const handleCheckAgain = useCallback(async (): Promise<boolean> => {
+    const mayBeBack = providers.filter((one) => hasNoCredit(one) || one.linked?.state === 'away');
+    await Promise.allSettled(mayBeBack.map(({ provider }) => api.resetProvider(provider)));
+    return refreshHealth();
+  }, [providers, refreshHealth]);
 
   const refreshAccess = useCallback(async () => {
     try {
@@ -3262,7 +3271,9 @@ export function App() {
       ))}
       {toasts.map((t) => (
         <div key={t.id} className="toast-item">
-          <span>{t.message}</span>
+          <span>
+            <WithCode text={t.message} />
+          </span>
           {t.actionLabel && t.onAction && (
             <button
               type="button"
@@ -3950,7 +3961,7 @@ export function App() {
         connections={services?.overview}
         themePref={themePref}
         onChangeTheme={setThemePref}
-        onRefreshHealth={refreshHealth}
+        onRefreshHealth={handleCheckAgain}
         onReconnectProvider={handleReconnectProvider}
         onSwitchLinked={handleSwitchLinked}
         onSignOut={handleSignOut}

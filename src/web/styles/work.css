@@ -283,6 +283,11 @@
   text-align: left;
 }
 
+/* The clock in it must not break the line anew every ten seconds. */
+.work-how-much-toggle .option-card-desc {
+  font-variant-numeric: tabular-nums;
+}
+
 .work-how-much-toggle .chevron {
   flex-shrink: 0;
   color: var(--text-secondary);

@@ -119,7 +119,7 @@
 }
 
 /* So do they inside of other words. */
-:is(.option-card-desc, .attachment-warning, .role-pill, .transport-tag, .work-readout) {
+:is(.option-card-desc, .attachment-warning, .role-pill, .transport-tag, .work-readout, .work-sentence) {
   max-width: 100%;
   overflow-wrap: break-word;
 }

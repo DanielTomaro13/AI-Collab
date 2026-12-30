@@ -92,6 +92,7 @@ import { removeFromSearch } from '../db/search.js';
 import { HookRegistry } from '../hooks/registry.js';
 import { assertCalled, assertLinked } from '../linked/check.js';
 import { PICTURE_TOKENS, tokensOf } from '../linked/fit.js';
+import { whyNoCompany } from '../linked/money.js';
 import { createLogger, sanitizePublicErrorDetail, type Logger } from '../logger.js';
 import { TraceStore, type RunTracer } from '../observability/trace.js';
 import {
@@ -8750,7 +8751,7 @@ export class OrchestrationEngine {
     if (agents.some((id) => !this.adapters.costsMoney(id))) return;
     throw new AppError({
       code: ERROR_CODES.PROVIDER_UNAVAILABLE,
-      message: agents.map((agent) => `${describeNotReady({ agent, why: 'paid' })}.`).join(' '),
+      message: agents.map((agent) => `${describeNotReady({ agent, why: whyNoCompany(this.adapters.linkedOf(agent)) })}.`).join(' '),
       status: 422,
       retryable: false,
     });
