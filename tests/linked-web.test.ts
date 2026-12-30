@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { AccessOverview } from '../src/shared/access.js';
 import type { LibraryEntry, Wish } from '../src/shared/library.js';
 import { linkedHealth, type LinkedState, type LinkedView } from '../src/shared/linked.js';
+import type { ToolCallView } from '../src/shared/connections.js';
 import type { UsageOverview } from '../src/shared/usage.js';
 import type { Who } from '../src/shared/workflows.js';
 import { PROVIDER_IDS, type LinkedId, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../src/shared/types.js';
@@ -63,6 +64,7 @@ import { agentsAtLimit } from '../src/web/lib/waiting.js';
 import { describeRows } from '../src/web/lib/work.js';
 import { castNow } from '../src/web/lib/workflows.js';
 import { tellApart } from '../src/web/lib/tell-apart.js';
+import { warningsOf } from '../src/web/lib/tool-calls.js';
 import { CLOUD, GARAGE, STUDY, linkedAi, type LinkedInput } from './linked-harness.js';
 
 const STUDY_ID = STUDY.id as LinkedId;
@@ -467,6 +469,19 @@ describe('an answer', () => {
   it('that took too long goes on where it stopped', () => {
     expect(hintFor({ errorCode: 'CLI_TIMEOUT_WALL', agentId: STUDY_ID } as MessageRecord)).toBe('Try again. It goes on where it stopped.');
     expect(hintFor({ errorCode: 'CLI_TIMEOUT_WALL', agentId: 'claude' } as MessageRecord)).not.toContain('goes on');
+  });
+
+  it('that was read before a connection is asked for is named in the question', () => {
+    mac(views([STUDY]));
+    const call = { id: 'c', runId: 'run', agent: 'claude', connection: 'Notion', state: 'waiting', because: 'mixed' } as ToolCallView;
+    const wrote = { runId: 'run', agentId: STUDY_ID, content: 'Hello' } as MessageRecord;
+    expect(warningsOf(call, [call], { messages: [wrote, wrote], hasFolder: false })).toEqual([
+      'Claude may have read what Study wrote. Part of it could go to Notion with this.',
+    ]);
+    expect(warningsOf(call, [call], { messages: [wrote], hasFolder: true })[0]).toContain('what Study wrote, and files of your project.');
+    for (const other of [{ ...wrote, runId: 'other' }, { ...wrote, content: '' }, { ...wrote, agentId: 'grok' as const }]) {
+      expect(warningsOf(call, [call], { messages: [other], hasFolder: true })[0]).toContain('Files of your project may have been read');
+    }
   });
 
   it('that failed says so in words for a linked AI', () => {

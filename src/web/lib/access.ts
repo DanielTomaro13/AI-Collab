@@ -157,6 +157,10 @@ export function readRunAccess(run: RunRecord): string | null {
   );
 }
 
+/** Whether a project folder was open for a run. */
+export const hadFolder = (run: RunRecord | null): boolean =>
+  Boolean((run?.configSnapshot?.access as Partial<RunAccessSnapshot> | undefined)?.projectId);
+
 /** Ids of the connections that were on for a run. */
 export function connectionsOfRun(run: RunRecord | null): string[] {
   const { connections = [] } = (run?.configSnapshot?.access ?? {}) as Partial<RunAccessSnapshot>;

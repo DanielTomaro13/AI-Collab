@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type DependencyLis
 import { sayAlways } from '../../../shared/connection-words.js';
 import type { AnswerResult, ToolCallView } from '../../../shared/connections.js';
 import { agentName, formatMoment } from '../../../shared/wording.js';
-import { isWaitingCall, kindOf, outcomeOf, titleOf, warningsOf } from '../../lib/tool-calls.js';
+import { isWaitingCall, kindOf, outcomeOf, titleOf, warningsOf, type Beside } from '../../lib/tool-calls.js';
 import { proofProblem } from '../../lib/use-connections.js';
 import type { AnswerCall, CallAnswer } from '../../lib/use-tool-calls.js';
 import { sayNotFinished, whyNoYes } from '../../lib/yes.js';
@@ -13,6 +13,7 @@ import { SecondTap } from '../SecondTap.js';
 interface QuestionCardProps {
   /** Every step of this turn in a connection, the oldest first. */
   calls: ToolCallView[];
+  beside?: Beside;
   /** False while nothing can be answered. */
   online: boolean;
   onAnswer: AnswerCall;
@@ -32,13 +33,13 @@ const LOOK_AGAIN_MS = 300;
  * its place and its height until the owner leaves the conversation, so that no button moves under a finger. So does one
  * that is asked once more, although it is the last one for the Mac then.
  */
-export function QuestionCard({ calls, online, onAnswer, onSetUp }: QuestionCardProps) {
+export function QuestionCard({ calls, beside, online, onAnswer, onSetUp }: QuestionCardProps) {
   const asked = useRef(new Map<string, Pick<QuestionProps, 'question' | 'warnings'> & { askedAt: number }>());
   for (const call of calls.filter(isWaitingCall)) {
     const { id, askedAt, question } = call;
     const before = asked.current.get(id);
     // What it signs is new now and then. The lines above its buttons stay as they were, until the same step is asked about anew.
-    const warnings = before?.askedAt === askedAt ? before.warnings : warningsOf(call, calls);
+    const warnings = before?.askedAt === askedAt ? before.warnings : warningsOf(call, calls, beside);
     asked.current.set(id, { askedAt, question, warnings });
   }
   return [...asked.current].map(([id, { askedAt, ...asIs }]) => {
@@ -48,7 +49,7 @@ export function QuestionCard({ calls, online, onAnswer, onSetUp }: QuestionCardP
   });
 }
 
-interface QuestionProps extends Omit<QuestionCardProps, 'calls'> {
+interface QuestionProps extends Omit<QuestionCardProps, 'calls' | 'beside'> {
   call: ToolCallView;
   /** As it was asked. Afterwards the Mac does not say it with the call any more. */
   question: ToolCallView['question'];

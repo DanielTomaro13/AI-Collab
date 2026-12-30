@@ -23,7 +23,7 @@ import type { ChangeSet } from '../../shared/changes.js';
 import type { ToolCallView } from '../../shared/connections.js';
 import { isTextFile } from '../../shared/text-files.js';
 import type { TeamQuestion } from '../../shared/workload.js';
-import { connectionsOfRun, readRunAccess } from '../lib/access.js';
+import { connectionsOfRun, hadFolder, readRunAccess } from '../lib/access.js';
 import type { OtherAgents } from '../lib/again.js';
 import { pickerWords, type AnswerNotes } from '../lib/linked.js';
 import type { WorkflowAct } from '../lib/api-workflows.js';
@@ -46,6 +46,7 @@ import { useFoundMessage } from '../lib/found-message.js';
 import { useQuestionPlace } from '../lib/use-question-place.js';
 import { useStableCallbacks } from '../lib/hooks.js';
 import { visibleText } from '../lib/readable.js';
+import type { Beside } from '../lib/tool-calls.js';
 import type { AnswerCall } from '../lib/use-tool-calls.js';
 import { formatCount } from '../lib/work.js';
 import { addUnbegun } from '../lib/workflows.js';
@@ -216,6 +217,12 @@ function WithLinked({ turn: { run, workflow }, children }: { turn: TurnGroup; ch
   );
   return <LinkedOfTurn.Provider value={linked}>{children}</LinkedOfTurn.Provider>;
 }
+
+/** What an agent of this turn may have read when it asks to use a connection. */
+const besideOf = ({ run, workflow, messages }: TurnGroup): Beside => ({
+  messages,
+  hasFolder: (workflow?.runs ?? [run]).some(hadFolder),
+});
 
 /** The skills that went along with a question. A role stands at the head of each answer, a skill nowhere else. */
 const skillsOf = (run: RunRecord): string[] =>
@@ -459,7 +466,7 @@ const TurnBlock = memo(function TurnBlock({
 
       {toolCalls && (
         <ErrorBoundary fallback={null} drawn={toolCalls}>
-          <QuestionCard calls={toolCalls} online={changesOnline} onAnswer={onAnswerCall} onSetUp={onSetUpYes} />
+          <QuestionCard calls={toolCalls} beside={besideOf(turn)} online={changesOnline} onAnswer={onAnswerCall} onSetUp={onSetUpYes} />
         </ErrorBoundary>
       )}
 

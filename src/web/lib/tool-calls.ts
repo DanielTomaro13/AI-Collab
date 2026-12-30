@@ -1,7 +1,8 @@
 import { mayHaveAnswered, TOOL_LIMITS, type CallReason, type ToolCallView } from '../../shared/connections.js';
+import { linkedOnes } from '../../shared/linked.js';
 import type { MessageRecord, RunRecord } from '../../shared/types.js';
 import type { AskedOwner } from '../../shared/workload.js';
-import { agentName, formatMoment, joinNames } from '../../shared/wording.js';
+import { agentName, formatMoment, joinNames, nameAgents } from '../../shared/wording.js';
 
 /*
  * Steps of the agents in connections, in words for the owner. One row of the Mac is the question, the live line and the
@@ -23,12 +24,24 @@ export const titleOf = (call: ToolCallView): string => `${nameOf(call)} wants to
 export const kindOf = ({ looks }: Pick<ToolCallView, 'looks'>): string =>
   looks ? 'only looks something up' : 'changes something';
 
+/** The answers that stand beside a question, and whether a project folder was open for them. */
+export interface Beside {
+  messages: readonly MessageRecord[];
+  hasFolder: boolean;
+}
+
 /** What was read for this answer already, and so could travel along. */
-function whatCouldGo(call: ToolCallView, all: readonly ToolCallView[]): string {
+function whatCouldGo(call: ToolCallView, all: readonly ToolCallView[], { messages, hasFolder }: Beside): string {
   const runs = call.question?.runs ?? [call.runId];
   const others = all.filter((one) => runs.includes(one.runId) && mayHaveAnswered(one) && one.connection !== call.connection);
   const own = others.filter((one) => one.agent === call.agent);
   const from = own.length > 0 ? own : others;
+  // What came from another computer or company counts like what another connection brought.
+  const writers = linkedOnes(messages.flatMap(({ runId, agentId, content }) => (runId && agentId && content && runs.includes(runId) ? agentId : [])));
+  if (from.length === 0 && writers.length > 0) {
+    const read = `what ${nameAgents([...new Set(writers)])} wrote${hasFolder ? ', and files of your project' : ''}`;
+    return `${nameOf(call)} may have read ${read}. Part of it could go to ${call.connection} with this.`;
+  }
   if (from.length === 0) return `Files of your project may have been read for this answer. Part of them could go to ${call.connection} with this.`;
   const places = joinNames([...new Set(from.map((one) => one.connection))]);
   return `${nameOf(from[0]!)} has already read something in ${places}. Part of it could go to ${call.connection} with this.`;
@@ -41,7 +54,7 @@ function whereItGoes(addresses: readonly string[] = []): string {
 }
 
 /** What the owner should know before a yes, beside the values themselves. */
-export function warningsOf(call: ToolCallView, all: readonly ToolCallView[]): string[] {
+export function warningsOf(call: ToolCallView, all: readonly ToolCallView[], beside: Beside = { messages: [], hasFolder: true }): string[] {
   const lines: string[] = [];
   const { because, connection, doneBeforeAt, mayBeDone, question } = call;
   if (because === 'secret') lines.push('The text contains something that looks like a password.');
@@ -52,7 +65,7 @@ export function warningsOf(call: ToolCallView, all: readonly ToolCallView[]): st
   }
   if (because === 'address') lines.push(whereItGoes(question?.addresses));
   if (because === 'long') lines.push('This is a lot of text for looking something up.');
-  if (because === 'mixed') lines.push(whatCouldGo(call, all));
+  if (because === 'mixed') lines.push(whatCouldGo(call, all, beside));
   if (because === 'unlisted') lines.push(`${connection} did not say what one of these fields does.`);
   if (question?.webInTurn) lines.push(`Before this, ${nameOf(call)} searched the web ${times(question.webInTurn)}.`);
   const earlier = all.slice(0, all.findIndex((one) => one.id === call.id));
