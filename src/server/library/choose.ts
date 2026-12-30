@@ -50,7 +50,8 @@ export function changeChoice(library: Library, now: ChosenTexts | null, change: 
 /** All texts for one message: what stays on in the conversation, then the skills it was given itself. */
 export function textsForMessage(library: Library, chosen: ChosenTexts | null, skills: readonly string[]): TurnText[] {
   const kept = chosen?.skills ?? [];
-  const added = skills.filter((id) => !kept.some((one) => one.id === id)).map((id) => take(library, 'skill', id));
+  const isKept = (id: string) => kept.some((one) => one.id === id);
+  const added = [...new Set(skills)].filter((id) => !isKept(id)).map((id) => take(library, 'skill', id));
   const all = { ...chosen, skills: [...kept, ...added] };
   assertFits(all);
   return chosenTexts(all);

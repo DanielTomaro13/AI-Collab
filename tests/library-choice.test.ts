@@ -127,6 +127,8 @@ describe('skills for one message', () => {
     await patch(t, id, { role: 'editor', keepSkill: 'reply' });
     const { run } = await ask(t, id, { skills: ['reply', 'table'] });
     expect(wordsIn(t.calls.at(-1)!.system)).toEqual(['BE_AN_EDITOR', 'WRITE_A_REPLY', 'MAKE_A_TABLE']);
+    await ask(t, id, { skills: ['table', 'table'] });
+    expect(wordsIn(t.calls.at(-1)!.system)).toEqual(['BE_AN_EDITOR', 'WRITE_A_REPLY', 'MAKE_A_TABLE']);
     expect(JSON.stringify(run!.configSnapshot.extras)).toContain('MAKE_A_TABLE');
     await ask(t, id);
     expect(wordsIn(t.calls.at(-1)!.system)).toEqual(['BE_AN_EDITOR', 'WRITE_A_REPLY']);
