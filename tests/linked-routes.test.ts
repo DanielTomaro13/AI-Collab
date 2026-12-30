@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AccessOverview } from '../src/shared/access.js';
 import type { ApiErrorEnvelope } from '../src/shared/errors.js';
-import type { LinkedView } from '../src/shared/linked.js';
+import type { LinkedView, ProvidersAnswer } from '../src/shared/linked.js';
 import type { ProviderHealth, ProviderId, ThreadRecord } from '../src/shared/types.js';
 import { bootEngine, closeAll } from './engine-harness.js';
 import { CLOUD, STUDY, removeLinked } from './linked-harness.js';
@@ -92,6 +92,18 @@ describe('trying to connect again', () => {
     const { status, body } = await reset(t, STUDY_ID);
     expect([status, body.error.message]).toEqual([422, 'Study is not linked any more.']);
   });
+});
+
+it('own computers are looked at anew when the list of agents is', async () => {
+  const t = await bootEngine({ linked: [STUDY] });
+  const { adapters } = t.server;
+  const looks: unknown[] = [];
+  const linkedOf = adapters.getLinkedHealth.bind(adapters);
+  adapters.getLinkedHealth = (look) => (looks.push(look), linkedOf(look));
+  const { body } = await t.api<ProvidersAnswer>('/api/providers/health');
+  expect([body.linked!.ais.length, looks]).toEqual([1, []]);
+  await t.api('/api/providers/health?refresh=1');
+  expect(looks).toEqual([true]);
 });
 
 describe('what it may use', () => {

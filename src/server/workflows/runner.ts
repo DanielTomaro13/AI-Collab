@@ -3,7 +3,7 @@ import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import { LOCK_SCREEN, type LibraryCode } from '../../shared/library-words.js';
 import { whyNotReady } from '../../shared/readiness.js';
 import { isTextFile } from '../../shared/text-files.js';
-import { PROVIDER_IDS, entriesOf, isBuiltIn, type AttachmentInput, type ProviderId } from '../../shared/types.js';
+import { entriesOf, isBuiltIn, type AttachmentInput, type ProviderId } from '../../shared/types.js';
 import {
   castLater,
   isNearlyUsedUp,
@@ -376,7 +376,7 @@ export class Runner implements WorkflowRunner {
   private async castRest(work: Work, answers: readonly Answer[]): Promise<Cast | null> {
     const { plan, part } = work;
     // Who can answer is only looked up when somebody else has to take a later step.
-    if (!castLater(plan, part, answers, PROVIDER_IDS)) return null;
+    if (!castLater(plan, part, answers, this.deps.adapters.ids())) return null;
     const isReplaced = (agent: ProviderId) =>
       plan.seats.some((seat) => seat.agent === agent && answers.some((one) => isSameSeat(one, seat) && one.agent !== agent));
     const able = takingPartFirst(plan, this.withoutStrangers(work, await this.whoCan(work)));
