@@ -607,7 +607,9 @@ describe('the size of a request', () => {
     expect(await size('/api/threads', 256 * KB)).toBe(401);
     expect(await size('/api/threads', 256 * KB + 1)).toBe(413);
     expect(await size('/api/threads', 256 * KB + 1, false)).toBe(413);
-    expect(await size('/api/threads/x/runs', 8 * KB * KB)).toBe(401);
-    expect(await size('/api/threads/x/runs', 8 * KB * KB + 1)).toBe(413);
+    for (const route of ['runs', 'waiting', 'workflows']) {
+      expect(await size(`/api/threads/x/${route}`, 8 * KB * KB)).toBe(401);
+      expect(await size(`/api/threads/x/${route}`, 8 * KB * KB + 1)).toBe(413);
+    }
   });
 });

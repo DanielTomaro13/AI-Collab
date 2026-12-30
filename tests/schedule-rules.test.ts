@@ -191,6 +191,36 @@ describe('what a task may use', () => {
     expect(mac.view(id)).toMatchObject({ state: 'paused', why: 'not_allowed' });
   });
 
+  it('is not switched on again by asking for it right now', async () => {
+    const mac = new FakeMac();
+    const id = mac.add();
+    const threadId = mac.view(id).threadId!;
+    mac.repo.updateThread(threadId, { webAccess: false });
+    await mac.scheduler.doNow(id, { id: 'tap-now' }, PHONE);
+    expect(mac.plans).toEqual([]);
+    expect(mac.repo.getThread(threadId)!.webAccess).toBe(false);
+    expect(mac.view(id)).toMatchObject({ state: 'paused', why: 'not_allowed', about: { need: 'web' } });
+    // Going on is what the sheet says, and it says web search.
+    const { task, updatedAt } = mac.view(id);
+    mac.scheduler.save(id, { task, on: true, basedOn: updatedAt }, PHONE);
+    expect(mac.repo.getThread(threadId)!.webAccess).toBe(true);
+  });
+
+  it('is not another folder than the one it was set up with', async () => {
+    const dirs = [1, 2].map(() => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-folder-'))));
+    try {
+      const mac = new FakeMac();
+      const [own, other] = dirs.map((dir, i) => mac.repo.createProject({ name: `Folder ${i}`, path: dir }).id);
+      const id = mac.add({ ...LESSON, needs: ['folder'], projectId: own });
+      mac.repo.updateThread(mac.view(id).threadId!, { workspaceId: other });
+      await mac.until('2027-01-04 07:00');
+      expect(mac.plans).toEqual([]);
+      expect(mac.view(id)).toMatchObject({ state: 'paused', why: 'not_allowed', about: { need: 'folder' } });
+    } finally {
+      for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('pauses it when its folder is gone', async () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-folder-')));
     try {
@@ -236,6 +266,22 @@ describe('a task cannot run away', () => {
     await mac.sleepUntil('2027-01-05 01:00');
     await mac.pass(30 * MINUTE);
     expect(mac.view(last).history[0]).toMatchObject({ state: 'ready' });
+  });
+
+  it('counts everybody it would ask, and gives a task no more than what is left', async () => {
+    const mac = new FakeMac('2027-01-04T00:00:00Z');
+    mac.reply = () => ({ ...DONE, asked: 27 });
+    mac.add({ ...LESSON, ...daily('01:00') });
+    const everybody = { title: 'Write', agents: 'all' as const, who: 'any' as const, reads: 'conversation' as const, text: 'Write.' };
+    const four = mac.add({ ...LESSON, ...daily('02:00'), steps: [everybody], usefulMinutes: 60 * 24 });
+    const one = mac.add({ ...LESSON, ...daily('03:00') });
+    await mac.until('2027-01-04 02:30');
+    expect(mac.history(four)).toEqual(['2027-01-04 02:00 waiting daily_limit']);
+    mac.reply = () => ({ state: 'gaps', why: 'daily_limit', asked: 3 });
+    await mac.until('2027-01-04 03:30');
+    expect(mac.plans.map(({ plan }) => plan.task!.questions)).toEqual([30, 3]);
+    // It has done nothing wrong, and goes on when there is room again.
+    expect(mac.history(one)).toEqual(['2027-01-04 03:00 waiting daily_limit']);
   });
 
   it('pauses after three failures in a row, once', async () => {

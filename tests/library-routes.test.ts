@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LibraryEntry, LibraryItem } from '../src/shared/library.js';
+import { readExtras } from '../src/shared/run-extras.js';
+import type { RunRecord } from '../src/shared/types.js';
 import { startServer } from '../src/server/index.js';
 import { createPairingOffer } from '../src/server/security/auth.js';
 import { bootEngine, closeAll } from './engine-harness.js';
@@ -51,6 +53,23 @@ describe('the library on the devices of the owner', () => {
     expect(t.calls.at(-1)!.system).toContain('PLAN_IT step by step.');
   });
 
+  it('tells the devices the names of what a run was given, and keeps the words with the run', async () => {
+    const t = await bootEngine();
+    const { id } = t.thread();
+    await t.api('/api/library/role/own-1', 'PUT', { item: own('own-1') });
+    await t.api(`/api/threads/${id}`, 'PATCH', { role: 'own-1' });
+    const sent = await t.api<{ run: RunRecord }>(`/api/threads/${id}/runs`, 'POST', { content: 'Hello', selectedAgents: ['claude'] });
+    const run = await t.finish(sent.body.run.id);
+    const events = t.server.repo.listEventsForRun(run.id).filter(({ payload }) => payload.run);
+    expect(events.map(({ type }) => type)).toEqual(['run.routed', 'run.started', 'run.completed']);
+    const { runs } = (await t.api<{ runs: RunRecord[] }>(`/api/threads/${id}`)).body;
+    for (const told of [sent.body.run, runs[0]!, ...events.map(({ payload }) => payload.run as RunRecord)]) {
+      expect(readExtras(told)?.texts).toMatchObject([{ kind: 'role', id: 'own-1', name: 'Planner' }]);
+      expect(JSON.stringify(told)).not.toContain('PLAN_IT');
+    }
+    expect(readExtras(run)?.texts).toMatchObject([{ text: 'PLAN_IT step by step.' }]);
+  });
+
   it('puts one of ours back to the original', async () => {
     const t = await bootEngine();
     const editor = (await t.api<Listed>('/api/library')).body.entries.find(({ item }) => item.id === 'editor')!;
@@ -82,6 +101,14 @@ describe('the library on the devices of the owner', () => {
     expect((await put('role/own', { item: own('own', { title: 'editor' }) }))[1]).toBe('title_taken');
     expect((await put('role/editor', { note: 'x', basedOn: 5 }))[1]).toBe('changed_elsewhere');
     expect((await t.api<Listed>('/api/library')).body.entries.some(({ from }) => from === 'own')).toBe(false);
+  });
+
+  it('keeps names that can be read, without marks that nobody sees', async () => {
+    const t = await bootEngine();
+    const save = (id: string, title: string) =>
+      t.api<{ entry?: LibraryEntry }>(`/api/library/role/${id}`, 'PUT', { item: own(id, { title }) });
+    expect((await save('turned', '\u202eBaker\u0007\ud800 \u{1f468}\u200d\u{1f373}')).body.entry!.item.title).toBe('Baker \u{1f468}\u200d\u{1f373}');
+    expect((await save('nothing', '\u200b \u2060')).status).toBe(400);
   });
 
   it('does not take where a skill comes from out of the words of a device', async () => {

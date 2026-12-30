@@ -3,6 +3,7 @@ import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { LibraryCode, WordFacts } from '../../shared/library-words.js';
 import { NEED_WORDS, nextTimes, SCHEDULE_LIMITS, type ProblemFacts, type ScheduledTask } from '../../shared/schedules.js';
 import type { ThreadRecord } from '../../shared/types.js';
+import { workflowProblem } from '../../shared/workflows.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { refusal } from '../library/refuse.js';
 import type { Hold, StartGate } from './gate.js';
@@ -176,7 +177,7 @@ export class OwnerActs {
     if (this.store.state().all_paused) this.pauseOthers(stored.id);
     const wasOn = before?.state === 'on';
     return this.store.putTask({
-      ...this.withConversation(stored),
+      ...this.withSettings(this.withConversation(stored)),
       nextDueAt,
       onAt: wasOn ? before.onAt : now,
       ...(wasOn ? {} : { failures: 0 }),
@@ -208,7 +209,7 @@ export class OwnerActs {
   /** The conversation the results come to. One that was put away is not taken again. */
   private withConversation(stored: StoredTask): StoredTask {
     const thread = stored.threadId ? this.deps.repo.getThread(stored.threadId) : undefined;
-    if (thread && !thread.archived) return this.withSettings(stored);
+    if (thread && !thread.archived) return stored;
     const { title, web: webAccess, projectId: workspaceId } = stored.task;
     const { id } = this.createConversation({ title, webAccess, workspaceId });
     return this.store.putTask({ ...stored, threadId: id });
@@ -270,7 +271,9 @@ export class OwnerActs {
   private guard(task: ScheduledTask): ScheduledTask {
     const { question, text } = SCHEDULE_LIMITS;
     if (task.question.length > question) throw refusal('too_long', 422, { max: question });
-    if (task.text.length > text) throw refusal('too_long', 422, { max: text });
+    if ([task, ...(task.steps ?? [])].some((one) => one.text.length > text)) throw refusal('too_long', 422, { max: text });
+    const problem = task.steps && workflowProblem(task.steps);
+    if (problem) throw refuse(problem);
     return {
       ...task,
       title: this.guardText(task.title),

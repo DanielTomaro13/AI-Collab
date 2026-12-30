@@ -42,6 +42,7 @@ const COMES_LATER: readonly string[] = [
   'limit',
   'signed_out',
   'left_for_you',
+  'daily_limit',
   'nobody_ready',
 ] satisfies LibraryCode[];
 
@@ -109,6 +110,7 @@ export class Scheduler implements Schedules {
       if (away) this.notices.isBack(away);
     });
     this.notices.flushMissed();
+    this.stopForSignedOut();
     this.startNext();
     this.keepTime();
   }
@@ -229,7 +231,8 @@ export class Scheduler implements Schedules {
   /** Writes down each time that has come. Only the newest may still run, and only while it is of use. */
   private due(stored: StoredTask, now: number, away: Away | null): void {
     const { id, task, nextDueAt } = stored;
-    if (nextDueAt === null || nextDueAt > now) return;
+    if (nextDueAt === null) return this.switchOffWhenDone(stored);
+    if (nextDueAt > now) return;
     const times: number[] = [];
     let next: number | undefined = nextDueAt;
     while (next !== undefined && next <= now) {
@@ -252,12 +255,15 @@ export class Scheduler implements Schedules {
       if (this.store.addLine(line) && !comes) this.notices.didNotRun(stored, line);
     }
     if (comes) this.store.addLine(newLine(id, last, { state: 'waiting', why: away, lateUntil }));
-    this.store.putTask({
-      ...stored,
-      nextDueAt: next ?? null,
-      // Meant for once, and that has come.
-      ...(next === undefined ? { state: 'off' as const } : {}),
-    });
+    this.store.putTask({ ...stored, nextDueAt: next ?? null });
+    if (next === undefined) this.switchOffWhenDone(this.store.task(id)!);
+    this.tellDevices(stored.threadId);
+  }
+
+  /** Meant for once, and that has come. While it still waits the owner can switch it off. */
+  private switchOffWhenDone(stored: StoredTask): void {
+    if (this.store.lines(stored.id).some(({ state }) => state === 'waiting' || state === 'running')) return;
+    this.store.putTask({ ...stored, state: 'off' });
     this.tellDevices(stored.threadId);
   }
 
@@ -307,8 +313,7 @@ export class Scheduler implements Schedules {
   }
 
   private async askGate(stored: StoredTask, line: Line) {
-    const session = line.byHand ? line.askedBy : stored.onSessionId;
-    if (this.isSignedOut(session)) return { hold: { why: 'device_signed_out' as const }, pauses: true };
+    if (this.isForSignedOut(stored, line)) return { hold: { why: 'device_signed_out' as const }, pauses: true };
     return this.gate.look(stored, line);
   }
 
@@ -398,7 +403,7 @@ export class Scheduler implements Schedules {
 
   private async settleEnd(line: Line, state: WorkflowState, why: LibraryCode | null): Promise<void> {
     if (state === 'done') this.result(line);
-    else if (state === 'stopped') this.endLine(line, { state: 'failed', why: 'stopped', about: null });
+    else if (state === 'stopped') this.endLine(line, { state: 'failed', why: this.whyStopped(line), about: null });
     else if (why && COMES_LATER.includes(why)) this.again(line, why);
     else if (why === 'cut_off' && this.watch.wasUpdated) this.again(line, 'updating');
     else if (why === 'cut_off' && this.tookTooLong(line)) this.again(line, why);
@@ -502,6 +507,23 @@ export class Scheduler implements Schedules {
     const thread = threadId ? this.deps.repo.getThread(threadId) : undefined;
     if (!thread || thread.archived) return 'conversation_gone';
     return this.isSignedOut(onSessionId) ? 'device_signed_out' : null;
+  }
+
+  /** Whoever has asked for this time, or has switched the task on. */
+  private isForSignedOut({ onSessionId }: StoredTask, { byHand, askedBy }: Line): boolean {
+    return this.isSignedOut(byHand ? askedBy : onSessionId);
+  }
+
+  /** What has begun for a device does not go on without it either. */
+  private stopForSignedOut(): void {
+    for (const line of this.store.running()) {
+      const stored = this.store.task(line.taskId)!;
+      if (line.workflowRunId && this.isForSignedOut(stored, line)) this.stopWorkflow(line.workflowRunId);
+    }
+  }
+
+  private whyStopped(line: Line): LibraryCode {
+    return this.isForSignedOut(this.store.task(line.taskId)!, line) ? 'device_signed_out' : 'stopped';
   }
 
   private isSignedOut(sessionId: string | null): boolean {

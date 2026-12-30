@@ -9,7 +9,7 @@ import type { RunAccessSnapshot } from '../src/shared/access.js';
 import type { ProviderId, RunRecord } from '../src/shared/types.js';
 import type { WorkflowView } from '../src/shared/workflows.js';
 import { closeAll } from './engine-harness.js';
-import { bootWorkflows, READERS, THREE, WRITE } from './workflow-harness.js';
+import { bootWorkflows, planOf, READERS, THREE, WRITE } from './workflow-harness.js';
 
 type Workflows = Awaited<ReturnType<typeof bootWorkflows>>;
 interface Answer {
@@ -87,6 +87,14 @@ describe('beginning a workflow', () => {
     expect((await begin(t, 'none')).status).toBe(404);
     expect(await begin(t, id, { workflowId: 'other' })).toMatchObject({ status: 404, body: { error: { problem: 'gone' } } });
     expect(await begin(t, id, { question: ' ' })).toMatchObject({ status: 400, body: { error: { message: 'Write something first.' } } });
+    const { id: elsewhere } = t.thread();
+    t.workflows.begin('taken', elsewhere, planOf(READERS));
+    expect(await begin(t, id, { id: 'taken' })).toMatchObject({
+      status: 422,
+      body: { error: { message: 'This workflow began in another conversation.' } },
+    });
+    await t.until(elsewhere, 'done', 'taken');
+    t.calls.length = 0;
     t.only('grok');
     expect(await begin(t, id)).toMatchObject({
       status: 422,
@@ -204,6 +212,27 @@ describe('what a workflow may use', () => {
     await t.until(id, 'done', 'w2');
     for (const runId of t.view(id, 'w2').runIds) expect(accessOf(repo.getRun(runId)!).agents.claude?.web ?? false).toBe(false);
     expect(t.server.repo.db.get('SELECT COUNT(*) AS n FROM change_sets')).toEqual({ n: 0 });
+  });
+
+  it('is about the folder that was chosen at its start, and not about another one', async () => {
+    const t = await bootWorkflows();
+    own(t, { steps: WRITE });
+    const { repo } = t.server;
+    const { id, workspaceId } = t.openThread();
+    const other = path.join(t.root, 'garden');
+    fs.mkdirSync(other);
+    const { id: otherId } = repo.createProject({ name: 'Garden', path: other });
+    const [write, check] = [t.hold('WRITE'), t.hold('CHECK')];
+    await begin(t, id);
+    await t.waitFor(() => write.isHeld, 'the first part');
+    await t.api(`/api/threads/${id}`, 'PATCH', { workspaceId: otherId });
+    write.go();
+    await t.waitFor(() => check.isHeld, 'the check');
+    await t.api(`/api/threads/${id}`, 'PATCH', { workspaceId });
+    check.go();
+    await t.until(id, 'done');
+    const folders = t.view(id).runIds.map((runId) => accessOf(repo.getRun(runId)!).projectId);
+    expect(folders).toEqual([workspaceId, null, workspaceId]);
   });
 });
 
