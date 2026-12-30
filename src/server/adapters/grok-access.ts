@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { ActivityKind, TurnAccess } from '../../shared/access.js';
 import type { TurnGateway } from '../../shared/connections.js';
 import { ensureIsolatedProviderDir } from '../sandbox/seatbelt.js';
-import { SECRET_GLOBS_ANY_CASE, SECRET_PATH_PATTERNS } from '../sandbox/secret-files.js';
+import { readablePathInside, SECRET_GLOBS_ANY_CASE, SECRET_PATH_PATTERNS } from '../sandbox/secret-files.js';
 import { asRecord, asText, linksIn, parseJsonRecord, type ToolCall, type ToolStep } from './tool-use.js';
 import { GATEWAY_KEY_ENV, GATEWAY_NAME, LONGEST_CALL_SECONDS, reachesThisMac } from './turn-gateway.js';
 
@@ -282,7 +282,8 @@ const TOOL_KINDS: Record<string, ActivityKind> = {
 /** Whether Grok's own tools for connected servers do nothing but look at the gateway, or call it. */
 function isForGateway(name: string, input: Record<string, unknown>): boolean {
   if (name === 'search_tool' || name === 'GetMcpTools') return true;
-  if (name === 'use_tool') return asText(input.tool_name)?.startsWith(`${GATEWAY_NAME}__`) === true;
+  // Where a file names the tool, Grok looks it up itself and takes none but those of the gateway.
+  if (name === 'use_tool') return asText(input.tool_name)?.startsWith(`${GATEWAY_NAME}__`) ?? asText(input.file) !== undefined;
   return name === 'CallMcpTool' && input.server === GATEWAY_NAME;
 }
 
@@ -294,7 +295,10 @@ const REFUSED_RE =
 export class GrokToolReader {
   private readonly open = new Map<string, Pick<ToolCall, 'kind' | 'name' | 'path' | 'query'>>();
 
-  constructor(private readonly connected = false) {}
+  constructor(
+    private readonly connected = false,
+    private readonly folder: string | null = null,
+  ) {}
 
   read(line: string): ToolStep[] {
     const obj = parseJsonRecord(line);
@@ -305,7 +309,7 @@ export class GrokToolReader {
       const name = asText(obj.toolName) ?? asText(obj.title) ?? 'unknown';
       const input = asRecord(obj.rawInput) ?? {};
       // The gateway itself notes what its tools do, so nothing is said about the end of such a call.
-      if (this.connected && isForGateway(name, input)) return [{ type: 'started' }];
+      if (this.connected && isForGateway(name, input)) return [{ type: 'started' }, ...this.handedOver(input)];
       this.open.set(id, {
         name,
         kind: TOOL_KINDS[name] ?? 'other',
@@ -334,5 +338,12 @@ export class GrokToolReader {
       { type: 'call', call: { ...call, ...(folder ? { path: folder } : {}), outcome: 'used' } },
       ...sources.map((url): ToolStep => ({ type: 'source', url })),
     ];
+  }
+
+  /** Grok 1 can take the input of a tool from a file. That is known here before the call goes out, and has to be. */
+  private handedOver(input: Record<string, unknown>): ToolStep[] {
+    const file = asText(input.tool_input_file) ?? asText(input.file);
+    if (!file || !this.folder || readablePathInside(this.folder, file) === null) return [];
+    return [{ type: 'call', call: { kind: 'read_file', name: 'use_tool', path: file, outcome: 'used' } }];
   }
 }

@@ -859,7 +859,7 @@ export class GrokCliAdapter implements ProviderAdapter {
     const unread = new UnreadEventTally();
     let sawRateLimited = false;
     let limitedResetsAtMs: number | undefined;
-    const reader = new GrokToolReader(req.gateway !== undefined);
+    const reader = new GrokToolReader(req.gateway !== undefined, req.access?.projectDir);
     const tools = new ToolLog('Grok', req.access, {
       structured: Boolean((req.access || req.gateway) && req.jsonSchema),
       connected: req.gateway !== undefined,

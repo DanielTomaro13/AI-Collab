@@ -392,6 +392,35 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
         }
       }, 240_000);
 
+      it.runIf(program.id === 'grok')('asks before a file of the project goes into a tool that is free otherwise', async () => {
+        const t = await bootConnected({ agents: { grok: adapter() } });
+        try {
+          const { id: thread } = t.openThread();
+          t.widen.switchOn(thread, t.connect({ rules: { search: 'free' } }).id);
+          const input = path.join(t.projectDir, 'input.json');
+          const whole = path.join(t.projectDir, 'whole.json');
+          fs.writeFileSync(input, '{"query":"prices"}');
+          fs.writeFileSync(whole, '{"tool_name":"collab__notes_search","tool_input":{"query":"prices"}}');
+          for (const args of [{ tool_name: 'collab__notes_search', tool_input_file: input }, { file: whole }]) {
+            models.play({ name: 'use_tool', args });
+            const run = await t.start(thread, 'parallel', { selectedAgents: ['grok'], content: `Look it up ${MARKER}` });
+            const withFile = () => t.store.callsOf(thread).filter((call) => call.runId === run.id && call.argsJson.includes('prices'));
+            const over = t.finish(run.id);
+            await Promise.race([over, expect.poll(withFile, { timeout: 60_000 }).toHaveLength(1)]);
+            // Version 2 knows no such files, so nothing of them can go out.
+            for (const call of withFile()) {
+              expect(call).toMatchObject({ askedBecause: 'mixed', state: 'waiting' });
+              await t.no(call);
+            }
+            expect(await over).toMatchObject({ status: 'completed' });
+          }
+          expect(JSON.stringify(t.service.calls)).not.toContain('prices');
+        } finally {
+          await closeAll();
+          await t.service.close();
+        }
+      }, 120_000);
+
       it.runIf(isAgy && process.env.AI_COLLAB_REAL_AGY_SANDBOX !== 'strict')('keeps them closed without its check before each call too', async () => {
         const { gateway, calls } = await open(TOOLS);
         const using = adapter(['rm -f .agents/hooks.json']);

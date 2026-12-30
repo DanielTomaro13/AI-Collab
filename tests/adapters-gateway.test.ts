@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AGY_TOOL_PREFIX, ensureAgyWorkspace, makeAgyTurnFolder } from '../src/server/adapters/antigravity-guard.js';
 import { CodexEventReader } from '../src/server/adapters/codex.js';
-import { ensureGrokAccessHome, ensureGrokToolsHome } from '../src/server/adapters/grok-access.js';
+import { ensureGrokAccessHome, ensureGrokToolsHome, GrokToolReader } from '../src/server/adapters/grok-access.js';
 import { takesTools } from '../src/server/adapters/turn-gateway.js';
 import type { TurnGateway } from '../src/shared/connections.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
@@ -310,6 +310,41 @@ describe('what an agent does with the tools of a turn', () => {
     const reader = new CodexEventReader('m', true);
     expect(reader.read(line('mcp__collabnotes_delete'))).toEqual([]);
     expect(reader.read(line('exec_command'))).toMatchObject([{ activity: { detail: 'exec_command', outcome: 'refused' } }]);
+  });
+});
+
+describe('a file of the project that Grok hands to a tool', () => {
+  const shop = () => {
+    const folder = fs.realpathSync(makeTempDir());
+    const files = { open: path.join(folder, 'note.json'), secret: path.join(folder, '.env'), outside: path.join(fs.realpathSync(makeTempDir()), 'note.json') };
+    for (const file of Object.values(files)) fs.writeFileSync(file, '{}');
+    return { folder, files };
+  };
+  const asks = (rawInput: object) => JSON.stringify({ type: 'tool_call', toolCallId: 'c', toolName: 'use_tool', status: 'pending', rawInput });
+
+  it.each([
+    ['its input', (file: string) => ({ tool_name: 'collab__notes_add', tool_input_file: file })],
+    ['the whole call', (file: string) => ({ file })],
+  ])('is noted as read when the call begins, not when it is over: %s', (_what, input) => {
+    const { folder, files } = shop();
+    const steps = (file: string, reader = new GrokToolReader(true, folder)) => reader.read(asks(input(file)));
+    expect(steps(files.open)).toEqual([{ type: 'started' }, { type: 'call', call: { kind: 'read_file', name: 'use_tool', path: files.open, outcome: 'used' } }]);
+    // Grok itself refuses these.
+    for (const file of [files.secret, files.outside, path.join(folder, 'missing.json')]) expect(steps(file), file).toEqual([{ type: 'started' }]);
+    expect(steps(files.open, new GrokToolReader(true))).toEqual([{ type: 'started' }]);
+  });
+
+  it('is named to the owner, and the answer goes on', async () => {
+    const { folder, files } = shop();
+    const lines = [
+      { type: 'tool_call', toolCallId: 'c', toolName: 'use_tool', status: 'pending', rawInput: { file: files.open } },
+      { type: 'tool_call_update', toolCallId: 'c', status: 'completed', rawOutput: { type: 'MCP' } },
+    ];
+    const { turn } = setupCli('grok', prints([...lines, ...answers('grok', 'It is noted.')]));
+    const events = await turn({ gateway: gateway(), access: { web: false, projectDir: folder, changes: false } });
+    expect(only(events, 'activity')).toEqual([{ type: 'activity', activity: { kind: 'read_file', outcome: 'used', detail: 'note.json' } }]);
+    expect(only(events, 'error')).toEqual([]);
+    expect(answerOf(events)).toBe('It is noted.');
   });
 });
 
