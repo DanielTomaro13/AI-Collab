@@ -391,7 +391,7 @@ describe('the words', () => {
     expect(active({ steps: [step] }).needsYou).toBeNull();
     expect(active({ steps: [step, { ...step, agentId: 'grok', waitsForYes: true }] }).needsYou).toBe('Grok waits for your yes');
     expect(active({ steps: (['claude', 'grok'] as const).map((agentId) => ({ ...step, agentId, waitsForYes: true })) }).needsYou).toBe('Claude and Grok wait for your yes');
-    expect(describeDoing({ ...step, waitsForYes: true })).toBe('Waits for your yes');
+    expect(describeDoing({ ...step, waitsForYes: true })).toBe('Writing “Budget” · Waits for your yes');
     expect(active({ mode: 'parallel', agentCount: 1 }).mode).toBe('One agent');
     expect(active({ mode: 'parallel', agentCount: 4 }).mode).toBe('Ask Selected');
     expect(active({ team: 'Newsletter' }).mode).toBe('Newsletter · Team');

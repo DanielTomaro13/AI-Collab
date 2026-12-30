@@ -208,8 +208,8 @@ const withTitle = (words: string, step: Described) =>
 /** `Writing “Budget”`, or that it waits for a free place or for the owner */
 export function describeDoing(step: Described & { state?: string; waitsForYes?: boolean }, mode?: RunMode): string {
   if (step.state === 'queued') return describeQueued(step);
-  if (step.waitsForYes) return 'Waits for your yes';
-  return withTitle(kindWords(step.kind, mode).doing, step);
+  const doing = withTitle(kindWords(step.kind, mode).doing, step);
+  return step.waitsForYes ? `${doing} · Waits for your yes` : doing;
 }
 
 /** `Next: “Marketing”. Waits for Claude (“Budget”)` */
