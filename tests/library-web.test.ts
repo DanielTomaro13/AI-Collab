@@ -1,22 +1,24 @@
 // @vitest-environment jsdom
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccessOverview } from '../src/shared/access.js';
 import type { ChosenView, LibraryEntry, LibraryItem, LibraryKind } from '../src/shared/library.js';
 import type { ProviderId } from '../src/shared/types.js';
-import type { Cast, WorkflowStep } from '../src/shared/workflows.js';
+import { castWorkflow, type Cast, type WorkflowStep } from '../src/shared/workflows.js';
+import { ChosenLine } from '../src/web/components/library/ChosenLine.js';
 import { LibrarySheet } from '../src/web/components/library/LibrarySheet.js';
 import { ApiClientError } from '../src/web/lib/api.js';
 import { libraryApi, type LibraryChange } from '../src/web/lib/api-library.js';
 import { clearAllDrafts, readUnsavedNotes, writeUnsavedNotes } from '../src/web/lib/drafts.js';
 import {
-  canHave, completeItem, countQuestions, describeCast, describeNeeds, describeRow, describeWay, emptyItem, emptyStep, itemProblem,
-  removeStep, searchEntries, sectionsOf,
+  canHave, completeItem, countQuestions, describeCast, describeNeeds, describeRow, describeWay, describeWho, emptyItem, emptyStep, itemProblem,
+  removeStep, SEARCH_FROM, searchEntries, sectionsOf,
 } from '../src/web/lib/library.js';
 import { suggest } from '../src/web/lib/suggest.js';
-import { useLibrary, type LibraryState } from '../src/web/lib/use-library.js';
-import { useLibrarySheet, type LibrarySheetState } from '../src/web/lib/use-library-sheet.js';
+import { useLibrary, type Chosen, type LibraryState } from '../src/web/lib/use-library.js';
+import { openItem, useLibrarySheet, type LibrarySheetState } from '../src/web/lib/use-library-sheet.js';
 
 const item = (kind: LibraryKind, id: string, more: Partial<LibraryItem> = {}): LibraryItem => ({
   ...emptyItem(kind, id), title: id.charAt(0).toUpperCase() + id.slice(1), card: `About ${id}.`, ask: `Ask ${id}`, text: `Words of ${id}`, ...more,
@@ -71,9 +73,18 @@ describe('the list', () => {
     expect(say('reviewer')).toBe('Role · Works better with a project folder');
     expect(say('three-drafts')).toBe('Workflow · like 4 questions');
     expect(say('three-drafts', ['claude'])).toBe('Workflow · like 4 questions · Needs 2 agents');
-    expect(describeNeeds({ needs: ['web', 'folder'], helps: [] }, '')).toBe('Web search and a project folder.');
-    expect(describeNeeds({ needs: [], helps: ['connection:notion'] }, '')).toBe('Nothing. It works better with the connection Notion.');
-    expect(describeNeeds({ needs: [], helps: [] }, 'Nothing.')).toBe('Nothing.');
+    expect(say('three-drafts', [])).toContain('Needs 2 agents');
+    expect(say('critic', [])).toBe('Role');
+  });
+
+  it('says on the page of a thing what has to be there for it', () => {
+    const needs = (more: Partial<LibraryItem>, kind: LibraryKind = 'role') => describeNeeds(item(kind, 'x', more));
+    expect(needs({ needs: ['web', 'folder'] })).toBe('Web search and a project folder.');
+    expect(needs({ helps: ['connection:notion'] })).toBe('Nothing. It works better with the connection Notion.');
+    expect(needs({ minAgents: 2, helps: ['web'] }, 'workflow')).toBe('2 agents.');
+    expect(needs({}, 'schedule')).toBe('Nothing.');
+    expect(needs({ ask: 'Paste your text…' })).toBe('Nothing. Paste a text and go.');
+    expect(needs({ ask: 'What is on your mind?' })).toBe('Nothing. Just write.');
   });
 });
 
@@ -86,6 +97,13 @@ describe('who does which step', () => {
     expect(describeWay(steps, two)).toBe('Claude and Grok → ChatGPT · like 3 questions');
     const alone = cast([1, 'claude'], [1, 'claude'], [2, 'claude']);
     expect(describeCast(steps, alone)).toBe('only Claude is ready, so it does every step, each time fresh');
+    const ideas = item('workflow', 'ideas', { steps });
+    expect(describeWho(ideas, two, ['claude', 'grok', 'codex'])).toBe('Collect: Claude and Grok · Pick: ChatGPT.');
+    expect(describeWho(ideas, alone, ['claude'])).toBe('Only Claude is ready, so it does every step, each time fresh.');
+    // It cannot begin, so nobody does every step.
+    expect(describeWho({ ...ideas, minAgents: 2 }, alone, ['claude'])).toBe('Ideas needs 2 agents. Only Claude can answer now.');
+    expect(describeWho(ideas, cast(), [])).toBe('No agent is ready to answer.');
+    expect(describeWho(item('role', 'x', { prefer: ['claude', 'codex'] }), cast(), [])).toBe('Whoever answers here. Best with Claude or ChatGPT.');
   });
 
   it('counts everybody as at least three', () => {
@@ -105,6 +123,21 @@ describe('something of one’s own', () => {
     expect(completeItem({ ...role, text: 'Plan it. '.repeat(40) }).card.length).toBeLessThanOrEqual(120);
     expect(completeItem({ ...role, card: 'Mine', ask: 'What?', text: 'x' })).toMatchObject({ card: 'Mine', ask: 'What?' });
     expect(itemProblem({ ...emptyItem('workflow', 'w'), title: 'W' })).toBe('Say for each step what happens in it.');
+  });
+
+  it('is never cut when it is too long, and says how long it is', () => {
+    const role = { ...emptyItem('role', 'x'), title: 'Planner', text: 'x'.repeat(4_321) };
+    expect(itemProblem(role)).toBe('This text is too long. 4,000 characters are possible. It has 4,321.');
+    expect(itemProblem(role, 4_321)).toBeNull();
+    const steps = [step('Look'), step('', { text: 'x'.repeat(3_001) })];
+    expect(itemProblem({ ...emptyItem('workflow', 'w'), title: 'W', steps })).toBe(
+      'Step 2: This text is too long. 3,000 characters are possible. It has 3,001.',
+    );
+  });
+
+  it('gives a step without a name its number', () => {
+    const steps = [step(' Look '), step('  ')];
+    expect(completeItem({ ...emptyItem('workflow', 'w'), title: 'W', steps }).steps!.map(({ title }) => title)).toEqual(['Look', 'Step 2']);
   });
 
   it('keeps the steps of a workflow right when one of them goes', () => {
@@ -155,6 +188,8 @@ describe('what the empty conversation offers', () => {
   it('leaves out what cannot work now', () => {
     const nothing = { time: at(8), ready: 1, can: () => false };
     expect(ids(suggest([briefing, ideas, code, all[1]!], nothing))).toEqual(['critic']);
+    // While nobody is signed in, there is still something to look at.
+    expect(ids(suggest([ideas, ...all], { ...nothing, ready: 0 }))).toHaveLength(3);
   });
 
   it('knows what is possible from what the owner allows', () => {
@@ -215,11 +250,11 @@ function boot(start: { threadId?: string | null; live?: boolean } = {}) {
   });
   vi.spyOn(libraryApi, 'remove').mockImplementation(async (_kind, id) => {
     orFail();
-    const now = mac.entries.find((one) => one.item.id === id)!;
+    const removed = mac.entries.find((one) => one.item.id === id)!;
     mac.version += 1;
-    if (now.from === 'app') return replace({ ...now, item: item('role', id), changed: false, updatedAt: null });
-    mac.entries = mac.entries.filter((one) => one !== now);
-    return null;
+    if (removed.from === 'app') return { entry: replace({ ...removed, item: item('role', id), changed: false, updatedAt: null }), removed };
+    mac.entries = mac.entries.filter((one) => one !== removed);
+    return { entry: null, removed };
   });
   vi.spyOn(libraryApi, 'choose').mockImplementation(async (thread, choice) => {
     asked.push(`choose ${thread} ${JSON.stringify(choice)}`);
@@ -344,6 +379,35 @@ describe('the library on a device', () => {
     expect(device.toasts.at(-1)!.message).toBe('Your Mac cannot be reached, so nothing was changed.');
   });
 
+  it('shows what the Mac has when several changes one after the other do not reach it', async () => {
+    const device = boot();
+    device.shown.t = { role: { id: 'editor', name: 'Editor' }, skills: [] };
+    await device.show();
+    await device.do(({ choose }) => choose(SIGN));
+    device.failWith(0);
+    let settled: Promise<boolean> | undefined;
+    await act(async () => device.now.keep('sign'));
+    await act(async () => {
+      device.now.takeOff('editor');
+      settled = device.now.settled();
+    });
+    await device.rest();
+    expect(await settled).toBe(false);
+    expect(device.names()).toEqual(['Editor', 'Sign']);
+
+    // One that fails holds the message back, also when the one after it gets through.
+    vi.mocked(libraryApi.choose).mockRejectedValueOnce(new ApiClientError({ code: 'X', message: 'No', status: 500 }));
+    device.failWith(null);
+    await device.do((library) => {
+      library.choose(EDITOR);
+      library.keep('sign');
+      settled = library.settled();
+    });
+    expect(await settled).toBe(false);
+    expect(device.names()).toContain('Sign!');
+    expect(await device.now.settled()).toBe(true);
+  });
+
   it('keeps a role for when the connection is back', async () => {
     const device = boot();
     await device.show();
@@ -373,6 +437,19 @@ describe('the library on a device', () => {
     expect(device.now.forMessage).toEqual({});
     await device.do(({ takeOff }) => takeOff('sign'));
     expect(device.asked.at(-1)).toBe('choose t {"dropSkill":"sign"}');
+  });
+
+  it('goes on with a workflow that was deleted elsewhere, so that the Mac can say so', async () => {
+    const device = boot();
+    await device.show();
+    await device.do(({ choose }) => choose(DRAFTS));
+    device.mac.version += 1;
+    device.mac.entries = [EDITOR];
+    await device.do(({ refresh }) => void refresh());
+    expect(device.now.entries).toEqual([EDITOR]);
+    expect(device.names()).toEqual(['Drafts']);
+    await device.do(({ sent }) => sent('t'));
+    expect(device.names()).toEqual([]);
   });
 
   it('takes a workflow or skills, never both', async () => {
@@ -537,6 +614,13 @@ describe('the library on a device', () => {
     await device.do(() => device.toasts.at(-1)!.act!());
     expect(device.now.entries[0]!.item.text).toBe('Mine');
 
+    // Another device wrote something newer a moment ago, which was not seen here yet.
+    const seen = device.now.entries[0]!;
+    device.mac.entries = [{ ...seen, changed: true, item: { ...seen.item, text: 'Theirs' }, updatedAt: 77 }, ...device.mac.entries.slice(1)];
+    await device.do(({ remove }) => void remove({ ...seen, changed: true }));
+    await device.do(() => device.toasts.at(-1)!.act!());
+    expect(device.now.entries[0]!.item.text).toBe('Theirs');
+
     await device.do(({ save }) => void save('role', 'own', { item: item('role', 'own') }));
     expect(device.now.entries.map((one) => one.item.id)).toContain('own');
     await device.do(({ remove }) => void remove(device.now.entries.find((one) => one.item.id === 'own')!));
@@ -550,7 +634,76 @@ describe('the library on a device', () => {
   });
 });
 
-describe('the tabs of the library', () => {
+describe('words that change while they are on', () => {
+  beforeEach(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true));
+  afterEach(() => {
+    act(() => roots.splice(0).forEach((root) => root.unmount()));
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('count in the conversation too, whether they are new, the original again, or back after Undo', async () => {
+    vi.useFakeTimers();
+    const device = boot();
+    device.shown.t = { role: { id: 'editor', name: 'Editor' }, skills: [] };
+    await device.show();
+    const chosen = () => device.asked.filter((what) => what.startsWith('choose')).length;
+    await device.do(({ save }) => void save('role', 'editor', { item: item('role', 'editor', { text: 'Mine' }) }));
+    expect(chosen()).toBe(1);
+    await device.do(({ remove }) => void remove(device.now.entries[0]!));
+    expect(chosen()).toBe(2);
+    await device.do(() => device.toasts.at(-1)!.act!());
+    expect(chosen()).toBe(3);
+    await device.do(({ save }) => void save('skill', 'plan', { note: 'Not on here.' }));
+    expect(chosen()).toBe(3);
+  });
+});
+
+describe('the line above the message box', () => {
+  const nothing = () => {};
+  const line = (chosen: Partial<Chosen>, ready: ProviderId[] = ['claude', 'grok'], entries = [EDITOR, COMPLAINT, IDEAS]) =>
+    renderToStaticMarkup(
+      createElement(ChosenLine, {
+        chosen: { role: null, skills: [], workflow: null, isNew: false, ...chosen },
+        entries,
+        ready,
+        cast: chosen.workflow ? castWorkflow(chosen.workflow.item.steps!, ready) : null,
+        has: () => true, onSwitchOn: nothing, onAbout: nothing, onKeep: nothing, onTakeOff: nothing,
+      }),
+    );
+  const IDEAS = entry(item('workflow', 'ideas', { steps: [step('Collect', { agents: 2 }), step('Pick')], minAgents: 2 }));
+  const GONE = 'This is not in your library any more.';
+
+  it('says who does the steps, or only why it cannot begin', () => {
+    expect(line({ workflow: IDEAS })).toContain('Collect: Claude and Grok');
+    const alone = line({ workflow: IDEAS }, ['claude']);
+    expect(alone).toContain('Ideas needs 2 agents. Only Claude can answer now.');
+    expect(alone).not.toContain('it does every step');
+    expect(line({ workflow: IDEAS }, [])).toContain('No agent is ready to answer.');
+  });
+
+  it('says which one was deleted elsewhere, and opens no page for it', () => {
+    const skills = [{ id: 'gone', name: 'Table', staysOn: false }, { id: 'complaint', name: 'Complaint', staysOn: false }];
+    const html = line({ skills });
+    expect(html.split(GONE)).toHaveLength(2);
+    expect(html.indexOf(GONE)).toBeLessThan(html.indexOf('Complaint'));
+    expect(html).not.toContain('About Table');
+    expect(html).not.toContain('Keep Table on');
+    expect(html).toContain('Take Table off');
+    expect(html).toContain('About Complaint');
+    expect(line({ workflow: { ...IDEAS, item: { ...IDEAS.item, id: 'gone' } } })).toContain(GONE);
+  });
+
+  it('leaves alone what a conversation has a copy of', () => {
+    const role = { id: 'gone', name: 'Planner' };
+    expect(line({ role })).not.toContain(GONE);
+    expect(line({ role })).not.toContain('About Planner');
+    expect(line({ role, isNew: true })).toContain(GONE);
+  });
+});
+
+describe('the sheet of the library', () => {
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     // jsdom does not open dialogs.
@@ -566,8 +719,9 @@ describe('the tabs of the library', () => {
     vi.unstubAllGlobals();
   });
 
-  function openSheet(connections: ReactNode) {
-    const library = { entries: [entry(item('role', 'critic'))] } as LibraryState;
+  function openSheet(connections: ReactNode = null, entries = [entry(item('role', 'critic'))]) {
+    const notes = { textOf: () => '', stateOf: () => null } as unknown as LibraryState['notes'];
+    let library = { entries, notes } as LibraryState;
     const nothing = () => {};
     const place = document.createElement('div');
     const root = createRoot(place);
@@ -583,16 +737,83 @@ describe('the tabs of the library', () => {
     act(() => root.render(createElement(Sheet)));
     act(() => sheet.show());
     const tabs = () => [...place.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    return { place, tabs, show: (tab?: 'connections') => act(() => sheet.show(tab)) };
+    return {
+      place, tabs,
+      title: () => place.querySelector('h2')!.textContent,
+      act: (what: (sheet: LibrarySheetState) => void) => act(() => what(sheet)),
+      panels: () => sheet.panels,
+      show: (tab?: 'connections') => act(() => sheet.show(tab)),
+      setEntries: (next: LibraryEntry[]) => {
+        library = { ...library, entries: next };
+        act(() => root.render(createElement(Sheet)));
+      },
+      type: (field: string, value: string) =>
+        act(() => {
+          const input = place.querySelector<HTMLInputElement>(field)!;
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }),
+    };
   }
 
-  it('are not there while there is nothing about connections', () => {
+  it('does not go on hiding things once it is too short to be searched', () => {
+    const many = Array.from({ length: SEARCH_FROM }, (_, i) => entry(item('role', `role ${i}`)));
+    const { place, type, setEntries } = openSheet(null, many);
+    const rows = () => place.querySelectorAll('.library-row').length;
+    expect(rows()).toBe(SEARCH_FROM);
+    type('input[type="search"]', 'role 23');
+    expect(rows()).toBe(1);
+    type('input[type="search"]', 'nowhere');
+    expect(place.textContent).toContain('Nothing here has these words.');
+    setEntries(many.slice(1));
+    expect(place.querySelector('input[type="search"]')).toBeNull();
+    expect(rows()).toBe(SEARCH_FROM - 1);
+    expect(place.textContent).not.toContain('Nothing here has these words.');
+  });
+
+  it('goes back to the list by itself when another device deletes what is on screen', () => {
+    const own = entry(item('role', 'own'), { from: 'own' });
+    const critic = entry(item('role', 'critic'));
+    const sheet = openSheet(null, [own, critic]);
+    sheet.act(({ openAbout }) => openAbout('own'));
+    expect(sheet.title()).toBe('Own');
+    sheet.setEntries([critic]);
+    expect(sheet.title()).toBe('Library');
+    // One step back leads to the conversation, not to the list again.
+    expect(sheet.panels().about!.open).toBe(false);
+  });
+
+  it('shows a sample only beside the words that it was made with', () => {
+    const critic = item('role', 'critic', { sample: 'It does not work as it stands.' });
+    const sheet = openSheet(null, [entry(critic)]);
+    sheet.act(({ openAbout }) => openAbout('critic'));
+    const shown = () => [sheet.place.textContent!.includes('It does not work'), sheet.place.textContent!.includes('Tried with Claude')];
+    expect(shown()).toEqual([true, true]);
+    sheet.setEntries([entry({ ...critic, text: 'Mine' }, { changed: true, original: critic })]);
+    expect(shown()).toEqual([false, false]);
+    sheet.setEntries([entry(critic, { from: 'own', source: { link: 'https://example.com', leftOut: [] } })]);
+    expect(shown()).toEqual([true, false]);
+  });
+
+  it('asks for two lines when something is new, and shows the sentence of a copy', () => {
+    const sheet = openSheet();
+    const labels = () => [...sheet.place.querySelectorAll('label')].map((label) => label.textContent);
+    const open = (one: LibraryItem, isNew: boolean) => sheet.act(({ edit }) => edit(openItem({ item: one, isNew })));
+    open(emptyItem('role', 'x'), true);
+    expect(labels()).toEqual(['Name', 'What should it do? Two lines are enough.', 'What does it ask you?']);
+    for (const isNew of [true, false]) {
+      open(item('role', 'critic'), isNew);
+      expect(labels()).toEqual(['Name', 'In one sentence, for the list', 'What should it do?', 'What does it ask you?']);
+    }
+  });
+
+  it('has no tabs while there is nothing about connections', () => {
     const { place, tabs } = openSheet(null);
     expect(tabs()).toEqual([]);
     expect(place.textContent).toContain('About critic.');
   });
 
-  it('lead to the connections and back', () => {
+  it('has tabs that lead to the connections and back', () => {
     const { place, tabs, show } = openSheet('What is connected');
     expect(tabs().map((tab) => [tab.textContent, tab.getAttribute('aria-selected')])).toEqual([
       ['Ready to go', 'true'],

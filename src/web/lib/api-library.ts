@@ -32,9 +32,9 @@ export const libraryApi = {
     return (await apiFetch<{ entry: LibraryEntry }>(addressOf(kind, id), { method: 'PUT', body })).entry;
   },
 
-  /** One of ours goes back to the original, which is the answer. An own one is gone. */
-  async remove(kind: LibraryKind, id: string): Promise<LibraryEntry | null> {
-    return (await apiFetch<{ entry: LibraryEntry | null }>(addressOf(kind, id), { method: 'DELETE' })).entry;
+  /** One of ours goes back to the original, which is `entry`. An own one is gone. `removed` is what stood there. */
+  remove(kind: LibraryKind, id: string): Promise<{ entry: LibraryEntry | null; removed?: LibraryEntry | null }> {
+    return apiFetch(addressOf(kind, id), { method: 'DELETE' });
   },
 
   /** Changes what stays on in a conversation. */

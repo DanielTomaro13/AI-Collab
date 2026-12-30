@@ -38,6 +38,7 @@ export interface LibrarySheetState {
   showAbout: (id: string) => void;
   /** Goes on from the list to the page of a thing. */
   openAbout: (id: string) => void;
+  closeAbout: () => void;
   make: () => void;
   edit: (item: EditedItem) => void;
   /** Ends the editor, and after something new was saved also the choice before it. */
@@ -64,6 +65,7 @@ export function useLibrarySheet(): LibrarySheetState {
     setOpen(true);
   };
   const close = () => setOpen(false);
+  const closeAbout = () => setAbout(null);
   const endEdit = (andMaking = false) => {
     setEditing(null);
     if (andMaking) setMaking(false);
@@ -77,6 +79,7 @@ export function useLibrarySheet(): LibrarySheetState {
     show: (next) => begin({ tab: next }),
     showAbout: (id) => begin({ about: id }),
     openAbout: setAbout,
+    closeAbout,
     make: () => setMaking(true),
     edit: (item) => {
       setOpen(true);
@@ -86,13 +89,13 @@ export function useLibrarySheet(): LibrarySheetState {
     back: () => {
       if (editing) endEdit();
       else if (making) setMaking(false);
-      else setAbout(null);
+      else closeAbout();
     },
     setTab,
     close,
     panels: {
       library: { open, close },
-      about: { open: open && about !== null, close: () => setAbout(null) },
+      about: { open: open && about !== null, close: closeAbout },
       making: { open: open && making, close: () => setMaking(false) },
       item: { open: open && editing !== null, close: () => endEdit() },
     },

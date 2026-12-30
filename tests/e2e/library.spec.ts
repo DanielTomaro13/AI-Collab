@@ -277,6 +277,76 @@ test('a workflow of one’s own is made of steps that know each other', async ({
   });
 });
 
+test('a workflow for two agents says that only one can answer, and begins nothing', async ({ page }) => {
+  await page.route('**/api/providers/health**', async (route) => {
+    const { providers } = (await (await route.fetch()).json()) as { providers: { provider: string }[] };
+    const onlyOne = providers.map((one) => ({ ...one, ready: one.provider === 'claude' }));
+    await route.fulfill({ json: { providers: onlyOne } });
+  });
+  const made: string[] = [];
+  page.on('request', (r) => r.method() === 'POST' && /\/api\/threads/.test(r.url()) && made.push(r.url()));
+  await page.goto('/');
+  const why = 'Fresh ideas needs 2 agents. Only Claude can answer now.';
+  await openAbout(page, 'Fresh ideas');
+  await expect(sheet(page).getByText(why)).toBeVisible();
+  await sheet(page).getByRole('button', { name: 'Use it', exact: true }).click();
+  await expect(chosen(page)).toContainText(why);
+  await expect(chosen(page)).not.toContainText('every step');
+  await composer(page).fill('A name for a bakery');
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await expect(toast(page, why)).toBeVisible();
+  await expect(composer(page)).toHaveValue('A name for a bakery');
+  expect(made).toEqual([]);
+  expect(new URL(page.url()).pathname).toBe('/');
+});
+
+test('what another device deletes is named, and holds up nothing else', async ({ page }) => {
+  const item = { kind: 'skill', id: 'e2e-table', title: 'Price table', description: '', card: 'A table', ask: '', example: '', sample: '', text: 'Make a table.', files: [], needs: [], helps: [], prefer: [] };
+  const address = `/api/library/skill/${item.id}`;
+  expect((await page.request.put(address, { data: { item } })).ok()).toBe(true);
+  await page.goto('/');
+  await openLibrary(page);
+  await row(page, 'Price table').locator('.option-card').click();
+  await chosen(page).getByRole('button', { name: 'About Price table' }).click();
+  await expect(title(page)).toHaveText('Price table');
+  await page.request.delete(address);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(title(page)).toHaveText('Library');
+  await expect.poll(() => page.evaluate(() => (window.history.state as { panels?: number } | null)?.panels)).toBe(1);
+  await page.goBack();
+  await expect(sheet(page)).toBeHidden();
+  await expect(chosen(page)).toContainText('This is not in your library any more.');
+
+  await composer(page).fill('Apples and pears');
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await expect(toast(page, 'This is not in your library any more.')).toBeVisible();
+  await expect(composer(page)).toHaveValue('Apples and pears');
+  await chosen(page).getByRole('button', { name: 'Take Price table off' }).click();
+  expect((await send(page, 'Apples and pears')).skills).toBeUndefined();
+});
+
+test('a name that is one long word stays inside its card', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  const item = { kind: 'role', id: 'e2e-long', title: 'W'.repeat(40), description: '', card: 'm'.repeat(120), ask: '', example: '', sample: '', text: 'Plan it.', files: [], needs: [], helps: [], prefer: [] };
+  expect((await page.request.put(`/api/library/role/${item.id}`, { data: { item } })).ok()).toBe(true);
+  const isInside = (el: Element) => el.scrollWidth <= el.clientWidth;
+  await page.goto('/');
+  await openLibrary(page);
+  const inList = row(page, item.title).locator('.option-card');
+  expect(await inList.evaluate(isInside)).toBe(true);
+  await expectFits(page, sheet(page));
+  await inList.click();
+  await expectFits(page, chosen(page));
+  await send(page, 'Plan my week');
+  await expect(page.locator('.agent-name-tag', { hasText: item.title }).first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  // What was used last is offered first.
+  await page.goto('/');
+  const card = cards(page).locator('.option-card', { hasText: item.title });
+  await expect(card).toBeVisible();
+  expect(await card.evaluate(isInside)).toBe(true);
+});
+
 test('without the Mac the library can be read, and nothing is lost', async ({ page, baseURL }) => {
   const proxy = await startProxy(baseURL!);
   try {

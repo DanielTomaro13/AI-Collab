@@ -239,6 +239,20 @@ describe('two devices', () => {
   });
 });
 
+describe('something that an update no longer brings', () => {
+  it('keeps the two lines of the owner, and cannot be changed while nobody sees it', () => {
+    const { store, again } = boot();
+    const { updatedAt } = store.save('role', 'editor', { note: 'British spelling.' });
+    const without = again([CRITIC]);
+    expect(titles(without)).toEqual(['Critic']);
+    expect(refused(() => without.save('role', 'editor', { note: 'Short.' }, updatedAt!))?.[1]).toBe('gone');
+    expect(refused(() => without.save('role', 'editor', { note: 'Short.' }))?.[1]).toBe('gone');
+    expect(again().get('role', 'editor')?.note).toBe('British spelling.');
+    // A device that still had it open can keep it as something of the owner.
+    expect(without.save('role', 'editor', { item: EDITOR.item })).toMatchObject({ from: 'own', note: 'British spelling.' });
+  });
+});
+
 describe('a key among the words', () => {
   const key = `sk-ant-api03-${'A1b2C3d4'.repeat(12)}-Qw`;
   const everywhere = item('own', `Own ${'x'.repeat(5)}`, `Use ${key}`, {
