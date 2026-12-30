@@ -120,6 +120,27 @@ describe('a task whose device or conversation is gone', () => {
     expect(mac.told).toEqual(['A scheduled task was paused. Tap to see why.']);
   });
 
+  it('does not go on in the middle either', async () => {
+    const mac = new FakeMac();
+    session(mac, 'tablet');
+    session(mac, 'phone');
+    mac.reply = () => ({ takes: 30 * MINUTE });
+    mac.scheduler.save('task-tablet', { task: LESSON, on: true, ceiling: WEB }, { sessionId: 'tablet', label: 'Tablet' });
+    await mac.scheduler.doNow('task-tablet', { id: 'tap-phone' }, { sessionId: 'phone', label: 'Phone' });
+    // This time belongs to the phone, so it stays when only the task is paused.
+    mac.repo.revokeSession('tablet');
+    await mac.pass(MINUTE);
+    expect(mac.view('task-tablet')).toMatchObject({ state: 'paused', history: [{ state: 'running' }] });
+    mac.repo.revokeSession('phone');
+    await mac.pass(MINUTE);
+    expect(mac.workflows).toMatchObject([{ state: 'stopped' }]);
+    expect(mac.view('task-tablet')).toMatchObject({
+      state: 'paused',
+      why: 'device_signed_out',
+      history: [{ state: 'failed', why: 'device_signed_out' }],
+    });
+  });
+
   it('goes with the device that said last what should be different', async () => {
     const mac = new FakeMac();
     session(mac, 'tablet');
