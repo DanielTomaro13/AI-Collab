@@ -10,7 +10,7 @@ import { AllowedVersions, type Allowed, type AllowedOptions } from '../allowed.j
 import { helperArgs } from '../helper/start.js';
 import { Msb, MsbFailed, type MsbOptions } from '../msb.js';
 import { freeBytes, LINUX, MSB_VERSION, NEEDED_BYTES, prepare, systemOf, thisComputer, whatIsMissing, type Computer, type PrepareOptions } from '../prepare.js';
-import { bytesOnDisk, machineDir, programFile, readPrepared, removeFolder, vmFolder, type Prepared, type VmFolder } from '../vm-folder.js';
+import { bringUp, bytesOnDisk, isItself, machineDir, programFile, readPrepared, removeFolder, removeTree, vmFolder, type Prepared, type VmFolder } from '../vm-folder.js';
 import { checkedFor, networkNow, tryWall, wallCheck, type NetworkNow, type WallOptions } from '../wall-check.js';
 import { PlaceTrouble, type MachineSettings, type MakeStep, type Place } from './types.js';
 
@@ -317,8 +317,7 @@ export function vmPlace(options: VmOptions): VmPlace {
    */
   function emptyLogs(ref: string): void {
     const logs = path.join(machineDir(folder, ref), 'logs');
-    // Only the folder itself. Behind a link lies something else.
-    if (!fs.existsSync(logs) || fs.realpathSync(logs) !== logs) return;
+    if (!isItself(logs)) return;
     for (const name of fs.readdirSync(logs)) fs.rmSync(path.join(logs, name), { recursive: true, force: true });
     fs.mkdirSync(path.join(logs, 'exec.log'), { mode: 0o500 });
   }
@@ -326,10 +325,15 @@ export function vmPlace(options: VmOptions): VmPlace {
   async function destroy(msb: Msb, ref: string): Promise<void> {
     if ((await find(msb, ref))?.isOn) await switchOff(msb, ref);
     if (await find(msb, ref)) {
-      const { err } = await msb.run(['rm', ref], within(LOOK_MS));
-      if (await find(msb, ref)) throw new PlaceTrouble('stays_on', 'The workspace could not be deleted.', new MsbFailed('rm', err));
+      let ran = await msb.run(['rm', ref], within(LOOK_MS));
+      if (ran.code !== 0) {
+        // It cannot delete folders that lie very deep in each other.
+        await bringUp(machineDir(folder, ref));
+        ran = await msb.run(['rm', ref], within(LOOK_MS));
+      }
+      if (await find(msb, ref)) throw new PlaceTrouble('stays_on', 'The workspace could not be deleted.', new MsbFailed('rm', ran.err));
     }
-    await fs.promises.rm(machineDir(folder, ref), { recursive: true, force: true, maxRetries: 3 });
+    await removeTree(machineDir(folder, ref));
   }
 
   const inside = (msb: Msb, ref: string, args: readonly string[], ms: number, signal?: AbortSignal): Promise<string> =>

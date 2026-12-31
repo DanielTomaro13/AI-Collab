@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -220,18 +220,24 @@ describe('the life of a machine', () => {
     expect(all.filter((file) => fs.readFileSync(file).includes('a secret word'))).toEqual([]);
   });
 
-  it('deletes nothing behind a link that lies in the place of what was written down', async () => {
+  it.each(['what was written down', 'the machine'])('touches nothing behind a link that lies in the place of %s', async (what) => {
     const vm = await withMachine();
     const theirs = path.join(vm.root, 'letters');
-    fs.mkdirSync(theirs);
-    fs.writeFileSync(path.join(theirs, 'a.txt'), 'x');
+    const deep = path.join('logs', ...Array.from({ length: 80 }, () => 'down'));
+    fs.mkdirSync(path.join(theirs, deep), { recursive: true });
+    fs.writeFileSync(path.join(theirs, 'logs', 'a.txt'), 'x');
     await vm.place.wake(vm.ref);
-    fs.rmSync(logsOf(vm, vm.ref), { recursive: true });
-    fs.symlinkSync(theirs, logsOf(vm, vm.ref));
+    const logs = logsOf(vm, vm.ref);
+    const [from, to] = what === 'the machine' ? [path.dirname(logs), theirs] : [logs, path.join(theirs, 'logs')];
+    fs.rmSync(from, { recursive: true });
+    fs.symlinkSync(to, from);
     await vm.place.off(vm.ref);
+    vm.goesWrong({ rm: { refuse: 1 } });
     await vm.place.remove(vm.ref);
     expect(await vm.place.list()).toEqual([]);
-    expect(fs.readdirSync(theirs)).toEqual(['a.txt']);
+    expect(fs.readdirSync(theirs)).toEqual(['logs']);
+    expect(fs.readdirSync(path.join(theirs, 'logs')).sort()).toEqual(['a.txt', 'down']);
+    expect(fs.existsSync(path.join(theirs, deep))).toBe(true);
   });
 
   it('counts its disk once at a time, however often somebody asks', async () => {
@@ -366,6 +372,21 @@ describe('when the program goes wrong', () => {
     expect(await vm.place.list()).toHaveLength(1);
     await vm.place.remove(vm.ref);
     expect(await vm.place.list()).toEqual([]);
+  });
+
+  it('deletes one also when folders lie in it so deep that no path reaches the last one', async () => {
+    const deep = (dir: string): void => {
+      execFileSync(process.execPath, ['-e', `process.chdir(${JSON.stringify(dir)}); for (let i = 0; i < 3000; i += 1) { fs.mkdirSync('down'); process.chdir('down'); } fs.writeFileSync('last', '')`]);
+    };
+    const vm = await withMachine();
+    const own = path.dirname(logsOf(vm, vm.ref));
+    deep(own);
+    await vm.place.remove(vm.ref);
+    expect(await vm.place.list()).toEqual([]);
+    expect(fs.existsSync(own)).toBe(false);
+    deep(path.join(vm.dir, 'm'));
+    await vm.place.removeAll();
+    expect(fs.existsSync(vm.dir)).toBe(false);
   });
 
   it('switched off while it wakes, it is off', async () => {
