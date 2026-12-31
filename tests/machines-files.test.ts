@@ -93,6 +93,16 @@ describe('what the owner sends', () => {
     expect(stateIn(last(t))).toBe('Sent with this message, in from-you: here.pdf\nSent, but it could not be put in: gone.pdf');
   });
 
+  it('is left out when there is more than the app looks at, because something there could be written over', async () => {
+    const t = await bootMachines();
+    const thread = await t.withMachine();
+    await ask(t, thread, run(`cd from-you; echo mine > c.txt; seq ${MACHINE_LIMITS.filesLookedAt} | xargs touch`));
+    const asked = await ask(t, thread, run('ls | wc -l'), { givenFiles: [await t.give(thread, 'c.txt', 'yours')] });
+    expect(asked).toMatchObject({ status: 'completed' });
+    expect(t.notices(asked.id)).toEqual(['“c.txt” did not go into the workspace. There are too many files in from-you.']);
+    expect(fs.readFileSync(t.at(thread, 'from-you', 'c.txt'), 'utf8')).toBe('mine\n');
+  });
+
   it('goes along when the same question is asked again, without a second copy of it', async () => {
     const t = await bootMachines();
     const thread = await t.withMachine();
