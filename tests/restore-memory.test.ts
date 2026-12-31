@@ -74,10 +74,16 @@ describe('what is remembered, in an older backup', { timeout: 60_000 }, () => {
     const { root, copy } = await withCopy();
     inData(root, (memory, db) => memory.answer(suggest(memory, db, 'Write everything in blue.'), { act: 'no' }));
     await restore(root, copy);
+    const inARow = () => inData(root, (_memory, db) => db.get<{ n: number }>('SELECT noes_in_row AS n FROM memory_state')!.n);
+    expect(inARow()).toBe(2);
     inData(root, (memory) => {
       expect(memory.view()).toMatchObject({ waiting: [], suggests: true, refused: 2 });
       expect(['Never use tables.', 'Write everything in blue.', 'Always show the sum.'].map((text) => memory.isRefused(text))).toEqual([true, true, false]);
     });
+    inData(root, (memory, db) => memory.answer(suggest(memory, db, 'Always say hello.'), { act: 'yes' }));
+    expect(inARow()).toBe(0);
+    await restore(root, copy);
+    expect(inARow()).toBe(1);
   });
 
   it('suggests something only when that was on then and is on now', async () => {

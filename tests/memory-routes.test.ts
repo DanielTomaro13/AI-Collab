@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SavedTeamStore } from '../src/server/db/saved-teams.js';
 import { writeChosenTexts } from '../src/server/db/chosen-texts.js';
 import { createMemory } from '../src/server/memory/memory.js';
@@ -166,7 +166,19 @@ describe('what goes along with the next question', () => {
     const thread = t.server.repo.getThread(id)!;
     expect(remembered).toBe(createMemory(new MemoryStore(t.server.repo.db)).blockFor({ thread, agent: 'claude', kind: 'reply' }).text);
     expect(remembered).toContain('- Use euros.\n- For you alone: Keep it short.');
+    // As the prompt sets them off from the question.
+    expect(others[2]).toMatch(/^<user_profile[\s\S]*OWNER_WORDS[\s\S]*<\/user_profile>$/);
     expect(others.join('')).toMatch(/JOB_CHECK every number[\s\S]*ROLE_WORDS[\s\S]*OWNER_WORDS[\s\S]*PROJECT_WORDS[\s\S]*BRIEF_WORDS/);
+  });
+
+  it('has the summary of the older messages', async () => {
+    const t = await bootEngine();
+    const { id } = t.thread();
+    t.server.repo.createThreadSummary({ threadId: id, summaryText: 'SUMMARY_WORDS', tokenEstimate: 5 });
+    const { parts } = await ask(t, 'claude', id);
+    expect(parts).toMatchObject([{ title: 'Summary of the older messages', text: expect.stringContaining('SUMMARY_WORDS') }]);
+    await t.finish((await t.start(id, 'parallel', { selectedAgents: ['claude'] })).id);
+    expect(t.of('direct', 'claude')[0]!.prompt).toContain(parts[0]!.text);
   });
 
   it('is only what this AI gets, and nothing about the owner where that is switched off', async () => {
@@ -200,6 +212,37 @@ describe('what goes along with the next question', () => {
     expect((await t.api('/api/memory/goes-along?agent=grok&threadId=gone')).status).toBe(404);
     expect((await t.api('/api/memory/goes-along')).status).toBe(400);
     expect((await ask(t, 'own:gone000001')).error.code).toBe('AI_NOT_LINKED');
+  });
+});
+
+describe('the memory of the running app', () => {
+  it('knows the linked AIs, so that a sentence can be only for one of them', async () => {
+    const t = await bootEngine({ linked: [STUDY] });
+    const text = '@study: always keep it short.';
+    const { id } = await t.start(t.thread().id, 'parallel', { content: text, selectedAgents: ['claude'] });
+    await t.finish(id);
+    const store = new MemoryStore(t.server.repo.db);
+    store.setSuggests(true);
+    // The way to write a message marks it as typed; the test starts the run itself.
+    t.server.repo.db.run('UPDATE messages SET typed = 1');
+    expect(t.server.engine['memory'].suggest({ runId: id, words: text })).toBe(true);
+    expect(store.view().waiting).toMatchObject([{ agent: STUDY.id, text }]);
+  });
+
+  it('forgets what nobody answered for two weeks, also when it is never started anew', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const t = await bootEngine();
+      await suggestion(t, 'Use euros.');
+      const count = () => t.server.repo.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM memory_suggestions')!.n;
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(count()).toBe(1);
+      t.server.repo.db.run('UPDATE memory_suggestions SET created_at = ?', Date.now() - 15 * 86_400_000);
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(count()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

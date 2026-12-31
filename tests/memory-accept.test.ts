@@ -44,6 +44,8 @@ describe('a sentence that an AI points at', () => {
       ['Smith answers my letters', 'Never write that Dr. Smith answers my letters'],
       ['use euros in the menu', 'Please do not ... use euros in the menu'],
       ['use euros in the menu', 'Please do not...\nuse euros in the menu'],
+      ['Use euros in the menu', 'Please do not ... Use euros in the menu'],
+      ['Use euros in the menu', 'Please do not… Use euros in the menu'],
       ['before you delete anything', 'Do not ask “Are you sure?” before you delete anything'],
       ['delete old letters', 'Never let Yahoo! delete old letters'],
       ['Oktober immer liefern', 'Nicht am 3. Oktober immer liefern.'],
@@ -114,9 +116,17 @@ describe('a sentence that an AI points at', () => {
     }
   });
 
+  it('is nothing out of the middle of a key, also where the line alone looks harmless', () => {
+    const key = SAMPLES.pem_private_key.real.find((sample) => sample.includes('Version: GnuPG v2'))!;
+    expect(said('Version: GnuPG v2', key)).toBe('(secret)');
+    expect(said('Version: GnuPG v2', 'Version: GnuPG v2')).toBe('Version: GnuPG v2');
+  });
+
   it('holds no address, no long number and nothing about a password', () => {
     for (const sentence of [
       'Always send it to owner@example.invalid please',
+      'Always send it to owner@localhost please',
+      'Always send it to owner＠localhost please',
       'Always look at https://example.com first',
       'Always look at www.example.com first',
       'Always look at example.com/prices first',
@@ -126,6 +136,7 @@ describe('a sentence that an AI points at', () => {
       'My birthday is 04.05.1980 by the way',
       join('Our account is GB29 NWBK ', '6016 1331 9268 19 at the bank'),
       'My password is easy to guess',
+      'My ｐａｓｓｗｏｒｄ is easy to guess',
       'My PIN is my year of birth',
       'Mein WLAN-Passwort ist der Name vom Hund',
       'Mon mot de passe est le nom du chien',
@@ -238,6 +249,12 @@ describe('the suggestion', () => {
     expect(memory.maySuggest()).toBe(false);
     expect(memory.suggest({ runId: ask('Always say hello.'), words: 'Always say hello.' })).toBe(false);
     expect(waiting()).toHaveLength(MEMORY_LIMITS.perDay - 1);
+  });
+
+  it('does not come a second time while the first one waits', () => {
+    expect(memory.suggest({ runId: ask('Always use euros.'), words: 'Always use euros.' })).toBe(true);
+    expect(memory.suggest({ runId: ask('always use EUROS'), words: 'always use EUROS' })).toBe(false);
+    expect(waiting()).toHaveLength(1);
   });
 
   it('comes once for each question', () => {

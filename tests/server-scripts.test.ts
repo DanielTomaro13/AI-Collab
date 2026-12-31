@@ -84,6 +84,7 @@ it('doctor shows the right lines also when the address in .env cannot be read', 
   const checks = (JSON.parse(stdout) as { checks: Array<{ name: string; status: string }> }).checks;
   expect(checks.filter((check) => check.status === 'fail').map((check) => check.name)).toEqual(['.env AI_COLLAB_PUBLIC_URL']);
   expect(checks.map((check) => check.name)).toContain('.env TAILSCALE_ALLOWED_LOGINS');
+  expect(checks).toContainEqual(expect.objectContaining({ name: 'Memory beside the app', status: 'pass' }));
 });
 
 /** The scripts in a folder whose name has a space, with stand-ins for what belongs to macOS. */
