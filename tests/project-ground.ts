@@ -5,10 +5,12 @@ import type { ChangeResult } from '../src/server/changes/types.js';
 import type { ProjectRecord } from '../src/server/db/repo.js';
 import type { Woken } from '../src/server/machines/holder.js';
 import { MachineLine } from '../src/server/machines/line.js';
+import type { Place } from '../src/server/machines/places/types.js';
 import { createProject } from '../src/server/machines/project/index.js';
 import { ProjectRows } from '../src/server/machines/project/rows.js';
 import type { Project, TriedOf } from '../src/server/machines/project/types.js';
 import type { ChangedFile, ChangeSet } from '../src/shared/changes.js';
+import type { MachineSize } from '../src/shared/machines.js';
 import type { ProviderId } from '../src/shared/types.js';
 import { ground, later, type Ground } from './machines-holding.js';
 import { SIZE } from './machines-made-up.js';
@@ -81,9 +83,13 @@ export interface ShopGround extends Ground {
   work(...names: string[]): string;
   inside(...names: string[]): string;
   machine(): Promise<{ machineId: string; woken: Woken }>;
+  /** It is switched off. Whoever needs it next switches it on. */
+  sleep(): Promise<void>;
   /** The workspace is gone by itself. The next question gets another one. */
   lose(): Promise<void>;
   begin(agent?: ProviderId, o?: { withoutProject?: boolean; signal?: AbortSignal }): Promise<{ answer: Answer; begun: Awaited<ReturnType<Project['begin']>> }>;
+  /** The answer begins to do something there. */
+  step(answer: Answer): Promise<void>;
   /** One answer: `does` changes what it wants in the folder of the project. Gives what came back. */
   answer(does: (folder: string) => void, o?: { agent?: ProviderId; isStopped?: boolean }): Promise<ChangeResult | null>;
   end(answer: Answer, hadSteps?: boolean): Promise<ChangeResult | null>;
@@ -96,9 +102,18 @@ export interface ShopGround extends Ground {
   apply(...names: string[]): Promise<ChangeSet>;
 }
 
-export function shopGround(files: Files, o: { media?: boolean; suggests?: boolean; isChosen?: boolean } = {}): ShopGround {
+export interface ShopOptions {
+  media?: boolean;
+  suggests?: boolean;
+  isChosen?: boolean;
+  /** Real workspaces in the place of pretended ones. */
+  real?: { place: Place; size: MachineSize; answerMs: number };
+}
+
+export function shopGround(files: Files, o: ShopOptions = {}): ShopGround {
   const base = ground();
-  const { config, repo, store, clock, logger, place } = base;
+  const { config, repo, store, clock, logger } = base;
+  const { place, size, answerMs } = o.real ?? { place: base.place, size: SIZE };
   const changes = new FileChanges({ config, repo, logger, publish: () => {}, isDeleting: () => false });
   const basesDir = path.join(config.dataDir, 'bases');
   const rows = new ProjectRows(base.db);
@@ -127,15 +142,17 @@ export function shopGround(files: Files, o: { media?: boolean; suggests?: boolea
     const found = record.ref ? 'awake' as const : 'new' as const;
     if (!record.ref) {
       clock.at += 1;
-      const ref = await place.make({ id: record.id, size: SIZE });
-      store.made(record.id, ref, SIZE, clock.now());
+      const ref = await place.make({ id: record.id, size });
+      // A pretended one goes with its folder.
+      if (o.real) later(async () => ((await place.list()).some((one) => one.ref === ref) ? place.remove(ref) : undefined));
+      store.made(record.id, ref, size, clock.now());
       record = store.get(record.id)!;
       line = null;
     }
     const folders = place.folders(record.ref!);
     if (!line || line.ended) {
       await place.wake(record.ref!);
-      line = await MachineLine.open(place.line(record.ref!), folders);
+      line = await MachineLine.open(place.line(record.ref!), folders, { answerMs });
       const open = line;
       later(() => open.close());
     }
@@ -158,10 +175,13 @@ export function shopGround(files: Files, o: { media?: boolean; suggests?: boolea
       void repo.setAccessLimit(agent, { ...repo.getAccessLimit(agent), ...access }),
     work: (...names: string[]) => path.join(place.folders(store.ofThread(threadId)!.ref!).work, ...names),
     inside: (...names: string[]) => t.work(rows.get(threadId)!.inside!, ...names),
+    async sleep() {
+      await line?.close();
+      await place.off(store.ofThread(threadId)!.ref!);
+    },
     async lose() {
       const record = store.ofThread(threadId)!;
-      await line?.close();
-      await place.off(record.ref!);
+      await t.sleep();
       await place.remove(record.ref!);
       store.unmade(record.id);
     },
@@ -174,6 +194,10 @@ export function shopGround(files: Files, o: { media?: boolean; suggests?: boolea
       store.answerBegins({ ...answer, machineId: it.machineId, project: begun?.here }, clock.now());
       return { answer, begun };
     },
+    async step(answer: Answer) {
+      const { machineId } = await machine();
+      store.startStep({ ...answer, machineId, tool: 'workspace_run', why: 'Working', command: 'work' }, clock.now());
+    },
     async end(answer: Answer, hadSteps = true) {
       clock.at += 1_000;
       const found = await project.end({ ...answer, ...(await machine()), hadSteps });
@@ -182,8 +206,7 @@ export function shopGround(files: Files, o: { media?: boolean; suggests?: boolea
     },
     async answer(does: (folder: string) => void, { agent, isStopped = false }: { agent?: ProviderId; isStopped?: boolean } = {}) {
       const { answer } = await t.begin(agent);
-      const { machineId } = await machine();
-      store.startStep({ ...answer, machineId, tool: 'workspace_run', why: 'Working', command: 'work' }, clock.now());
+      await t.step(answer);
       does(t.inside());
       return isStopped ? null : t.end(answer);
     },

@@ -72,8 +72,7 @@ describe('what an answer has changed', () => {
     // The look before the next answer does not work.
     t.lies.walk = () => async () => Promise.reject(new Refused('failed'));
     const { answer } = await t.begin('claude');
-    const { machineId } = await t.machine();
-    t.store.startStep({ ...answer, machineId, tool: 'workspace_run', why: '', command: 'x' }, t.clock.now());
+    await t.step(answer);
     write(t.inside(), { 'src/price.ts': 'dear\n' });
     t.lies = {};
     await t.end(answer);

@@ -26,10 +26,15 @@ export async function shell(line: MachineLine, command: string, { limitMs, signa
   const job = `app_${randomBytes(9).toString('hex')}`;
   const until = performance.now() + limitMs;
   const waitMs = (): number => Math.max(0, Math.min(LOOK_MS, until - performance.now()));
-  let look = await line.run(job, command, { waitMs: waitMs(), signal });
-  while (look.state === 'running' && performance.now() < until) look = await line.look(job, { waitMs: waitMs(), signal });
-  if (look.state === 'running') await line.stop(job);
-  return look.state === 'ended' && look.code === 0;
+  try {
+    let look = await line.run(job, command, { waitMs: waitMs(), signal });
+    while (look.state === 'running' && performance.now() < until) look = await line.look(job, { waitMs: waitMs(), signal });
+    if (look.state === 'running') await line.stop(job);
+    return look.state === 'ended' && look.code === 0;
+  } catch (error) {
+    if (error instanceof Refused) return false;
+    throw error;
+  }
 }
 
 /** Folders in the folder of the workspace that belong to the app. Whatever else a row says is not touched. */

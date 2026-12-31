@@ -8,11 +8,14 @@ on:
     branches: [main, "claude/**"]
     paths:
       - ".github/workflows/workspace.yml"
+      - "src/server/changes/**"
       - "src/server/machines/**"
       - "src/server/sandbox/machine.sb"
       - "src/server/security/private-address.ts"
       - "src/shared/machines.ts"
       - "tests/machines-harness.ts"
+      - "tests/machines-holding.ts"
+      - "tests/project-ground.ts"
       - "tests/made-up-home/**"
       - "tests/real-workspace*.ts"
       - "workspace-program.json"
@@ -32,7 +35,7 @@ jobs:
   linux:
     name: A real workspace on Linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Look for real virtualization, and open it to a normal user
         run: |
