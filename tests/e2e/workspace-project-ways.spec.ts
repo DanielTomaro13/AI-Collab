@@ -91,7 +91,16 @@ for (const height of [640, 844]) {
     const at = await openAccess(page);
     await at.getByRole('radio', { name: 'shop' }).check();
     await button(at, 'Show them').click();
-    await button(at, /^Yes, with /).click();
+    const yes = button(at, /^Yes, with /);
+    // Its words take two lines there, and still do not touch the edge.
+    const room = await yes.evaluate((el) => {
+      const words = document.createRange();
+      words.selectNodeContents(el);
+      return [words.getClientRects().length, words.getBoundingClientRect().top - el.getBoundingClientRect().top];
+    });
+    expect(room[0]).toBeGreaterThan(1);
+    expect(room[1]).toBeGreaterThanOrEqual(5);
+    await yes.click();
     await expect(at.getByText('Goes in with your next question.')).toBeInViewport({ ratio: 1 });
     await expect(at.getByRole('switch', { name: 'Suggest file changes' })).toBeInViewport({ ratio: 1 });
     // Whoever does not see it goes on there as well.

@@ -491,6 +491,11 @@ describe('below the newest answer', () => {
     expect(place.textContent).not.toContain('Nothing new to look at.');
   });
 
+  it('says of a file that is no text what it is not, and nothing about pictures', async () => {
+    await found(stateOf(), { look: look({ stays: [{ path: 'shop.sqlite', why: 'not_text', isNew: true }] }) });
+    expect(place.textContent).toBe('shop.sqlite stayed in the workspace. It is not a text file.');
+  });
+
   it('asks for another look once what was in the way is gone', async () => {
     const held = [{ agent: 'grok', files: 2, why: 'agent' }] as const;
     await found(stateOf(), { look: look({ held: [...held] }) }, accessOf([], ['grok']));
