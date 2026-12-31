@@ -3,6 +3,7 @@ import { FakeMachines, SETUP } from './e2e/fakes-machines.js';
 import { fakeMessage, fakeRun, fakeThread } from './e2e/fakes.js';
 import { closeAll } from './engine-harness.js';
 import { bootMachines, run } from './machines-engine.js';
+import { until } from './machines-holding.js';
 
 /** What browser tests get in place of workspaces has to look like what the real server says. */
 
@@ -59,7 +60,12 @@ it('answers like the real server', async () => {
   await both('GET /api/machines/MACHINE/files', undefined, 'path=results');
   await both('GET /api/machines/MACHINE/files', undefined, 'path=results/prices.pdf');
   await both('GET /api/machines/MACHINE/files', undefined, 'path=nothing');
+  const long = await t.start(thread, 'parallel', { selectedAgents: ['claude'], content: run('sleep 60') });
+  await until(() => t.steps(thread).some(({ state }) => state === 'running'));
+  fake.machines[0]!.state = 'working';
+  await both('POST /api/machines/check', {});
   await both('POST /api/machines/MACHINE/stop', {});
+  await t.finish(long.id);
   await both('GET /api/machines/MACHINE/files', undefined, 'path=results');
   await both('POST /api/machines/MACHINE/wake', {});
   await both('POST /api/machines/stop', {});

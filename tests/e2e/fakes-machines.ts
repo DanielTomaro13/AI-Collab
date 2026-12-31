@@ -197,6 +197,7 @@ export class FakeMachines {
     if (method === 'PATCH') return this.lower(body as LowerMachines);
     if (id === 'check') {
       if (!this.setup) return this.needsMac();
+      if (this.machines.some(({ state }) => state === 'working')) refuse(409, 'The workspace is in use. Try again when it is done.', 'machine_in_use');
       this.setup = { ...this.setup, wall: { ...WALL, at: Date.now() } };
       return this.overview;
     }
