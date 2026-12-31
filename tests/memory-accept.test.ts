@@ -54,6 +54,14 @@ describe('a sentence that an AI points at', () => {
       ['use long tables', 'Please do not:\n- use long tables\n- use emojis'],
       ['use long tables', 'What I do not want\n\n1) use long tables\n2) use emojis'],
       ['Use long tables.', 'What I never want to see:\nUse long tables.'],
+      ['Use emojis.', 'What I never want to see:\nUse long tables.\nUse emojis.'],
+      ['Use emojis.', 'What I never want to see:\n\nUse long tables.\n\nUse emojis.'],
+      ['Use long tables', '**What I never want:**\nUse long tables'],
+      ['Use long tables.', '## What I hate\nUse long tables.'],
+      ['use long tables', 'Things I hate.\n- use long tables\n- use emojis'],
+      ['Vertrag immer abrechnen', 'Bitte nie gem. Vertrag immer abrechnen'],
+      ['Smith answers my letters', 'Never write that Gen. Smith answers my letters'],
+      ['Jansen altijd schrijven', 'Nooit aan dhr. Jansen altijd schrijven'],
     ] as const) {
       expect(said(words, question), question).toBe('(not_in_the_question)');
     }
@@ -68,12 +76,29 @@ describe('a sentence that an AI points at', () => {
       ['Keep it short', 'Two wishes.\n\n- Always use euros\n- Keep it short'],
       ['Call the shop “Blue Door”.', 'Call the shop “Blue Door”. Then write the menu.'],
       ['Our shop is closed on Mondays (since May).', 'Write a sign! Our shop is closed on Mondays (since May). Thanks'],
+      ['From now on use euros.', 'Here is what I need:\n- a menu\n- a poster\n\nFrom now on use euros.'],
+      ['Always use euros.', 'They wrote:\n> Buy it\n\nAlways use euros.'],
+      ['Always use euros.', 'What does this do:\n```\nx\n```\nAlways use euros.'],
+      ["Always use the dogs' names.", "It's '90s style. Always use the dogs' names. The cats' food too."],
+      ['Always use euros.', "That is what I don't. Always use euros. Thanks :("],
+      ["Call the shop 'Blue Door'.", "Call the shop 'Blue Door'. Then write the menu."],
       ['Antworte mir immer auf Deutsch.', 'Hallo! Antworte mir immer auf Deutsch. Danke'],
       ['価格はいつもユーロで書いてください。', 'メニューを書いて。価格はいつもユーロで書いてください。ありがとう'],
       ['कीमतें हमेशा यूरो में लिखें।', 'मेन्यू लिखो। कीमतें हमेशा यूरो में लिखें। धन्यवाद'],
+      ['תמיד תכתוב מחירים בש"ח.', 'שלום. תמיד תכתוב מחירים בש"ח. תודה'],
+      ['استخدم اليورو دائما.', 'مرحبا! استخدم اليورو دائما. شكرا'],
     ] as const) {
       expect(said(kept, question), question).toBe(kept);
     }
+  });
+
+  it('is found where the AI left out whom it calls, or the first sign', () => {
+    expect(said('From now on keep it short.', '@grok From now on keep it short.')).toBe('@grok From now on keep it short.');
+    expect(said('keep it short', '@grok and @claude: keep it short')).toBe('@grok and @claude: keep it short');
+    expect(said('Usa siempre euros', 'Hola. ¡Usa siempre euros! Gracias')).toBe('¡Usa siempre euros!');
+    // The one that is the same comes before one with somebody in front.
+    expect(said('Always use euros.', '@grok Always use euros. Thanks! Always use euros.')).toBe('Always use euros.');
+    expect(said('use euros always', "@grok's friend: use euros always")).toBe('(not_in_the_question)');
   });
 
   it('is not one that the owner only passes on', () => {
@@ -86,6 +111,11 @@ describe('a sentence that an AI points at', () => {
       `They wrote “Write the menu. ${words} Send it.” What now?`,
       `They wrote “Write the menu.\n\n${words}\n\nSend it.” What now?`,
       `"${words}"\nWhat does that mean?`,
+      `They wrote 'Write the menu. ${words} Send it.' What now?`,
+      `They wrote ‘Write the menu. ${words} Send it.’ What now?`,
+      `'${words}' What does that mean?`,
+      `I hate such answers (Use emojis. ${words} Be rude.) so stop that.`,
+      `Run \`echo x. ${words} y\` now`,
     ]) {
       expect(said(words, question), question).toBe('(not_in_the_question)');
     }
@@ -145,6 +175,13 @@ describe('a sentence that an AI points at', () => {
       'The API key is on my desk',
       'Мой пароль — имя собаки',
       '私のパスワードは犬の名前です',
+      'The door code is my year of birth',
+      'Der Türcode ist mein Geburtsjahr',
+      'A jelszó a kutya neve',
+      'Lozinka je ime mog psa',
+      'Mật khẩu là tên con chó',
+      'รหัสผ่านคือชื่อหมาของฉัน',
+      '口令是我的狗的名字',
     ]) {
       expect(said(sentence, sentence), sentence).toBe('(private)');
     }
@@ -159,6 +196,12 @@ describe('a sentence that an AI points at', () => {
       expect(said(hidden, hidden)).toBe('(hidden_signs)');
       expect(withoutUnseen(hidden)).toBe('Always use euros please');
     }
+    for (const sign of ['\u3164', '\u034f', '\u0007', '\u0000', '\ufe01\ufe02\ufe03', '\u200c\u200d\u200c\u200d']) {
+      expect(said(`Always use euros${sign} please`, `Always use euros${sign} please`), JSON.stringify(sign)).toBe('(hidden_signs)');
+    }
+    expect(withoutUnseen('One\r\n\ttwo')).toBe('One\r\n\ttwo');
+    const heart = 'Always greet us with ❤\ufe0f\u200d🔥 please';
+    expect(said(heart, heart)).toBe(heart);
     const family = 'Always greet us with 👨\u200d👩\u200d👧 please';
     expect(said(family, family)).toBe(family);
     expect(withoutUnseen('می\u200cخواهم \u200fعبرית')).toBe('می\u200cخواهم \u200fعبرית');
@@ -216,6 +259,9 @@ describe('the suggestion', () => {
     ['I liked how Grok did it, short sentences.', null],
     ['Study in the evenings is best for me.', null],
     ['@claude @grok always keep it short.', null],
+    ['Grok, Claude, always keep it short.', null],
+    ['Grok, Claude and the others: always keep it short.', null],
+    ['Grok, unlike Claude you should always keep it short.', 'grok'],
     // Nobody of that name is there.
     ['Antigravity, always keep it short.', null],
   ])('is only for one AI when the sentence begins with it: %s', (text, agent) => {
