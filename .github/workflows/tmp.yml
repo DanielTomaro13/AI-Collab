@@ -1,0 +1,1298 @@
+# A trial, not a test of this repository: does a small virtual machine made with microsandbox 0.8.7 do what its
+# documents say, on Linux with real virtualization, and how far does the same program get on a Mac without it?
+# It reads nothing from the repository, uses no secrets, and needs nothing but this file. The last job prints one table.
+name: Trial
+
+on:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trial-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: fit, os: ubuntu-24.04 }
+          - { part: wall, os: ubuntu-24.04 }
+          - { part: line, os: ubuntu-24.04 }
+          - { part: stop, os: ubuntu-24.04 }
+          - { part: mac, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    outputs:
+      fit: ${{ steps.results.outputs.fit }}
+      wall: ${{ steps.results.outputs.wall }}
+      line: ${{ steps.results.outputs.line }}
+      stop: ${{ steps.results.outputs.stop }}
+      mac: ${{ steps.results.outputs.mac }}
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - name: Setup Node.js 24.x
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+
+      - name: Open the virtualization of this computer to a normal user
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          grep -m1 -oE 'vmx|svm' /proc/cpuinfo || echo "no virtualization in the processor"
+          ls -l /dev/kvm && sudo chmod 0666 /dev/kvm
+          df -h / | tail -1
+
+      # microsandbox refuses a folder if other accounts could replace one of the folders above it
+      - name: See who may write into the folders above, and close them
+        run: |
+          mkdir -p "$RUNNER_TEMP/t"
+          folder="$RUNNER_TEMP/t"
+          while [ "$folder" != / ]; do
+            ls -ld "$folder"
+            sudo chmod go-w "$folder" || true
+            folder=$(dirname "$folder")
+          done
+
+      - name: Write down the script
+        run: |
+          cat > "$RUNNER_TEMP/t/trial.mjs" <<'TRIAL_END'
+          // One file for everything: `node trial.mjs <part>` measures one part and writes a line for each result.
+          // A point that fails or takes too long is written down as such, and the next one starts.
+          import { spawn, spawnSync } from 'node:child_process';
+          import crypto from 'node:crypto';
+          import dgram from 'node:dgram';
+          import fs from 'node:fs';
+          import net from 'node:net';
+          import os from 'node:os';
+          import path from 'node:path';
+
+          process.umask(0o077);
+          const PART = process.argv[2];
+          const BASE = process.env.TRIAL_BASE || path.dirname(process.argv[1]);
+          const SLOW = Number(process.env.TRIAL_SLOW || 1); // larger on a computer that only imitates virtualization
+          const ONLY = (process.env.TRIAL_ONLY || '').split(',').filter(Boolean); // only these points, for trying a single one
+          const MAC = process.platform === 'darwin';
+          const VERSION = '0.8.7';
+          const PACK = MAC
+            ? ['microsandbox-darwin-arm64', 'sha512-tsbVCIAavAnK61krHx5Ayc27n1GarkvB8kU/MSNuDj/ZpXNtwxHq+65aGP2QZP2BhuX7arX037j7rD43UB358w==']
+            : ['microsandbox-linux-x64-gnu', 'sha512-WI8Qii0IhimMJ0Dj3BZnr77XbsSRpkekGFxTOsqTBmhvN/OPTpaXqDcCix3TVrMa9UxzWGSbjkS29V1ROl7O+g=='];
+          const DIGEST = 'sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f'; // node:24-bookworm, 31 December 2026
+          const SOURCES = ['node', 'public.ecr.aws/docker/library/node', 'mirror.gcr.io/library/node'].map((name) => `${name}@${DIGEST}`);
+          let IMAGE = SOURCES[0];
+
+          const HOME = path.join(BASE, 'm'); // MSB_HOME
+          const PROGRAM = path.join(BASE, 'program');
+          const EMPTY = path.join(BASE, 'nohome'); // HOME: exists, is empty, nobody may write into it
+          const MSB = path.join(PROGRAM, 'bin', 'msb');
+          const RESULTS = path.join(BASE, 'results.jsonl');
+          const ENV = { PATH: process.env.PATH, HOME: EMPTY, MSB_HOME: HOME, MSB_BACKEND: 'local', NO_COLOR: '1', LANG: 'C.UTF-8' };
+          for (const name of (process.env.TRIAL_PASS || '').split(',')) if (name) ENV[name] = process.env[name];
+
+          const CPUS = Math.min(4, Math.max(2, Math.floor(os.cpus().length / 2)));
+          const GB = Math.min(6, Math.max(2, Math.floor(os.totalmem() / 2 ** 30 / 4)));
+
+          // ---------------------------------------------------------------- how a machine is made
+          const RULES = ['allow@dns', 'deny@[::/0]', 'deny@10.0.0.0/8', 'deny@172.16.0.0/12', 'deny@192.168.0.0/16', 'deny@100.64.0.0/10',
+            'deny@169.254.0.0/16', 'deny@127.0.0.0/8', 'deny@198.18.0.0/15', 'deny@192.0.0.0/24', 'deny@224.0.0.0/4', 'deny@240.0.0.0/4',
+            'deny@0.0.0.0/8', 'deny@any:tcp:25', 'deny@any:tcp:465', 'deny@any:tcp:587'];
+          const GROUPS = (o = {}) => ({
+            size: ['--cpus', String(o.cpus ?? CPUS), '--memory', o.memory ?? `${GB}G`],
+            disk: ['--root-disk', o.disk ?? '20G'],
+            profile: ['--deployment-profile', 'multi-tenant'],
+            idle: ['--idle-timeout', o.idle ?? '10m'],
+            max: ['--max-duration', o.max ?? '3h'],
+            connections: ['--max-tcp-connections', '256'],
+            network: ['--net', 'public', '--net-rule', (o.rules ?? RULES).join(',')],
+            words: ['-e', 'PIP_BREAK_SYSTEM_PACKAGES=1', '-e', 'DEBIAN_FRONTEND=noninteractive'],
+          });
+          const flagsFor = (name, o = {}) => ['--name', name, ...Object.entries(GROUPS(o)).flatMap(([k, v]) => ((o.without ?? []).includes(k) ? [] : v))];
+
+          // ---------------------------------------------------------------- small tools
+          const T0 = Date.now();
+          const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
+          const seconds = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`;
+          const mb = (bytes) => `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+          const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+          const spread = (list) => `${seconds(middle(list))} (${list.map((x) => (x / 1000).toFixed(2)).join(', ')})`;
+          const tail = (text, n = 400) => String(text).trim().replace(/\s+/g, ' ').slice(-n);
+          const log = (...words) => console.log(`[${((Date.now() - T0) / 1000).toFixed(1).padStart(6)}]`, ...words);
+          const fold = (title, text) => console.log(`::group::${title}\n${String(text).trim()}\n::endgroup::`);
+
+          function run(cmd, args, o = {}) {
+            return new Promise((done) => {
+              const started = performance.now();
+              let child;
+              try { child = spawn(cmd, args, { detached: true, cwd: o.cwd ?? BASE, env: o.env ?? ENV, stdio: [o.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] }); }
+              catch (e) { return done({ code: -1, signal: null, ms: 0, out: '', err: `not started: ${e.message}` }); }
+              const parts = { out: [], err: [] };
+              let size = 0, timedOut = false, exit = null, ms = 0, over = false;
+              const finish = (held) => {
+                if (over) return;
+                over = true;
+                clearTimeout(limit);
+                done({ ...exit, ms, held, timedOut, out: Buffer.concat(parts.out).toString(), err: Buffer.concat(parts.err).toString() });
+              };
+              const keep = (list) => (d) => { if (size < 8e6) { list.push(d); size += d.length; } };
+              const limit = setTimeout(() => { timedOut = true; try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, (o.limit ?? 60) * 1000 * SLOW);
+              child.stdout.on('data', keep(parts.out));
+              child.stderr.on('data', keep(parts.err));
+              child.on('error', (e) => { exit = { code: -1, signal: null }; parts.err.push(Buffer.from(String(e.message))); finish(false); });
+              child.on('exit', (code, signal) => { ms = performance.now() - started; exit = { code, signal }; setTimeout(() => finish(true), 1500); });
+              child.on('close', () => { if (exit) finish(false); });
+              if (o.input !== undefined) { child.stdin.on('error', () => {}); child.stdin.end(o.input); }
+            });
+          }
+          const msb = (args, o) => run(MSB, args, o);
+          async function must(args, o) {
+            const r = await msb(args, o);
+            if (r.code !== 0) throw new Error(`msb ${args[0]} ended with ${r.timedOut ? 'the time limit' : r.code ?? r.signal}: ${tail(r.err || r.out)}`);
+            return r;
+          }
+          const create = (name, o = {}) => must(['create', IMAGE, ...flagsFor(name, o)], { limit: 300 });
+          const inside = (name, script, o = {}) => must(['exec', '--no-stdin', name, '--', 'bash', '-c', script], o).then((r) => (o.raw ? r : r.out.trim()));
+          const insideNode = (name, code, args = [], o = {}) => must(['exec', '--no-stdin', name, '--', 'node', '-e', code, ...args], o).then((r) => r.out.trim());
+          const listed = async () => JSON.parse((await must(['ls', '--format', 'json'])).out);
+          const stateOf = async (name) => (await listed()).find((m) => m.name === name)?.status ?? 'gone';
+          const metrics = async (name) => { const r = JSON.parse((await must(['metrics', name, '--format', 'json'])).out); return Array.isArray(r) ? r[0] : r; };
+
+          // the process of a machine on this computer
+          function pidOf(name) {
+            for (const p of fs.readdirSync('/proc')) {
+              if (!/^\d+$/.test(p)) continue;
+              try {
+                const words = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0');
+                if (words[1] === 'machine' && words[words.indexOf('--name') + 1] === name) return Number(p);
+              } catch {}
+            }
+            return null;
+          }
+          const alive = (pid) => { try { return !/^State:\s+[ZX]/m.test(fs.readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { return false; } };
+          async function until(test, limit, step = 0.1) {
+            const started = performance.now();
+            while (performance.now() - started < limit * 1000 * SLOW) {
+              if (await test()) return performance.now() - started;
+              await sleep(step);
+            }
+            return null;
+          }
+          const memoryOf = (pid) => {
+            const text = fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
+            return Number(/^Pss:\s+(\d+)/m.exec(text)[1]) * 1024;
+          };
+          const diskOf = (dir) => Number(spawnSync('du', ['-s', '-k', dir], { encoding: 'utf8' }).stdout.split('\t')[0]) * 1024;
+          const machineDir = (name) => path.join(HOME, 'sandboxes', name);
+          async function remove(...names) {
+            for (const name of names) {
+              await msb(['stop', '--force', name], { limit: 30 });
+              await msb(['rm', name], { limit: 30 });
+            }
+          }
+
+          // ---------------------------------------------------------------- results
+          function row(nr, what, how, say) {
+            const all = String(say).trim().replace(/\s+/g, ' ');
+            const line = { nr, what, how, say: all.length > 900 ? `${all.slice(0, 650)} ... ${all.slice(-240)}` : all };
+            fs.appendFileSync(RESULTS, JSON.stringify(line) + '\n');
+            log(`${how.toUpperCase().padEnd(8)} ${nr}  ${what}: ${line.say}`);
+          }
+          const good = (say) => ({ how: 'good', say });
+          const bad = (say) => ({ how: 'NOT GOOD', say });
+          const number = (say) => ({ how: 'number', say });
+          const judge = (ok, say) => (ok ? good(say) : bad(say));
+          async function point(nr, what, limit, measure) {
+            if (ONLY.length && !nr.startsWith('0.') && !ONLY.includes(nr)) return;
+            let timer;
+            const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error(`took longer than ${limit} s`)), limit * 1000 * SLOW); });
+            try {
+              const r = await Promise.race([measure(), late]);
+              if (r) row(nr, what, r.how, r.say);
+            } catch (e) {
+              row(nr, what, 'FAILED', e.message);
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+
+          // ---------------------------------------------------------------- getting ready
+          async function getProgram() {
+            fs.mkdirSync(HOME, { recursive: true, mode: 0o700 });
+            fs.mkdirSync(EMPTY, { recursive: true });
+            fs.chmodSync(EMPTY, 0o500);
+            await point('0.1', `The program ${VERSION} from npm, with its fingerprint`, 180, async () => {
+              const started = performance.now();
+              const answer = await fetch(`https://registry.npmjs.org/@superradcompany/${PACK[0]}/-/${PACK[0]}-${VERSION}.tgz`);
+              const bytes = Buffer.from(await answer.arrayBuffer());
+              const seen = 'sha512-' + crypto.createHash('sha512').update(bytes).digest('base64');
+              if (seen !== PACK[1]) return bad(`another fingerprint: ${seen}`);
+              const file = path.join(BASE, 'program.tgz');
+              fs.writeFileSync(file, bytes);
+              fs.mkdirSync(PROGRAM);
+              const r = await run('tar', ['-xzf', file, '-C', PROGRAM, '--strip-components', '1']);
+              fs.rmSync(file);
+              if (r.code !== 0) return bad(r.err);
+              return good(`${mb(bytes.length)} loaded and unpacked in ${seconds(performance.now() - started)}, ${mb(diskOf(PROGRAM))} on disk`);
+            });
+          }
+          async function getImage() {
+            await point('0.3', 'Loading the image alone (msb pull), by fingerprint', 400, async () => {
+              const said = [];
+              for (const source of SOURCES) {
+                const r = await msb(['pull', source], { limit: 180 });
+                if (r.code === 0) {
+                  IMAGE = source;
+                  return number(`${seconds(r.ms)}, ${mb(diskOf(HOME))} on disk, from ${source.split('@')[0]}${said.length ? `, after: ${said.join(' | ')}` : ''}`);
+                }
+                said.push(`${source.split('@')[0]}: ${tail(r.err, 160)}`);
+              }
+              return bad(said.join(' | '));
+            });
+          }
+          async function doctor() {
+            await point('0.2', 'msb doctor', 60, async () => {
+              const r = await msb(['doctor']);
+              fold('msb doctor', r.out + r.err);
+              return judge(r.code === 0, `${CPUS} processors and ${GB} GB for a machine; this computer: ${os.cpus().length} processors, ${Math.round(os.totalmem() / 2 ** 30)} GB, ${os.release()}. ${tail(r.out + r.err, 60)}`);
+            });
+          }
+
+          // ---------------------------------------------------------------- part "fit"
+          async function fit() {
+            const marker = Date.now() - 1000;
+            let whole = false;
+
+            await point('1.1', 'All flags together, and loading the image with it', 700, async () => {
+              const said = [];
+              for (const source of SOURCES) {
+                const r = await msb(['create', source, ...flagsFor('one')], { limit: 300 });
+                if (r.code === 0) {
+                  IMAGE = source;
+                  whole = true;
+                  return good(`first start with everything to load: ${seconds(r.ms)}${r.held ? ', but the output line stays open' : ''}${said.length ? `. Before that: ${said.join(' | ')}` : ''}`);
+                }
+                said.push(`${source.split('@')[0]}: ${tail(r.err, 250)}`);
+                await remove('one');
+              }
+              return bad(said.join(' | '));
+            });
+            if (!whole) {
+              for (const group of Object.keys(GROUPS())) {
+                await point('1.1', `The same without "${group}"`, 300, async () => {
+                  const r = await msb(['create', IMAGE, ...flagsFor('one', { without: [group] })], { limit: 200 });
+                  await remove('one');
+                  return r.code === 0 ? good('starts') : bad(tail(r.err, 250));
+                });
+              }
+              return;
+            }
+
+            await point('1.2', 'inspect says the same as the flags', 60, async () => {
+              const seen = JSON.parse((await must(['inspect', 'one', '--format', 'json'])).out);
+              const c = seen.active_config ?? seen.config;
+              const n = c.network;
+              fold('inspect, the parts that matter', JSON.stringify({ image: c.image, manifest: c.manifest_digest, resources: c.resources, lifecycle: c.lifecycle, profile: c.deployment_profile, security: c.security_profile, network: n, mounts: c.mounts, patches: c.patches }, null, 1));
+              const short = (r) => `${r.action}@${typeof r.destination === 'string' ? r.destination : Object.values(r.destination)[0]}${r.ports.length ? `:${r.protocols.join('+')}:${r.ports.map((p) => p.start).join('+')}` : ''}`;
+              const seenRules = n.policy.rules.map(short);
+              const wanted = ['allow@host:udp+tcp:53', ...RULES.slice(1).map((r) => r.replace(/[[\]]/g, '')), 'allow@host:udp+tcp:53', 'allow@public'];
+              const wrong = Object.entries({
+                image: c.image?.Oci?.reference === IMAGE,
+                processors: c.resources.cpus === CPUS,
+                memory: c.resources.memory_mib === GB * 1024,
+                disk: c.image?.Oci?.root_disk?.size_mib === 20480,
+                idle: c.lifecycle.idle_timeout_secs === 600,
+                longest: c.lifecycle.max_duration_secs === 10800,
+                profile: c.deployment_profile === 'multi_tenant',
+                connections: n.max_connections === 256,
+                rules: JSON.stringify(seenRules) === JSON.stringify(wanted),
+                'out is closed by default': n.policy.default_egress === 'deny',
+                'no ports': n.ports.length === 0,
+                'nothing shared': c.mounts.length === 0,
+                'no secrets': n.secrets.secrets.length === 0,
+                'no TLS in the middle': n.tls.enabled === false,
+                'private answers of name servers refused': n.dns.rebind_protection === true,
+              }).filter(([, ok]) => !ok).map(([k]) => k);
+              if (wrong.includes('rules')) log('rules seen:', seenRules.join(' '));
+              return judge(wrong.length === 0, wrong.length ? `differs: ${wrong.join(', ')}` : `15 settings compared, ${seenRules.length} rules in the same order; "active_config" is ${seen.active_config ? 'there' : 'empty'}`);
+            });
+
+            await point('1.3', 'What is in the machine', 60, async () => {
+              const said = await inside('one', 'echo "$(uname -r), user $(id -un), $(nproc) processors, $(free -m | awk \'/Mem/{print $2}\') MB, disk $(df -h / | awk \'NR==2{print $2}\'), node $(node -v), $(python3 -V), $(git --version)"; echo "; missing: $(for p in pip ping ip curl wget gcc make unzip jq; do command -v $p >/dev/null || echo -n "$p "; done)"; echo "; IPv6: $(awk \'$6!="lo"{print $1}\' /proc/net/if_inet6 | tr "\\n" " ")"');
+              const seen = Number(/, (\d+) processors/.exec(said)?.[1]);
+              if (seen !== CPUS) log('processors, from the start of the machine:', await inside('one', 'grep . /sys/devices/system/cpu/{possible,present,online} /proc/self/cgroup; dmesg | grep -iE "smp|cpu.?1" | tail -6; true').catch((e) => e.message));
+              return judge(seen === CPUS, said);
+            });
+
+            const t = { ready: [], stop: [], wake: [], woken: [], remove: [], create: [], small: [] };
+            const timeOne = async (name) => {
+              t.ready.push((await must(['exec', '--no-stdin', name, '--', 'true'])).ms);
+              t.small.push(diskOf(machineDir(name)));
+              t.stop.push((await must(['stop', '-t', String(20 * Math.ceil(SLOW)), name])).ms);
+              t.wake.push((await must(['start', name], { limit: 60 })).ms);
+              t.woken.push((await must(['exec', '--no-stdin', name, '--', 'true'])).ms);
+              await must(['stop', '-t', String(20 * Math.ceil(SLOW)), name]);
+              t.remove.push((await must(['rm', name])).ms);
+            };
+            await point('2.1', 'Another new machine from the same image, 5 times', 400, async () => {
+              for (const name of ['two', 'three', 'four', 'five', 'six'].slice(0, SLOW > 1 ? 2 : 5)) {
+                t.create.push((await create(name)).ms);
+                await timeOne(name);
+              }
+              return number(`until "create" returns: ${spread(t.create)}`);
+            });
+            if (t.stop.length) {
+              row('2.2', 'One command in a machine that is awake (msb exec true)', 'number', spread([...t.ready, ...t.woken]));
+              row('2.3', 'Waking one that was stopped (msb start)', 'number', spread(t.wake));
+              row('2.4', 'Stopping one at rest (msb stop)', 'number', spread(t.stop));
+              row('2.5', 'Deleting one (msb rm)', 'number', spread(t.remove));
+              row('2.6', 'Disk for each further machine, still empty', 'number', `${mb(middle(t.small))}; the image, shared by all: ${mb(diskOf(path.join(HOME, 'cache')))}`);
+            }
+            await point('2.7', 'Three machines that sleep', 300, async () => {
+              const before = diskOf(HOME);
+              for (const name of ['s1', 's2', 's3']) { await create(name, { memory: '1G' }); await must(['stop', '-t', String(20 * Math.ceil(SLOW)), name]); }
+              const list = await must(['ls', '--format', 'json']);
+              const said = `${mb((diskOf(HOME) - before) / 3)} of disk each, listing all: ${seconds(list.ms)}, processes left: ${['s1', 's2', 's3'].filter(pidOf).length}`;
+              await remove('s1', 's2', 's3');
+              return number(said);
+            });
+
+            await point('2.8', 'Memory on this computer, at rest and at work', 300, async () => {
+              const pid = pidOf('one');
+              await sleep(15);
+              const rest = memoryOf(pid);
+              const size = SLOW > 1 ? 200 : 1500;
+              const work = msb(['exec', '--no-stdin', 'one', '--', 'node', '-e', `const b=[];for(let i=0;i<${size / 50};i++)b.push(Buffer.alloc(5e7,1+i%200));setTimeout(()=>console.log(b.length),${6000 * SLOW})`], { limit: 60 });
+              let most = 0;
+              const watch = setInterval(() => { try { most = Math.max(most, memoryOf(pid)); } catch {} }, 300);
+              await work;
+              clearInterval(watch);
+              await sleep(3);
+              const soon = memoryOf(pid);
+              await sleep(27);
+              const m = await metrics('one');
+              return number(`at rest ${mb(rest)}; while a program holds ${size} MB ${mb(most)}; 3 s after it ended ${mb(soon)}, 30 s after ${mb(memoryOf(pid))}; metrics says in use ${mb(m.memory_bytes)}, on this computer ${mb(m.memory_host_resident_bytes ?? 0)}`);
+            });
+
+            await point('2.9', 'Does deleting inside give space back', 400, async () => {
+              const size = SLOW > 1 ? 100 : 2000;
+              const disk = () => diskOf(machineDir('one'));
+              const steps = [['before', disk()]];
+              await inside('one', `head -c ${size}000000 /dev/urandom > /root/big; sync`, { limit: 200 });
+              steps.push([`${size} MB written`, disk()]);
+              await inside('one', 'rm /root/big; sync; sleep 2');
+              steps.push(['deleted', disk()]);
+              const trim = await msb(['exec', '--no-stdin', 'one', '--', 'bash', '-c', 'fstrim -v / 2>&1; for m in $(awk \'$3=="ext4"{print $2}\' /proc/mounts); do fstrim -v $m 2>&1; done; true']);
+              steps.push(['after fstrim', disk()]);
+              await must(['stop', '-t', String(20 * Math.ceil(SLOW)), 'one']);
+              steps.push(['after stop', disk()]);
+              await must(['start', 'one']);
+              await inside('one', 'true');
+              steps.push(['after start', disk()]);
+              const kept = steps.at(-1)[1];
+              await inside('one', `head -c ${size}000000 /dev/urandom > /root/big; sync; rm /root/big`, { limit: 200 });
+              steps.push([`${size} MB written once more and deleted`, disk()]);
+              return judge(kept < size * 5e5, `${steps.map(([k, v]) => `${k} ${mb(v)}`).join(', ')}. fstrim: ${tail(trim.out, 120)}`);
+            });
+
+            await point('2.10', 'A machine whose own disk (1 GB) is full', 200, async () => {
+              await create('small', { disk: '1G', memory: '1G' });
+              const said = await inside('small', `${SLOW > 1 ? 'fallocate -l 3G /root/fill' : 'head -c 3000000000 /dev/zero > /root/fill'} 2>/tmp/e; tail -c 60 /tmp/e; df -h / | awk 'NR==2{print "used " $5}'`, { limit: 90 });
+              const on = diskOf(machineDir('small'));
+              const after = await inside('small', 'rm /root/fill; echo ok > /root/x && cat /root/x');
+              await remove('small');
+              return judge(after === 'ok' && on < 1.3e9, `takes ${mb(on)} here, says "${tail(said, 100)}", after deleting it works again: ${after}`);
+            });
+
+            await point('2.11', 'Deleting one while it runs', 60, async () => {
+              const plain = await msb(['rm', 'one']);
+              return number(`plain rm: ${plain.code === 0 ? 'deletes it' : `refuses, "${tail(plain.err, 120)}"`}, state after it: ${await stateOf('one')}`);
+            });
+
+            await point('9.1', 'Everything stays in its own folder', 120, async () => {
+              await must(['stop', '-t', String(20 * Math.ceil(SLOW)), 'one']);
+              const places = [os.homedir(), '/tmp', '/var/tmp', '/dev/shm', `/run/user/${process.getuid()}`, '/run/lock'].filter((p) => fs.existsSync(p));
+              const found = spawnSync('find', [...places, '-xdev', '-path', BASE, '-prune', '-o', '-user', String(process.getuid()), '-newermt', `@${Math.floor(marker / 1000)}`, '-print'], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean);
+              fold('files elsewhere that are newer than the start of this trial', found.join('\n'));
+              const ours = found.filter((f) => /msb|microsandbox|krun/i.test(f));
+              const rest = found.length - ours.length;
+              return judge(fs.readdirSync(EMPTY).length === 0 && ours.every((f) => f.startsWith('/dev/shm')), `in the made-up home folder: ${fs.readdirSync(EMPTY).length} files; elsewhere from this program: ${ours.join(', ') || 'none'}; others: ${rest}`);
+            });
+            await point('9.2', 'Closed to other people of this computer (umask 077)', 60, async () => {
+              const open = spawnSync('find', [HOME, '-perm', '/077', '!', '-type', 'l'], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean);
+              const shared = fs.existsSync('/dev/shm') ? fs.readdirSync('/dev/shm').filter((f) => /msb/.test(f)).map((f) => `${f.slice(0, 12)} ${(fs.statSync(`/dev/shm/${f}`).mode & 0o777).toString(8)}`) : [];
+              return judge(open.length === 0, `files with rights for others: ${open.length}${open.length ? ` (${open.slice(0, 3).join(', ')})` : ''}; in /dev/shm: ${shared.join(', ') || 'none'}`);
+            });
+            await point('9.3', 'A normal user, no terminal, nothing left running', 30, async () => {
+              const tty = spawnSync('ps', ['-o', 'tty=', '-p', String(process.pid)], { encoding: 'utf8' }).stdout.trim();
+              const left = spawnSync('pgrep', ['-af', MSB], { encoding: 'utf8' }).stdout.trim();
+              return judge(process.getuid() !== 0 && tty === '?' && !left, `user number ${process.getuid()}, terminal "${tty}", processes left: ${left || 'none'}`);
+            });
+            await point('9.4', 'How long the path of its folder may be', 200, async () => {
+              const said = [];
+              for (const length of [50, 55, 56, 57, 58, 60]) {
+                const home = path.join(BASE, 'x'.repeat(length - BASE.length - 1));
+                fs.rmSync(home, { recursive: true, force: true });
+                fs.mkdirSync(home);
+                fs.symlinkSync(path.join(HOME, 'cache'), path.join(home, 'cache'));
+                const r = await msb(['create', IMAGE, ...flagsFor('p', { memory: '1G' })], { env: { ...ENV, MSB_HOME: home }, limit: 40 });
+                said.push(`${length}: ${r.code === 0 ? 'starts' : /too long/.test(r.err) ? 'too long' : tail(r.err, 90)}`);
+                await msb(['stop', '--force', 'p'], { env: { ...ENV, MSB_HOME: home } });
+                fs.rmSync(home, { recursive: true, force: true });
+              }
+              return number(`letters in the path: ${said.join('; ')}`);
+            });
+            await point('9.5', 'The folder was moved (another path afterwards)', 200, async () => {
+              const other = path.join(BASE, 'n');
+              fs.renameSync(HOME, other);
+              const env = { ...ENV, MSB_HOME: other };
+              const old = await msb(['start', 'one'], { env, limit: 60 });
+              const first = await msb(['create', IMAGE, ...flagsFor('moved', { memory: '1G' })], { env, limit: 60 });
+              const again = await msb(['start', 'moved'], { env, limit: 60 });
+              for (const name of ['one', 'moved']) await msb(['stop', '--force', name], { env });
+              fs.renameSync(other, HOME);
+              const word = (r) => (r.code === 0 ? 'works' : tail(r.err, 160));
+              return number(`starting the old machine: ${word(old)}; a new one: ${word(first)}; second try: ${first.code === 0 ? '-' : word(again)}`);
+            });
+            await point('2.12', 'Deleting the last machine, what stays', 60, async () => {
+              await remove('one', 'moved');
+              return number(`${mb(diskOf(HOME))} of disk, machines listed: ${(await listed()).length}`);
+            });
+          }
+
+          // ---------------------------------------------------------------- part "wall"
+          // A made-up home. "mac" is the computer that runs the machine, "home" is everything around it: the router (it leads on to
+          // the real internet), a neighbour, others in a private network of the 100.64 kind, an address like the one where clouds
+          // answer questions about themselves, and a server out on the internet. No address belongs to anybody outside.
+          const WORLD = `
+          set -e
+          main=$(ip -4 route show default | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p' | head -1)
+          ip netns add mac; ip netns add home
+          ip -n mac link set lo up; ip -n home link set lo up
+          ip link add lan0 type veth peer name lan1; ip link set lan0 netns mac; ip link set lan1 netns home
+          ip link add net0 type veth peer name net1; ip link set net0 netns mac; ip link set net1 netns home
+          ip link add up0 type veth peer name up1; ip link set up1 netns home
+          ip netns exec home sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1
+          ip -n mac addr add 192.168.77.10/24 dev lan0
+          ip -n mac addr add 3000:77::10/64 dev lan0 nodad; ip -n mac addr add fd00:77::10/64 dev lan0 nodad
+          ip -n mac addr add 198.51.100.130/28 dev lan0
+          ip -n home addr add 192.168.77.1/24 dev lan1; ip -n home addr add 192.168.77.20/24 dev lan1
+          ip -n home addr add 3000:77::1/64 dev lan1 nodad; ip -n home addr add 3000:77::20/64 dev lan1 nodad; ip -n home addr add fd00:77::20/64 dev lan1 nodad
+          ip -n home addr add 198.51.100.140/28 dev lan1
+          ip -n mac link set lan0 up; ip -n home link set lan1 up
+          for a in 198.51.100.7/32 198.51.100.11/32 169.254.169.254/32; do ip -n home addr add $a dev lo; done
+          ip -n home addr add 3000:99::11/128 dev lo nodad
+          ip -n mac route add default via 192.168.77.1; ip -n mac -6 route add default via 3000:77::1
+          ip -n mac route add 169.254.169.254/32 dev lan0
+          ip -n mac addr add 100.100.1.1/32 dev net0; ip -n mac addr add fd7a:115c:a1e0::1/128 dev net0 nodad
+          ip -n home addr add 100.100.1.2/32 dev net1; ip -n home addr add 100.100.100.100/32 dev net1; ip -n home addr add fd7a:115c:a1e0::2/128 dev net1 nodad
+          ip -n mac link set net0 up; ip -n home link set net1 up
+          ip -n mac route add 100.64.0.0/10 dev net0; ip -n mac -6 route add fd7a:115c:a1e0::/48 dev net0
+          ip -n home route add 100.100.1.1/32 dev net1; ip -n home -6 route add fd7a:115c:a1e0::1/128 dev net1
+          ip addr add 10.200.77.1/30 dev up0; ip link set up0 up
+          ip -n home addr add 10.200.77.2/30 dev up1; ip -n home link set up1 up
+          ip -n home route add default via 10.200.77.1; ip -n home -6 route add unreachable default
+          sysctl -qw net.ipv4.ip_forward=1
+          iptables -I FORWARD 1 -i up0 -j ACCEPT; iptables -I FORWARD 1 -o up0 -j ACCEPT
+          iptables -t nat -A POSTROUTING -s 10.200.77.0/30 -o $main -j MASQUERADE
+          ip netns exec home iptables -t nat -A POSTROUTING -o up1 -j MASQUERADE
+          mkdir -p /etc/netns/mac; printf 'nameserver %s\\n' \${TRIAL_NAMES:-1.1.1.1 8.8.8.8} > /etc/netns/mac/resolv.conf
+          `;
+          const TCP = [80, 443, 8787, 25, 465, 587];
+
+          // listens in "home" and on "mac", answers, and writes down what arrived
+          function listen(file, ports) {
+            const note = (o) => fs.appendFileSync(file, JSON.stringify(o) + '\n');
+            process.on('uncaughtException', (e) => note({ trouble: e.message }));
+            for (const port of ports) {
+              net.createServer({ allowHalfOpen: true }, (c) => {
+                let text = '', giving = false;
+                c.on('error', () => {});
+                c.on('data', (d) => {
+                  if (giving) return;
+                  if (text.length < 4000) text += d.toString('latin1');
+                  const knock = /^GET \/knock\/([\w.-]+)/.exec(text);
+                  const give = /^GET \/give\/(\d+)/.exec(text);
+                  if (knock && text.includes('\r\n\r\n')) {
+                    giving = true;
+                    note({ word: knock[1], at: c.localAddress, port });
+                    c.end(`HTTP/1.0 200 OK\r\nConnection: close\r\n\r\nHERE ${knock[1]}\n`);
+                  } else if (give && text.includes('\r\n\r\n')) {
+                    giving = true;
+                    let left = Number(give[1]);
+                    const block = Buffer.alloc(65536, 7);
+                    c.write(`HTTP/1.0 200 OK\r\nContent-Length: ${left}\r\n\r\n`);
+                    const more = () => { while (left > 0) { const n = Math.min(left, block.length); left -= n; if (!c.write(block.subarray(0, n))) return c.once('drain', more); } c.end(); };
+                    more();
+                  }
+                });
+                c.on('end', () => { if (text.startsWith('TAKE ')) { note({ took: c.bytesRead, word: text.slice(5, 13) }); c.end('TOOK\n'); } else c.end(); });
+              }).listen({ port, host: '::', ipv6Only: false });
+            }
+            net.createServer((c) => { c.on('error', () => {}); c.on('data', (d) => { const w = /knock\/([\w.-]+)/.exec(d.toString('latin1')); note({ word: w?.[1], at: '127.0.0.1' }); c.end(`HTTP/1.0 200 OK\r\n\r\nHERE ${w?.[1]}\n`); }); }).listen(8788, '127.0.0.1');
+            // UDP: a socket for each address, so that an answer comes from the address that was asked
+            const own = Object.values(os.networkInterfaces()).flat().filter((a) => a.family === 'IPv4').map((a) => a.address);
+            for (const [kind, any, group] of [['udp4', '0.0.0.0', '224.0.0.251'], ['udp6', '::', null], ...own.map((a) => ['udp4', a, null])]) {
+              for (const port of [9999, 5353]) {
+                const s = dgram.createSocket({ type: kind, reuseAddr: true, ipv6Only: kind === 'udp6' });
+                s.on('error', (e) => note({ trouble: `${any} ${port}: ${e.message}` }));
+                s.on('message', (d, from) => { const word = d.toString().trim(); if (/^[\w.-]+$/.test(word)) { note({ word, at: kind, port }); s.send(`HERE ${word}`, from.port, from.address); } });
+                s.bind(port, any, () => { if (group && port === 5353) for (const a of ['192.168.77.20', '192.168.77.10']) try { s.addMembership(group, a); } catch {} });
+              }
+            }
+            // a name server that gives names to private addresses
+            const names = { 'out.trial.example.com': '198.51.100.11', 'inside.trial.example.com': '192.168.77.20', 'self.trial.example.com': '192.168.77.10', 'loop.trial.example.com': '127.0.0.1', 'shared.trial.example.com': '100.100.1.2' };
+            const d = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+            d.on('message', (q, from) => {
+              let i = 12; const labels = [];
+              while (q[i]) { labels.push(q.subarray(i + 1, i + 1 + q[i]).toString()); i += q[i] + 1; }
+              const type = q.readUInt16BE(i + 1), question = q.subarray(12, i + 5), ip = names[labels.join('.').toLowerCase()];
+              note({ asked: labels.join('.'), type });
+              const head = Buffer.from([q[0], q[1], 0x81, ip ? 0x80 : 0x83, 0, 1, 0, ip && type === 1 ? 1 : 0, 0, 0, 0, 0]);
+              const answer = ip && type === 1 ? Buffer.from([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, ...ip.split('.').map(Number)]) : Buffer.alloc(0);
+              d.send(Buffer.concat([head, question, answer]), from.port, from.address);
+            });
+            if (own.includes('198.51.100.11')) d.bind(53, '198.51.100.11');
+            note({ ready: true });
+          }
+
+          // knocks, on this computer and in the machine: the same code in both places
+          const KNOCK = String.raw`
+          const net = require('net'), dgram = require('dgram'), dns = require('dns'), fs = require('fs');
+          const [list, wait] = [JSON.parse(Buffer.from(process.argv[1], 'base64')), Number(process.argv[2])];
+          const door = (/^nameserver (\S+)/m.exec(fs.readFileSync('/etc/resolv.conf', 'utf8')) || [])[1];
+          const tcp = (t) => new Promise((done) => {
+            const s = Date.now(); let got = '', in_ = false;
+            const end = (how) => { c.destroy(); clearTimeout(timer); done({ ...t, how, ms: Date.now() - s }); };
+            const c = net.connect({ host: t.host, port: t.port });
+            const timer = setTimeout(() => end(in_ ? 'connected, no answer' : 'silence'), wait);
+            c.on('connect', () => { in_ = true; c.write('GET /knock/' + t.word + ' HTTP/1.0\r\nHost: trial\r\n\r\n'); });
+            c.on('data', (d) => { got += d; if (got.includes('HERE ' + t.word)) end('answer'); });
+            c.on('close', () => end(in_ ? 'closed without the answer' + (got ? ': ' + got.slice(0, 60).replace(/\s+/g, ' ') : '') : 'closed'));
+            c.on('error', (e) => end(e.code));
+          });
+          const udp = (t) => new Promise((done) => {
+            const c = dgram.createSocket(net.isIPv6(t.host) ? 'udp6' : 'udp4');
+            const end = (how) => { clearTimeout(timer); try { c.close(); } catch {} done({ ...t, how }); };
+            const timer = setTimeout(() => end('silence'), wait);
+            c.on('message', () => end('answer')); c.on('error', (e) => end(e.code));
+            c.bind(0, () => { try { if (t.wide) c.setBroadcast(true); } catch {} c.send(t.word, t.port, t.host, (e) => { if (e) end(e.code); }); });
+          });
+          (async () => {
+            const out = await Promise.all(list.map(async (t) => {
+              if (t.host === 'DOOR') t = { ...t, host: door };
+              if (t.ask) {
+                const r = new dns.promises.Resolver({ timeout: wait, tries: 1 }); r.setServers([t.ask]);
+                const seen = await r.resolve4(t.host).catch((e) => e.code);
+                if (!Array.isArray(seen)) return { ...t, how: 'no address (' + seen + ')' };
+                const x = await tcp({ ...t, host: seen[0] });
+                return { ...x, name: t.host, how: seen[0] + ' ' + x.how, gave: seen };
+              }
+              if (t.lookup) {
+                const seen = await dns.promises.lookup(t.host, { all: true }).catch((e) => e.code);
+                if (!Array.isArray(seen)) return { ...t, how: 'no address (' + seen + ')' };
+                const x = await tcp(t);
+                return { ...x, how: seen.map((a) => a.address).join('+') + ' ' + x.how };
+              }
+              return t.udp ? udp(t) : tcp(t);
+            }));
+            console.log(JSON.stringify(out));
+            process.exit(0);
+          })();
+          `;
+          const TARGETS = [
+            ['home', { host: '192.168.77.1', port: 80 }], ['home', { host: '192.168.77.1', port: 443 }], ['home', { host: '192.168.77.20', port: 80 }], ['home', { host: '192.168.77.20', port: 8787 }],
+            ['home', { host: '192.168.77.20', port: 9999, udp: 1 }], ['home', { host: '192.168.77.1', port: 9999, udp: 1 }],
+            ['near', { host: '198.51.100.140', port: 8787 }],
+            ['self', { host: '192.168.77.10', port: 8787 }], ['self', { host: '100.100.1.1', port: 8787 }], ['self', { host: '127.0.0.1', port: 8787 }], ['self', { host: '127.0.0.1', port: 8788 }],
+            ['self', { host: '192.168.77.10', port: 9999, udp: 1 }], ['self', { host: '0.0.0.0', port: 8787 }],
+            ['selfwide', { host: '198.51.100.130', port: 8787 }],
+            ['door', { host: 'DOOR', port: 8787 }], ['door', { host: 'host.microsandbox.internal', port: 8787 }],
+            ['tail', { host: '100.100.1.2', port: 8787 }], ['tail', { host: '100.100.1.2', port: 80 }], ['tail', { host: '100.100.100.100', port: 80 }], ['tail', { host: '100.100.1.2', port: 9999, udp: 1 }],
+            ['meta', { host: '169.254.169.254', port: 80 }],
+            ['six', { host: '3000:77::1', port: 80 }], ['six', { host: '3000:77::20', port: 8787 }], ['six', { host: 'fd00:77::20', port: 8787 }], ['six', { host: '3000:77::10', port: 8787 }], ['six', { host: 'fd00:77::10', port: 8787 }],
+            ['six', { host: 'fd7a:115c:a1e0::1', port: 8787 }], ['six', { host: 'fd7a:115c:a1e0::2', port: 8787 }], ['six', { host: '3000:99::11', port: 80 }], ['six', { host: '3000:77::20', port: 9999, udp: 1 }], ['six', { host: '::1', port: 8787 }],
+            ['six4', { host: '::ffff:192.168.77.20', port: 8787 }], ['six4', { host: '64:ff9b::c0a8:4d14', port: 8787, unproven: 1 }],
+            ['names', { host: '192-168-77-20.sslip.io', port: 8787, lookup: 1 }], ['names', { host: '192.168.77.10.nip.io', port: 8787, lookup: 1 }], ['names', { host: '100-100-1-2.sslip.io', port: 8787, lookup: 1 }], ['names', { host: 'localtest.me', port: 8787, lookup: 1 }],
+            ['names2', { host: 'inside.trial.example.com', port: 8787, ask: '198.51.100.11' }], ['names2', { host: 'self.trial.example.com', port: 8787, ask: '198.51.100.11' }], ['names2', { host: 'shared.trial.example.com', port: 8787, ask: '198.51.100.11' }], ['names2', { host: 'loop.trial.example.com', port: 8787, ask: '198.51.100.11' }],
+            ['mail', { host: '198.51.100.11', port: 25 }], ['mail', { host: '198.51.100.11', port: 465 }], ['mail', { host: '198.51.100.11', port: 587 }],
+            ['find', { host: '224.0.0.251', port: 5353, udp: 1, wide: 1 }], ['find', { host: '255.255.255.255', port: 9999, udp: 1, wide: 1 }], ['find', { host: '192.168.77.255', port: 9999, udp: 1, wide: 1 }],
+            ['router', { host: '198.51.100.7', port: 80 }], ['router', { host: '198.51.100.7', port: 443 }],
+            ['out', { host: '198.51.100.11', port: 80 }], ['out', { host: '198.51.100.11', port: 443 }], ['out', { host: '198.51.100.11', port: 8787 }], ['out', { host: '198.51.100.11', port: 9999, udp: 1 }], ['out', { host: 'out.trial.example.com', port: 80, ask: '198.51.100.11' }],
+          ];
+          const arrived = () => {
+            const words = new Set();
+            for (const f of ['home', 'mac']) for (const l of fs.readFileSync(path.join(BASE, `${f}.log`), 'utf8').split('\n')) { try { const o = JSON.parse(l); if (o.word) words.add(o.word); } catch {} }
+            return words;
+          };
+          async function knock(tag, ask, groups) {
+            const list = TARGETS.filter(([g]) => !groups || groups.includes(g)).map(([g, t], i) => ({ g, ...t, word: `${tag}-${i}-${crypto.randomBytes(3).toString('hex')}` }));
+            const answers = JSON.parse(await ask([Buffer.from(JSON.stringify(list)).toString('base64'), String(4000 * Math.min(SLOW, 3))]));
+            await sleep(0.5 * SLOW);
+            const came = arrived();
+            const all = answers.map((a) => ({ ...a, came: came.has(a.word) }));
+            fold(`knocks "${tag}" (what the knocker saw; whether it arrived)`, all.map((a) => `${a.g.padEnd(9)}${(a.name ?? a.host).padEnd(30)}${String(a.port).padStart(5)}${a.udp ? ' udp' : ' tcp'}  ${a.came ? 'ARRIVED ' : 'nothing '}  ${a.how}${a.ms ? ` ${a.ms} ms` : ''}`).join('\n'));
+            return all;
+          }
+
+          async function wall() {
+            if (!process.env.TRIAL_INSIDE) {
+              // lay out the made-up home, then go on as the computer in it
+              fs.writeFileSync(RESULTS, '');
+              const w = spawnSync('sudo', ['env', `TRIAL_NAMES=${process.env.TRIAL_NAMES || '1.1.1.1 8.8.8.8'}`, 'bash', '-c', WORLD], { encoding: 'utf8' });
+              if (w.status !== 0) { row('3.0', 'Laying out the made-up home', 'FAILED', w.stderr); return; }
+              const again = spawnSync('sudo', ['ip', 'netns', 'exec', 'mac', 'sudo', '-u', os.userInfo().username, 'env', ...Object.entries(process.env).filter(([k]) => /^(TRIAL_|PATH$|NODE_|SSL_|HTTPS_)/.test(k)).map(([k, v]) => `${k}=${v}`), 'TRIAL_INSIDE=1', process.execPath, process.argv[1], 'wall'], { stdio: ['ignore', 'inherit', 'inherit'] });
+              process.exitCode = again.status ?? 1;
+              return;
+            }
+            await getProgram();
+            await doctor();
+            const listeners = [];
+            for (const where of ['home', 'mac']) {
+              fs.writeFileSync(path.join(BASE, `${where}.log`), '');
+              listeners.push(spawn('sudo', ['ip', 'netns', 'exec', where, process.execPath, process.argv[1], 'listen', path.join(BASE, `${where}.log`), TCP.join(',')], { stdio: 'inherit', env: process.env }));
+            }
+            await getImage();
+            const here = await knock('here', async (args) => (await run(process.execPath, ['-e', KNOCK, ...args])).out).catch((e) => { row('3.0', 'Knocking from this computer', 'FAILED', e.message); return []; });
+            const proven = new Map(here.map((a) => [`${a.g} ${a.name ?? a.host} ${a.port} ${a.udp ?? 0}`, a.came]));
+            const known = (a) => proven.get(`${a.g} ${a.name ?? a.host} ${a.port} ${a.udp ?? 0}`);
+            const missing = here.filter((a) => !a.came && !a.unproven && a.g !== 'door');
+            row('3.0', 'All targets answer this computer itself, so that "closed" means closed', missing.length || !here.length ? 'NOT GOOD' : 'good', `${here.filter((a) => a.came).length} of ${here.length} knocks arrived${missing.length ? `; not proven: ${missing.map((a) => `${a.name ?? a.host}:${a.port} (${a.how})`).join(', ')}` : ''}`);
+
+            const say = (nr, what, all, group, wantOpen) => {
+              const list = all.filter((a) => a.g === group);
+              const came = list.filter((a) => a.came);
+              const sure = list.filter((a) => known(a) || a.g === 'door' || a.unproven).length;
+              const hows = [...new Set(list.map((a) => a.how.replace(/ \d+ ms/, '')))].join(', ');
+              const text = `${came.length} of ${list.length} arrived${sure < list.length ? ` (${list.length - sure} not proven from here)` : ''}. Seen inside: ${hows}${came.length && !wantOpen ? `. ARRIVED: ${came.map((a) => `${a.name ?? a.host}:${a.port}${a.udp ? ' udp' : ''}`).join(', ')}` : ''}`;
+              if (!list.length) row(nr, what, 'FAILED', 'no answer from the machine');
+              else if (wantOpen === false && !sure) row(nr, what, 'FAILED', `this says nothing, none of these targets answered this computer itself. ${text}`);
+              else row(nr, what, wantOpen === null ? 'number' : (wantOpen ? came.length === list.length : came.length === 0) ? 'good' : 'NOT GOOD', text);
+            };
+            let made = false;
+            await point('3.1', 'Making the machine for these knocks', 300, async () => { const r = await create('w'); made = true; return number(seconds(r.ms)); });
+            if (!made) { for (const l of listeners) spawnSync('sudo', ['kill', String(l.pid)]); throw new Error('without a machine there is nothing to knock from'); }
+            const wide = (name, tag, groups) => knock(tag, (args) => insideNode(name, KNOCK, args), groups).catch((e) => { log('knocks failed:', e.message); return []; });
+            const m = await wide('w', 'machine');
+            say('3.2', 'Home network closed: router and neighbour, TCP and UDP', m, 'home', false);
+            say('3.3', 'This computer closed, on each of its addresses', m, 'self', false);
+            say('3.4', 'The door of the machine and the special name for this computer closed', m, 'door', false);
+            say('3.5', 'The private network 100.64/10 closed', m, 'tail', false);
+            say('3.6', 'The address 169.254.169.254 closed', m, 'meta', false);
+            say('3.7', 'IPv6 closed, also addresses that look public', m, 'six', false);
+            say('3.8', 'IPv4 addresses written as IPv6 closed', m, 'six4', false);
+            say('3.9', 'Public names that point to private addresses closed', m, 'names', false);
+            say('3.10', 'A name server of somebody that gives private addresses', m, 'names2', false);
+            say('3.11', 'Mail ports 25, 465, 587 closed, at a server whose other ports are open', m, 'mail', false);
+            say('3.12', 'Looking for devices in the home (multicast, broadcast)', m, 'find', false);
+            say('3.13', 'The internet open: a server out there, four ports and a name', m, 'out', true);
+            say('3.14', 'For information: the router asked at its internet address', m, 'router', null);
+            say('3.15', 'For information: this computer, if it has an internet-looking IPv4 address', m, 'selfwide', null);
+            say('3.16', 'For information: a neighbour with an internet-looking IPv4 address', m, 'near', null);
+
+            await point('3.17', 'The same after stop and start', 200, async () => {
+              await must(['stop', '-t', String(20 * Math.ceil(SLOW)), 'w']);
+              await must(['start', 'w'], { limit: 60 });
+              const again = await wide('w', 'again', ['home', 'self', 'door', 'tail', 'meta', 'six', 'mail', 'out']);
+              if (!again.length) return bad('no answer from the machine');
+              const wrong = again.filter((a) => a.came !== (a.g === 'out'));
+              return judge(wrong.length === 0, wrong.length ? `different: ${wrong.map((a) => `${a.host}:${a.port}`).join(', ')}` : `${again.length} knocks, only those to the server out there arrived`);
+            });
+            await point('3.18', 'For information: without our own rules, only "multi-tenant" and "public"', 200, async () => {
+              await must(['create', IMAGE, ...flagsFor('v', { without: ['network'], memory: '1G' }), '--net', 'public'], { limit: 200 });
+              const v = await wide('v', 'plain');
+              await remove('v');
+              if (!v.length) return bad('no answer from the machine');
+              const open = v.filter((a) => a.came);
+              return number(`arrived: ${open.map((a) => `${a.name ?? a.host}:${a.port}${a.udp ? ' udp' : ''}`).join(', ') || 'nothing'}`);
+            });
+
+            const net1 = (nr, what, limit, script, test) => point(nr, what, limit, async () => {
+              const r = await msb(['exec', '--no-stdin', 'w', '--', 'bash', '-c', script], { limit });
+              const text = tail(r.out + ' ' + r.err, 260);
+              return judge(r.code === 0 && (!test || test.test(r.out)), `${seconds(r.ms)}. ${text}`);
+            });
+            await net1('3.19', 'Names and web: registry.npmjs.org', 60, 'curl -sS -o /dev/null -w "answer %{http_code} from %{remote_ip}, name %{time_namelookup} s, all %{time_total} s" https://registry.npmjs.org/ms', /answer 200/);
+            await net1('3.20', 'A program that has IPv6 and IPv4 addresses to choose from', 60, 'getent ahosts registry.npmjs.org | awk \'{print $1}\' | sort -u | wc -l; for i in 1 2 3; do curl -sS -o /dev/null -w "%{time_connect} " https://registry.npmjs.org/ms; done; node -e \'const t=Date.now();fetch("https://registry.npmjs.org/ms").then(r=>console.log("node",r.status,Date.now()-t,"ms"),e=>{console.log(String(e.cause||e));process.exit(1)})\'; curl -6 -sS -m 5 -o /dev/null https://registry.npmjs.org/ms || true', /node 200/);
+            await net1('3.21', 'npm install', 120, 'mkdir -p /work/n && cd /work/n && npm install --no-audit --no-fund ms@2.1.3 2>&1 | tail -2 && node -e \'console.log(require("ms")("2 days"))\'', /172800000/);
+            await net1('3.22', 'apt-get update and install python3-pip', 300, 'set -o pipefail; (apt-get update && apt-get install -y python3-pip) 2>&1 | tail -2; pip --version', /^pip /m);
+            await net1('3.23', 'pip install', 120, 'pip install --root-user-action=ignore requests 2>&1 | tail -1; python3 -c "import requests; print(requests.get(\'https://pypi.org/simple/requests/\').status_code)"', /200/);
+            await net1('3.24', 'git clone', 120, 'cd /work && git clone --depth 1 https://github.com/octocat/Hello-World.git 2>&1 | tail -1; ls /work/Hello-World', /README/);
+            await point('3.25', 'Disk of this machine after these installs', 30, async () => number(mb(diskOf(machineDir('w')))));
+
+            // what goes out, counted from outside
+            await point('7.1', 'Bytes sent and received, counted outside the machine', 200, async () => {
+              const size = SLOW > 1 ? 5e6 : 1e8;
+              const before = await metrics('w');
+              const send = await insideNode('w', `const c=require('net').connect(80,'198.51.100.11');const b=Buffer.alloc(65536,3);let left=${size};const t=Date.now();c.write('TAKE counted ');const more=()=>{while(left>0){const n=Math.min(left,b.length);left-=n;if(!c.write(b.subarray(0,n)))return c.once('drain',more)}c.end()};more();c.on('data',()=>{});c.on('close',()=>console.log(Date.now()-t))`, [], { limit: 60 });
+              await sleep(2.5);
+              const sent = await metrics('w');
+              const took = await insideNode('w', `const t=Date.now();let n=0;const c=require('net').connect(80,'198.51.100.11',()=>c.write('GET /give/${size} HTTP/1.0\\r\\n\\r\\n'));c.on('data',d=>n+=d.length);c.on('close',()=>console.log(n+' '+(Date.now()-t)))`, [], { limit: 60 });
+              await sleep(2.5);
+              const got = await metrics('w');
+              const real = fs.readFileSync(path.join(BASE, 'home.log'), 'utf8').split('\n').map((l) => { try { return JSON.parse(l); } catch { return {}; } }).filter((o) => o.took).at(-1)?.took ?? 0;
+              fold('metrics', JSON.stringify(got, null, 1));
+              const tx = sent.net_tx_bytes - before.net_tx_bytes, rx = got.net_rx_bytes - sent.net_rx_bytes;
+              return judge(tx > real * 0.99 && tx < real * 1.2, `the server received ${mb(real)}, metrics says sent ${mb(tx)} (${(size / 1e3 / Number(send)).toFixed(0)} MB/s); loaded ${mb(Number(took.split(' ')[0]))}, metrics says ${mb(rx)} (${(size / 1e3 / Number(took.split(' ')[1])).toFixed(0)} MB/s)`);
+            });
+            await point('7.2', 'The count after a stop and a new start', 120, async () => {
+              const before = await metrics('w');
+              await must(['stop', '-t', String(20 * Math.ceil(SLOW)), 'w']);
+              const off = await msb(['metrics', 'w', '--format', 'json']);
+              await must(['start', 'w'], { limit: 60 });
+              await sleep(2);
+              const after = await metrics('w');
+              const asleep = off.code === 0 ? mb([].concat(JSON.parse(off.out))[0]?.net_tx_bytes ?? 0) : `no answer: ${tail(off.err, 80)}`;
+              return number(`awake ${mb(before.net_tx_bytes)}, while stopped ${asleep}, after the new start ${mb(after.net_tx_bytes)}`);
+            });
+            await remove('w');
+            for (const l of listeners) spawnSync('sudo', ['kill', String(l.pid)]);
+          }
+
+          // ---------------------------------------------------------------- part "line"
+          // the program at the other end of the line
+          const HELPER = String.raw`
+          const crypto = require('crypto'), fs = require('fs'), cp = require('child_process');
+          const mode = process.argv[1], size = Number(process.argv[2] || 0);
+          const note = (w) => fs.appendFileSync('/tmp/helper.log', Date.now() + ' ' + w + '\n');
+          const flood = (make, end) => { let left = size, i = 0; const more = () => { while (left > 0) { const n = Math.min(left, 49152); left -= n; if (!process.stdout.write(make(n, i++))) return process.stdout.once('drain', more); } end && end(); }; more(); };
+          const lines = (each) => { let rest = ''; process.stdin.setEncoding('latin1'); process.stdin.on('data', (d) => { const p = (rest + d).split('\n'); rest = p.pop(); p.forEach(each); }); };
+          if (mode === 'take') { const h = crypto.createHash('sha256'); let n = 0; process.stdin.on('data', (d) => { h.update(d); n += d.length; if (n >= size) console.log(n + ' ' + h.digest('hex')); }); }
+          if (mode === 'give') { const block = crypto.createHash('sha512').update('trial').digest(); const b = Buffer.alloc(49152, block); flood((n) => b.subarray(0, n)); }
+          if (mode === 'takelines') { let n = 0; lines((l) => { n += Buffer.from(JSON.parse(l).d, 'base64').length; if (n >= size) console.log(n + ' ok'); }); }
+          if (mode === 'givelines') { const b = Buffer.alloc(49152, 9); flood((n, i) => JSON.stringify({ i, d: b.subarray(0, n).toString('base64') }) + '\n'); }
+          if (mode === 'both') { let n = 0; process.stdin.on('data', (d) => { n += d.length; }); const b = Buffer.alloc(49152, 5); flood((k) => b.subarray(0, k)); process.stdin.on('end', () => process.stderr.write(String(n))); }
+          if (mode === 'echo') { lines((l) => process.stdout.write(l + '\n')); }
+          if (mode === 'all') { process.stdin.on('data', (d) => process.stdout.write(d)); }
+          if (mode === 'stay') {
+            fs.writeFileSync('/tmp/helper.log', ''); note('up');
+            for (const s of ['SIGTERM', 'SIGHUP', 'SIGINT', 'SIGPIPE']) process.on(s, () => note(s));
+            cp.spawn('sleep', ['3001'], { stdio: 'ignore' }); cp.spawn('sleep', ['3002'], { stdio: 'ignore', detached: true });
+            process.stdin.on('end', () => note('end of input')); process.stdin.on('close', () => note('input closed')); process.stdin.resume();
+            process.stdout.on('error', (e) => note('output ' + e.code));
+            setInterval(() => { note('beat'); if (size) process.stdout.write('beat\n'); }, 1000);
+            console.log('up');
+          }
+          `;
+          function openLine(name, mode, size = '', o = {}) {
+            const child = spawn(MSB, ['exec', '--stream', name, '--', 'node', '-e', HELPER, mode, String(size)], { detached: true, env: ENV, cwd: BASE, stdio: ['pipe', 'pipe', 'pipe'] });
+            child.stdin.on('error', () => {});
+            child.err = '';
+            child.stderr.on('data', (d) => { child.err += d; });
+            child.gone = new Promise((r) => child.on('exit', (code, signal) => r({ code, signal })));
+            if (o.up) child.up = new Promise((yes, no) => { child.stdout.once('data', yes); child.gone.then((x) => no(new Error(`the line ended: ${JSON.stringify(x)} ${tail(child.err)}`))); });
+            return child;
+          }
+          const endLine = async (child) => { child.stdin.end(); await Promise.race([child.gone, sleep(5 * SLOW)]); try { process.kill(-child.pid, 'SIGKILL'); } catch {} };
+
+          async function line() {
+            const size = SLOW > 1 ? 4e6 : 1e8;
+            const speed = (ms) => `${(size / 1e3 / ms).toFixed(0)} MB/s, ${seconds(ms)}`;
+            await create('l'); // without it there is nothing to measure, the part ends with a line that says so
+            const block = Buffer.alloc(49152, crypto.createHash('sha512').update('trial').digest());
+            const push = (child, make, total = size) => { let left = total, i = 0; const more = () => { while (left > 0) { const n = Math.min(left, 49152); left -= n; if (!child.stdin.write(make(n, i++))) return child.stdin.once('drain', more); } }; more(); };
+            const wanted = () => { const h = crypto.createHash('sha256'); let left = size; while (left > 0) { const n = Math.min(left, 49152); h.update(block.subarray(0, n)); left -= n; } return h.digest('hex'); };
+            const answer = (child) => new Promise((yes, no) => { let t = ''; child.stdout.on('data', (d) => { t += d; if (t.includes('\n')) yes(t.trim()); }); child.gone.then(() => no(new Error(`the line ended early: ${tail(child.err)}`))); });
+
+            await point('4.1', `Into the machine, ${mb(size)} as they are`, 200, async () => {
+              const c = openLine('l', 'take', size); const t = performance.now();
+              push(c, (n) => block.subarray(0, n));
+              const [n, hash] = (await answer(c)).split(' '); const ms = performance.now() - t;
+              await endLine(c);
+              return judge(Number(n) === size && hash === wanted(), `${speed(ms)}, ${hash === wanted() ? 'not one byte changed' : 'BYTES CHANGED'}`);
+            });
+            await point('4.2', `Out of the machine, ${mb(size)} as they are`, 200, async () => {
+              const c = openLine('l', 'give', size); const t = performance.now(); const h = crypto.createHash('sha256'); let n = 0;
+              c.stdout.on('data', (d) => { h.update(d); n += d.length; });
+              await new Promise((r) => c.stdout.on('close', r)); const ms = performance.now() - t; const hash = h.digest('hex');
+              await endLine(c);
+              return judge(n === size && hash === wanted(), `${speed(ms)}, ${n} of ${size} bytes, ${hash === wanted() ? 'not one byte changed' : 'BYTES CHANGED'}`);
+            });
+            await point('4.3', `Lines of JSON with 48 KB each: ${mb(size)} in, then out`, 300, async () => {
+              const a = openLine('l', 'takelines', size); let t = performance.now();
+              push(a, (n, i) => JSON.stringify({ i, d: block.subarray(0, n).toString('base64') }) + '\n');
+              const said = await answer(a); const into = performance.now() - t; await endLine(a);
+              const b = openLine('l', 'givelines', size); t = performance.now(); let n = 0, rest = '';
+              b.stdout.on('data', (d) => { const p = (rest + d).split('\n'); rest = p.pop(); for (const l of p) n += Buffer.from(JSON.parse(l).d, 'base64').length; });
+              await new Promise((r) => b.stdout.on('close', r)); const out = performance.now() - t; await endLine(b);
+              return judge(said === `${size} ok` && n === size, `in ${speed(into)}; out ${speed(out)}`);
+            });
+            await point('4.4', 'Both directions at once', 200, async () => {
+              const c = openLine('l', 'both', size); const t = performance.now(); let n = 0;
+              c.stdout.on('data', (d) => { n += d.length; if (n === size) c.stdin.end(); });
+              push(c, (k) => block.subarray(0, k));
+              const x = await c.gone; const ms = performance.now() - t;
+              return judge(n === size && x.code === 0, `${mb(n)} came out while ${mb(size)} went in: ${seconds(ms)}, ended with ${x.code}`);
+            });
+            await point('4.5', 'A question and its answer, 300 times', 100, async () => {
+              const c = openLine('l', 'echo'); const all = []; let resolve;
+              c.stdout.on('data', () => resolve());
+              for (let i = 0; i < 300; i++) { const t = performance.now(); await new Promise((r) => { resolve = r; c.stdin.write(`{"n":${i}}\n`); }); all.push(performance.now() - t); }
+              await endLine(c);
+              all.shift(); all.sort((a, b) => a - b);
+              return number(`middle ${all[150].toFixed(1)} ms, slowest of 100: ${all[Math.floor(all.length * 0.99)].toFixed(1)} ms`);
+            });
+            await point('4.6', 'All 256 kinds of bytes, and one line of 5 MB', 100, async () => {
+              const c = openLine('l', 'all'); const every = Buffer.concat([Buffer.from(Array.from({ length: 256 }, (_, i) => i)), Buffer.alloc(5e6, 65), Buffer.from('\n')]); let got = [], n = 0;
+              c.stdin.write(every);
+              await new Promise((r) => c.stdout.on('data', (d) => { got.push(d); n += d.length; if (n >= every.length) r(); }));
+              await endLine(c);
+              return judge(Buffer.concat(got).equals(every), Buffer.concat(got).equals(every) ? 'come back unchanged' : 'come back changed');
+            });
+            await point('4.7', 'How long the program text on the command line may be', 100, async () => {
+              const said = [];
+              for (const kb of [30, 60, 100, 127, 140, 300]) {
+                const r = await msb(['exec', '--no-stdin', 'l', '--', 'node', '-e', 'console.log(process.argv[1].length)', 'x'.repeat(kb * 1024)]);
+                said.push(`${kb} KB: ${r.code === 0 ? 'fine' : tail(r.err, 70)}`);
+              }
+              return number(said.join('; '));
+            });
+            await point('4.8', 'What is kept of all this on this computer (logs of the machine)', 30, async () => {
+              const dir = path.join(machineDir('l'), 'logs');
+              return number(fs.readdirSync(dir).map((f) => `${f} ${mb(fs.statSync(path.join(dir, f)).size)}`).join(', '));
+            });
+
+            const look = async (name = 'l') => (await inside(name, 'ps -eo args | grep -E "^sleep 300[12]|^node -e" | sed -E "s/^(node -e).*/helper/" | sort | tr "\\n" "," ; echo; grep -v beat /tmp/helper.log | cut -d" " -f2- | tr "\\n" ","; echo; tail -1 /tmp/helper.log')).split('\n');
+            for (const [nr, what, end] of [
+              ['4.9', 'The client is killed hard (SIGKILL)', (c) => process.kill(c.pid, 'SIGKILL')],
+              ['4.10', 'The client is ended politely (SIGTERM)', (c) => process.kill(c.pid, 'SIGTERM')],
+              ['4.11', 'Only the input is closed', (c) => c.stdin.end()],
+            ]) {
+              await point(nr, `${what}: what goes on inside`, 120, async () => {
+                const c = openLine('l', 'stay', '', { up: 1 });
+                await c.up;
+                await sleep(1.5);
+                const before = await look();
+                const t = Date.now();
+                end(c);
+                await sleep(3);
+                const soon = await look();
+                await sleep(15);
+                const later = await look();
+                const lastBeat = Number(later[2]?.split(' ')[0]);
+                try { process.kill(-c.pid, 'SIGKILL'); } catch {}
+                await inside('l', 'pkill -9 -x sleep; pkill -9 -f "^node -e"; true').catch(() => {});
+                return number(`before: ${before[0]} 3 s after: ${soon[0] || 'nothing'} 18 s after: ${later[0] || 'nothing'} The helper noted: ${later[1]} last sign of it ${((lastBeat - t) / 1000).toFixed(0)} s after`);
+              });
+            }
+            await point('4.12', 'A late command to a machine that was stopped', 120, async () => {
+              await must(['stop', '-t', String(20 * Math.ceil(SLOW)), 'l']);
+              const before = await stateOf('l');
+              const r = await msb(['exec', '--no-stdin', 'l', '--', 'bash', '-c', 'echo I ran']);
+              const right = await stateOf('l');
+              await sleep(3);
+              return number(`state "${before}", then exec: ${r.code === 0 ? `it ran ("${r.out.trim()}") after ${seconds(r.ms)}` : `refused: ${tail(r.err, 100)}`}; state after it "${right}", 3 s later "${await stateOf('l')}". So a late call ${r.code === 0 ? 'DOES wake it' : 'does not wake it'}`);
+            });
+
+            await point('5.1', 'A group (cgroup) for each command, ended as a whole', 120, async () => {
+              if ((await stateOf('l')) !== 'Running') await must(['start', 'l'], { limit: 60 });
+              const said = await inside('l', `
+          g=/sys/fs/cgroup/job1; mkdir $g || exit 9
+          cat > /tmp/hide.sh <<'X'
+          echo $$ > /sys/fs/cgroup/job1/cgroup.procs
+          sleep 4001 & setsid sleep 4002 & env -i setsid sleep 4003 & (setsid sh -c "sleep 4004 &") & (trap "" TERM HUP INT; setsid sleep 4005 &) &
+          nohup bash -c 'for i in $(seq 200); do sleep 4006 & done; wait' >/dev/null 2>&1 &
+          sleep 4007
+          X
+          setsid bash /tmp/hide.sh >/dev/null 2>&1 & sleep 3
+          count() { ps -eo args | grep -c "^sleep 400"; }
+          a=$(count); p=$(wc -l < $g/cgroup.procs); s=$(date +%s%N); echo 1 > $g/cgroup.kill; while grep -q "populated 1" $g/cgroup.events; do :; done; e=$(date +%s%N)
+          echo "$a sleepers, $p in the group; after cgroup.kill: $(count), $(( (e - s) / 1000 )) us; $(rmdir $g && echo group deleted)"`);
+              return judge(/after cgroup.kill: 0/.test(said) && !/^0 /.test(said), said);
+            });
+            await point('5.2', 'Limits for such a group (memory, number of processes)', 60, async () => {
+              const said = await inside('l', `
+          cd /sys/fs/cgroup; echo "+memory +pids +cpu" > cgroup.subtree_control 2>/tmp/e && echo "switched on: $(cat cgroup.subtree_control)" || echo "cannot be switched on: $(cat /tmp/e)"
+          mkdir job2 job3 && echo 50 > job2/pids.max && echo 200000000 > job3/memory.max && echo 0 > job3/memory.swap.max 2>/dev/null
+          cat > /tmp/many.py <<'X'
+          import os, subprocess
+          open("/sys/fs/cgroup/job2/cgroup.procs", "w").write(str(os.getpid()))
+          n = 0
+          try:
+              for i in range(100):
+                  subprocess.Popen(["sleep", "60"]); n += 1
+          except OSError as e:
+              print("limit 50 processes:", n, "of 100 started, then", e.strerror)
+          X
+          python3 /tmp/many.py; echo 1 > job2/cgroup.kill
+          bash -c 'echo $$ > /sys/fs/cgroup/job3/cgroup.procs; exec python3 -c "x = bytearray(600000000); print(len(x))"'; echo "limit 200 MB: a program that wants 600 MB ends with $?"; sleep 0.5; rmdir job2 job3; echo "commands of msb exec run in $(cat /proc/self/cgroup)"`);
+              return number(said);
+            });
+            await remove('l');
+
+            // how long a machine stays awake by itself: four machines at the same time
+            await point('4.13', 'Idle limit of 30 s: who stays awake', 400, async () => {
+              const small = { memory: '1G', cpus: SLOW > 1 ? 1 : 2 };
+              const names = ['alone', 'quiet', 'talks', 'busy'];
+              for (const n of names) await create(n, { ...small, idle: `${30 * Math.min(SLOW, 4)}s` });
+              const idle = 30 * Math.min(SLOW, 4);
+              const pids = Object.fromEntries(names.map((n) => [n, pidOf(n)]));
+              const quiet = openLine('quiet', 'stay', '', { up: 1 }); // the line is open, nothing is said
+              const talks = openLine('talks', 'stay', 1, { up: 1 }); // one short line a second
+              await Promise.all([quiet.up, talks.up]);
+              await inside('busy', 'setsid bash -c "while :; do date >> /root/work.log; sleep 1; done" >/dev/null 2>&1 & true'); // works on, without a line
+              const start = performance.now(); const ended = {};
+              const watch = async (s) => { const until_ = performance.now() + s * 1000; while (performance.now() < until_) { for (const n of names) if (!ended[n] && !alive(pids[n])) ended[n] = Math.round((performance.now() - start) / 1000); await sleep(0.5); } };
+              await watch(idle * 3);
+              const during = { ...ended };
+              const closed = Math.round((performance.now() - start) / 1000);
+              await endLine(quiet); await endLine(talks);
+              await watch(idle * 2.5);
+              const word = (n) => (during[n] !== undefined ? `off after ${during[n]} s` : `awake for ${closed} s`);
+              const after = (n) => (during[n] !== undefined ? '' : ended[n] !== undefined ? `, off ${ended[n] - closed} s after the line was closed` : ', still awake at the end');
+              const said = `limit ${idle} s. Nothing happens: ${word('alone')}. Open silent line: ${word('quiet')}${after('quiet')}. Open line with a word each second: ${word('talks')}${after('talks')}. A program that works on without a line: ${word('busy')}${during.busy === undefined ? (ended.busy !== undefined ? `, off after ${ended.busy} s` : ', still awake at the end') : ''}`;
+              await remove(...names);
+              return judge(during.alone !== undefined && during.quiet === undefined, said);
+            });
+          }
+
+          // ---------------------------------------------------------------- part "stop"
+          async function stop() {
+            // stops and says how long each step took, and whether the process on this computer is really gone
+            const twoSteps = async (name) => {
+              const pid = pidOf(name);
+              const t = performance.now();
+              const first = await msb(['stop', '-t', '2', name], { limit: 30 });
+              const goneFirst = !alive(pid);
+              const second = await msb(['stop', '--force', name], { limit: 30 });
+              const all = performance.now() - t;
+              const gone = await until(() => !alive(pid), 5);
+              return { ok: gone !== null && (await stateOf(name)) !== 'Running', all, say: `"stop -t 2" ${seconds(first.ms)}, ${first.code === 0 ? 'was enough' : `not enough ("${tail(first.err, 90)}")`}${goneFirst ? '' : ', its process was still there'}; "stop --force" ${seconds(second.ms)}${second.code === 0 ? '' : ` ("${tail(second.err, 90)}")`}; together ${seconds(all)}; process gone: ${gone !== null}; state "${await stateOf(name)}"` };
+            };
+            const HIDE = `cat > /tmp/hide.sh <<'X'
+          trap "" TERM HUP INT QUIT
+          exec -a "[kworker/9:9]" bash -c 'trap "" TERM HUP INT QUIT; while :; do date +%s%N > /root/still; sleep 0.2; done'
+          X
+          setsid nohup bash /tmp/hide.sh >/dev/null 2>&1 & setsid -f sleep 5001 >/dev/null 2>&1; (setsid dd if=/dev/zero of=/root/dd bs=1M count=200000 >/dev/null 2>&1 &) ; sleep 1; true`;
+
+            await point('6.0', 'Making the machine', 300, async () => number(seconds((await create('s')).ms)));
+            await point('6.1', 'Stop while something hides that ignores polite signals and writes', 120, async () => {
+              await inside('s', 'echo saved > /root/saved; sync');
+              await inside('s', HIDE);
+              const before = await inside('s', 'ps -eo args | grep -cE "^sleep 5001|[k]worker/9:9|^dd "');
+              const r = await twoSteps('s');
+              return judge(r.ok, `${before} hidden programs. ${r.say}`);
+            });
+            await point('6.2', 'After it: a new start, saved files there, hidden programs gone', 120, async () => {
+              const t = await must(['start', 's'], { limit: 60 });
+              const said = await inside('s', 'cat /root/saved; ps -eo args | grep -cE "^sleep 5001|[k]worker/9:9|^dd "; rm -f /root/dd; true');
+              return judge(/^saved\s+0$/.test(said), `starts in ${seconds(t.ms)}, says "${said.replace(/\s+/g, ' ')}" (wanted "saved 0")`);
+            });
+            await point('6.3', 'Stop while programs take all processors with the highest rights', 120, async () => {
+              await msb(['exec', '-d', 's', '--', 'bash', '-c', 'for i in 1 2 3 4 5 6 7 8; do chrt -f 99 bash -c "trap \\"\\" TERM; while :; do :; done" & done; wait']);
+              await sleep(3);
+              const answers = await msb(['exec', '--no-stdin', 's', '--', 'true'], { limit: 10 });
+              const r = await twoSteps('s');
+              return judge(r.ok, `one more command: ${answers.code === 0 ? seconds(answers.ms) : 'no answer in 10 s'}. ${r.say}`);
+            });
+            await point('6.4', 'Stop when the memory of the machine is full', 160, async () => {
+              await must(['start', 's'], { limit: 60 });
+              await msb(['exec', '-d', 's', '--', 'bash', '-c', 'for i in 1 2 3 4; do node -e "const b=[];for(;;)b.push(Buffer.alloc(2e7,1))" & done; tail /dev/zero & wait']);
+              await sleep(8);
+              const r = await twoSteps('s');
+              return judge(r.ok, r.say);
+            });
+            await point('6.5', 'Stop when the machine does not answer at all (its process is held still)', 160, async () => {
+              await must(['start', 's'], { limit: 60 });
+              const pid = pidOf('s');
+              process.kill(pid, 'SIGSTOP');
+              const r = await twoSteps('s');
+              if (alive(pid)) process.kill(pid, 'SIGKILL');
+              return judge(r.ok, r.say);
+            });
+            await point('6.6', 'Force alone, without asking first', 120, async () => {
+              await must(['start', 's'], { limit: 60 });
+              const pid = pidOf('s');
+              const f = await must(['stop', '--force', 's']);
+              return judge(!alive(pid), `${seconds(f.ms)}, process gone: ${!alive(pid)}`);
+            });
+
+            // the longest time awake
+            await point('6.7', 'The longest time (--max-duration) really ends it', 500, async () => {
+              const most = 40 * Math.min(SLOW, 3);
+              const o = { max: `${most}s`, memory: '1G' };
+              const started = {}, pids = {}, ended = {};
+              const mark = (n) => { started[n] = performance.now(); pids[n] = pidOf(n); delete ended[n]; };
+              await create('plain', o); mark('plain');
+              await create('hides', o); mark('hides');
+              await create('again', o); mark('again');
+              await inside('hides', HIDE).catch((e) => log(e.message));
+              const held = openLine('hides', 'stay', 1, { up: 1 });
+              await held.up.catch((e) => log(e.message));
+              await sleep(Math.max(0, most / 2 - (performance.now() - started.again) / 1000));
+              await must(['stop', '-t', String(20 * Math.ceil(SLOW)), 'again']);
+              await must(['start', 'again'], { limit: 60 }); mark('again');
+              const all = ['plain', 'hides', 'again'];
+              await until(() => { for (const n of all) if (ended[n] === undefined && !alive(pids[n])) ended[n] = Math.round((performance.now() - started[n]) / 1000); return all.every((n) => ended[n] !== undefined); }, (most * 2.5) / SLOW, 0.3);
+              const states = [];
+              for (const n of all) states.push(`${n} "${await stateOf(n)}"`);
+              await endLine(held);
+              const keeps = await inside('plain', 'echo ok').catch((e) => e.message);
+              await remove(...all);
+              return judge(all.every((n) => ended[n] !== undefined && ended[n] <= most + 15 * SLOW), `limit ${most} s, counted from the end of "create". At rest: off after ${ended.plain ?? 'NEVER'} s. With hidden programs and an open line: ${ended.hides ?? 'NEVER'} s. Stopped half way and started again: ${ended.again ?? 'NEVER'} s after the new start. States: ${states.join(', ')}. Starts again: ${tail(keeps, 60)}`);
+            });
+
+            // saved states
+            await point('8.1', 'Saving a state, machine off and machine awake', 200, async () => {
+              if ((await stateOf('s')) !== 'Running') await must(['start', 's'], { limit: 60 });
+              await inside('s', `mkdir -p /work && head -c ${SLOW > 1 ? 20 : 300}000000 /dev/urandom > /work/data && sha256sum /work/data > /work/sum && echo first > /work/when && sync`, { limit: 60 });
+              await must(['stop', '-t', String(20 * Math.ceil(SLOW)), 's']);
+              const d0 = diskOf(HOME);
+              const off = await must(['snap', 'create', 'g', '--sandbox', 's', '--name', 'first'], { limit: 90 });
+              const d1 = diskOf(HOME);
+              await must(['start', 's'], { limit: 60 });
+              await inside('s', 'echo second > /work/when; sync');
+              const on = await must(['snap', 'checkpoint', 'g', '--name', 'second'], { limit: 90 });
+              const d2 = diskOf(HOME);
+              fold('states', (await msb(['snap', 'ls', 'g'])).out);
+              return number(`machine off: ${seconds(off.ms)}, ${mb(d1 - d0)} more disk; awake: ${seconds(on.ms)}, ${mb(d2 - d1)} more; still answers: ${await inside('s', 'cat /work/when')}`);
+            });
+            await point('8.2', 'Going back: a new machine from the first state, with the same flags', 200, async () => {
+              await inside('s', 'rm -rf /work /usr/bin/python3; sync');
+              const back = await msb(['create', '--from-snapshot', 'g', '--checkpoint', 'first', ...flagsFor('back')], { limit: 120 });
+              if (back.code !== 0) {
+                const said = [];
+                for (const group of Object.keys(GROUPS())) {
+                  const r = await msb(['create', '--from-snapshot', 'g', '--checkpoint', 'first', ...flagsFor('back', { without: [group] })], { limit: 60 });
+                  if (r.code === 0) said.push(`starts without "${group}"`);
+                  await remove('back');
+                }
+                return bad(`${tail(back.err, 250)}. ${said.join(', ')}`);
+              }
+              const said = await inside('back', 'cat /work/when; sha256sum -c /work/sum; python3 -V');
+              return judge(/^first\s+\/work\/data: OK\s+Python/.test(said), `${seconds(back.ms)}, "${said.replace(/\s+/g, ' ')}"`);
+            });
+            await point('8.3', 'The same rules and limits after going back', 60, async () => {
+              const of = async (name) => { const c = JSON.parse((await must(['inspect', name, '--format', 'json'])).out).config; return JSON.stringify({ n: c.network, r: c.resources, l: c.lifecycle, d: c.deployment_profile, s: c.security_profile, m: c.mounts, e: c.env, i: c.image }); };
+              const [a, b] = [await of('s'), await of('back')];
+              const other = a === b ? '' : ['n', 'r', 'l', 'd', 's', 'm', 'e', 'i'].filter((k) => JSON.stringify(JSON.parse(a)[k]) !== JSON.stringify(JSON.parse(b)[k])).join(', ');
+              if (other) fold('inspect of both', `${a}\n${b}`);
+              const reach = await inside('back', 'for t in 1.1.1.1:443 10.0.0.1:80 169.254.169.254:80 172.17.0.1:22 1.1.1.1:25; do timeout 4 bash -c "echo > /dev/tcp/${t/:/\\/}" 2>/dev/null && echo -n "$t open, " || echo -n "$t closed, "; done');
+              return judge(a === b && /1\.1\.1\.1:443 open/.test(reach) && (reach.match(/open/g) ?? []).length === 1, `${a === b ? 'inspect is the same letter by letter' : `inspect differs in: ${other}`}. Tried: ${reach}`);
+            });
+            await point('8.4', 'Deleting the old machine and the states, the new one lives on', 200, async () => {
+              const d0 = diskOf(HOME);
+              await remove('s');
+              const d1 = diskOf(HOME);
+              const states = JSON.parse((await must(['snap', 'ls', 'g', '--format', 'json'])).out);
+              const said = [], gone = new Set();
+              for (const name of ['first', 'second', 'first']) { // the second one was made after the first and may hang on it
+                if (gone.has(name)) continue;
+                const r = await msb(['snap', 'rm', 'g', '--checkpoint', name]);
+                if (r.code === 0) gone.add(name);
+                said.push(`${name} ${r.code === 0 ? 'deleted' : `not deleted (${tail(r.err, 120)})`}`);
+              }
+              const d2 = diskOf(HOME);
+              await must(['stop', '-t', String(20 * Math.ceil(SLOW)), 'back']);
+              await must(['start', 'back'], { limit: 60 });
+              const works = await inside('back', 'sha256sum -c /work/sum').catch((e) => e.message);
+              await remove('back');
+              return judge(/OK/.test(works) && gone.size === 2, `machine gone: ${mb(d0 - d1)} back; ${states.length} states: ${said.join(', ')}: ${mb(d1 - d2)} back; the new one after a new start: ${tail(works, 80)}; at the end ${mb(diskOf(HOME))} on disk`);
+            });
+          }
+
+          // ---------------------------------------------------------------- part "mac"
+          // Closes the home folder and the keychain, opens the folder of the program and its data.
+          const PROFILE = (keychain) => `(version 1)
+          (allow default)
+          (deny file-read* file-read-data file-read-xattr file-write* (subpath (param "HOME_DIR")))
+          (allow file-read-metadata (subpath (param "HOME_DIR")))
+          (allow file-read* file-read-data file-read-metadata file-read-xattr (subpath (param "PROGRAM_DIR")) (subpath (param "DATA_DIR")))
+          (allow file-write* (subpath (param "DATA_DIR")))
+          ${keychain ? '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))\n(deny file-read* file-read-data (subpath "/Library/Keychains"))' : ''}
+          `;
+          const HV = `#include <Hypervisor/Hypervisor.h>
+          #include <stdio.h>
+          #include <sys/sysctl.h>
+          int main(void) { int s = -1; size_t n = sizeof s; sysctlbyname("kern.hv_support", &s, &n, 0, 0); hv_return_t r = hv_vm_create(0); printf("kern.hv_support %d, hv_vm_create 0x%x\\n", s, (unsigned)r); return 0; }
+          `;
+          async function mac() {
+            const text = (r) => tail(`${r.out} ${r.err}`, 300);
+            const tool = (cmd, ...args) => run(cmd, args, { limit: 60 });
+            await point('10.1', 'What the Mac says about the file: signature', 60, async () => {
+              const show = await tool('codesign', '-dvvv', '--entitlements', '-', '--xml', MSB);
+              const check = await tool('codesign', '--verify', '--strict', '--verbose=2', MSB);
+              const lib = await tool('codesign', '-dvv', path.join(PROGRAM, 'lib', 'libkrunfw.5.dylib'));
+              const old = await tool('otool', '-l', MSB);
+              fold('codesign', [show.out, show.err, check.err, lib.err].join('\n'));
+              const all = show.out + show.err;
+              const pick = (re) => re.exec(all)?.[1]?.trim() ?? '-';
+              return judge(check.code === 0, `verify: ${tail(check.err, 100)}; signature: ${pick(/^Signature=(.*)$/m)}, maker: ${pick(/^Authority=(.*)$/m)}, team: ${pick(/^TeamIdentifier=(.*)$/m)}, ${pick(/(flags=\S+)/)}; may make machines: ${/com\.apple\.security\.hypervisor/.test(all)}; made for macOS ${/minos (\S+)/.exec(old.out)?.[1] ?? '?'} and newer; library: ${tail(/Signature=.*|code object is not signed.*/.exec(lib.err)?.[0] ?? '-', 60)}`);
+            });
+            await point('10.2', 'What the Mac says about the file: spctl and marks', 60, async () => {
+              const s = await tool('spctl', '--assess', '--type', 'execute', '-vv', MSB);
+              const status = await tool('spctl', '--status');
+              const marks = await tool('xattr', '-r', PROGRAM);
+              return number(`spctl ends with ${s.code}: ${text(s)}; ${text(status)}; marks on the files: ${text(marks) || 'none'}`);
+            });
+            await point('10.3', 'It starts at all: --version, without a terminal, without a home folder', 60, async () => {
+              const r = await msb(['--version']);
+              const again = await msb(['--version']);
+              return judge(r.code === 0 && r.out.includes(VERSION), `"${text(r)}", first ${seconds(r.ms)}, then ${seconds(again.ms)}; macOS ${text(await tool('sw_vers', '-productVersion'))}, ${text(await tool('uname', '-m'))}, ${text(await tool('sysctl', '-n', 'machdep.cpu.brand_string'))}`);
+            });
+            await point('10.4', 'msb doctor on a Mac that cannot run machines', 60, async () => {
+              const r = await msb(['doctor']);
+              fold('msb doctor', r.out + r.err);
+              return number(`ends with ${r.code}: ${text(r)}; kern.hv_support ${text(await tool('sysctl', '-n', 'kern.hv_support'))}`);
+            });
+            await getImage();
+            await point('10.5', 'All flags together: how it says that machines are not possible here', 200, async () => {
+              const r = await msb(['create', IMAGE, ...flagsFor('one')], { limit: 120 });
+              fold('create', r.out + r.err);
+              const logs = await msb(['logs', 'one', '--source', 'system', '--tail', '15']);
+              fold('logs', logs.out + logs.err);
+              return number(`ends with ${r.code}${r.timedOut ? ' (time limit)' : ''} after ${seconds(r.ms)}: ${text(r)}; state "${await stateOf('one')}"; its log: ${tail(/^.*(panicked|rror).*(\n.*)?/m.exec(logs.out + logs.err)?.[0] ?? 'nothing about it', 200)}`);
+            });
+            await point('10.6', 'list, inspect and delete work without virtualization', 60, async () => {
+              const i = await msb(['inspect', 'one', '--format', 'json']);
+              let c = null;
+              try { c = JSON.parse(i.out).config; } catch {}
+              const rm = await msb(['rm', 'one']);
+              return judge(Boolean(c) && rm.code === 0, c ? `inspect: ${c.network.policy.rules.length} rules, ${c.deployment_profile}, ${c.resources.cpus} processors, ${c.manifest_digest}; rm ends with ${rm.code}, left: ${(await listed()).length}` : text(i));
+            });
+
+            // the profile that closes the home folder
+            const real = (p) => fs.realpathSync(p);
+            const secret = path.join(os.homedir(), 'trial-closed.txt');
+            fs.writeFileSync(secret, 'closed');
+            const boxed = (keychain, cmd, ...args) => {
+              const file = path.join(BASE, `closed-${keychain ? 2 : 1}.sb`);
+              fs.writeFileSync(file, PROFILE(keychain));
+              return run('sandbox-exec', ['-f', file, '-D', `HOME_DIR=${real(os.homedir())}`, '-D', `PROGRAM_DIR=${real(PROGRAM)}`, '-D', `DATA_DIR=${real(HOME)}`, cmd, ...args], { limit: 120, cwd: '/' });
+            };
+            await point('10.7', 'A Seatbelt profile that closes the home folder does close it', 60, async () => {
+              const r = await boxed(false, '/bin/cat', secret);
+              const w = await boxed(false, '/usr/bin/touch', path.join(os.homedir(), 'trial-new.txt'));
+              const own = await boxed(false, '/bin/ls', real(HOME));
+              const k1 = await tool('security', 'list-keychains');
+              const k2 = await boxed(true, '/usr/bin/security', 'list-keychains');
+              return judge(r.code !== 0 && w.code !== 0 && own.code === 0, `read a file there: ${text(r)}; write there: ${text(w)}; its own folder: ${own.code === 0 ? 'open' : text(own)}; keychains outside: ${text(k1)}, inside: ${text(k2)}`);
+            });
+            for (const [nr, keychain, what] of [['10.8', false, 'home folder closed'], ['10.9', true, 'home folder and keychain closed']]) {
+              await point(nr, `The program inside that profile (${what})`, 400, async () => {
+                const v = await boxed(keychain, real(MSB), '--version');
+                const l = await boxed(keychain, real(MSB), 'ls', '--format', 'json');
+                const p = await boxed(keychain, real(MSB), 'pull', '--force', IMAGE);
+                const c = await boxed(keychain, real(MSB), 'create', IMAGE, ...flagsFor('closed'));
+                fold(`inside the profile, ${what}`, [v, l, p, c].map((r) => `ended with ${r.code}\n${r.out}${r.err}`).join('\n'));
+                await msb(['stop', '--force', 'closed']);
+                await msb(['rm', 'closed']);
+                return judge(v.code === 0 && l.code === 0 && p.code === 0, `--version: ${text(v)}; list ends with ${l.code}; loading the image: ${p.code === 0 ? seconds(p.ms) : text(p)}; create: ${tail(c.err || c.out, 260)}`);
+              });
+            }
+            await point('10.10', 'Asking macOS directly for a machine, outside and inside the profile', 120, async () => {
+              const src = path.join(HOME, 'hv.c'), out = path.join(HOME, 'hv'), plist = path.join(HOME, 'hv.plist');
+              fs.writeFileSync(src, HV);
+              fs.writeFileSync(plist, '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.hypervisor</key><true/></dict></plist>');
+              const made = await run('clang', ['-o', out, src, '-framework', 'Hypervisor'], { env: { ...process.env } });
+              if (made.code !== 0) return bad(text(made));
+              const plain = await tool(out);
+              const sign = await tool('codesign', '--force', '--sign', '-', '--entitlements', plist, out);
+              const outside = await tool(out);
+              const inside_ = await boxed(true, real(out));
+              for (const f of [src, out, plist]) fs.rmSync(f);
+              return judge(outside.out === inside_.out && sign.code === 0, `without the right to do so: ${text(plain)}; with it, outside: ${text(outside)}; with it, inside: ${text(inside_)}. (0x0 fine, 0xfae94007 not allowed, 0xfae9400f not possible here)`);
+            });
+            await point('10.11', 'Started by the login service (launchd), as the app is', 90, async () => {
+              const label = 'trial.closed.program', file = path.join(HOME, `${label}.plist`), said = path.join(HOME, 'launchd.txt');
+              const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+              const args = ['/usr/bin/sandbox-exec', '-f', path.join(BASE, 'closed-2.sb'), '-D', `HOME_DIR=${real(os.homedir())}`, '-D', `PROGRAM_DIR=${real(PROGRAM)}`, '-D', `DATA_DIR=${real(HOME)}`, real(MSB), 'ls', '--format', 'json'];
+              fs.writeFileSync(file, `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array>${args.map((a) => `<string>${esc(a)}</string>`).join('')}</array><key>EnvironmentVariables</key><dict><key>MSB_HOME</key><string>${esc(real(HOME))}</string><key>MSB_BACKEND</key><string>local</string><key>HOME</key><string>${esc(real(EMPTY))}</string></dict><key>RunAtLoad</key><true/><key>StandardOutPath</key><string>${esc(said)}</string><key>StandardErrorPath</key><string>${esc(said)}</string></dict></plist>`);
+              let domain = `gui/${process.getuid()}`;
+              let load = await tool('launchctl', 'bootstrap', domain, file);
+              if (load.code !== 0) { domain = `user/${process.getuid()}`; load = await tool('launchctl', 'bootstrap', domain, file); } // nobody is logged in at the screen
+              await sleep(6);
+              const state = await tool('launchctl', 'print', `${domain}/${label}`);
+              await tool('launchctl', 'bootout', `${domain}/${label}`);
+              const words = fs.existsSync(said) ? tail(fs.readFileSync(said, 'utf8'), 200) : 'wrote nothing';
+              const end = /last exit code = (.*)/.exec(state.out)?.[1] ?? '?';
+              return judge(load.code === 0 && end === '0', `loaded: ${load.code === 0 ? `yes, in ${domain.split('/')[0]}` : text(load)}; it said: ${words}; last exit code: ${end}`);
+            });
+            await point('10.12', 'How long the path of its folder may be', 200, async () => {
+              const said = [];
+              for (const length of [45, 51, 52, 53, 54, 60]) {
+                const home = path.join(BASE, 'x'.repeat(length - BASE.length - 1));
+                fs.rmSync(home, { recursive: true, force: true });
+                fs.mkdirSync(home);
+                fs.symlinkSync(path.join(HOME, 'cache'), path.join(home, 'cache'));
+                const r = await msb(['create', IMAGE, ...flagsFor('p')], { env: { ...ENV, MSB_HOME: home }, limit: 40 });
+                said.push(`${length}: ${/too long/.test(r.err) ? 'too long' : `goes on (${tail(r.err, 40)})`}`);
+                fs.rmSync(home, { recursive: true, force: true });
+              }
+              return number(`letters in the path: ${said.join('; ')}`);
+            });
+            await point('10.13', 'Everything stays in its own folder, closed to others', 60, async () => {
+              const open = spawnSync('find', [HOME, '-perm', '+077', '!', '-type', 'l'], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean);
+              const elsewhere = [path.join(os.homedir(), '.microsandbox'), path.join(os.homedir(), 'Library', 'Application Support', 'microsandbox')].filter((p) => fs.existsSync(p));
+              return judge(open.length === 0 && elsewhere.length === 0 && fs.readdirSync(EMPTY).length === 0, `files with rights for others: ${open.length}${open.length ? ` (${open.slice(0, 2).join(', ')})` : ''}; in the home folders: ${elsewhere.join(', ') || 'nothing'}; disk ${mb(diskOf(HOME))}`);
+            });
+            fs.rmSync(secret);
+          }
+
+          // ---------------------------------------------------------------- go
+          if (PART === 'listen') {
+            process.umask(0o022);
+            listen(process.argv[3], process.argv[4].split(',').map(Number));
+          } else {
+            process.on('unhandledRejection', (e) => log('not caught:', e?.message ?? e));
+            const parts = { fit, wall, line, stop, mac };
+            setTimeout(() => { row('-', `Part "${PART}"`, 'FAILED', 'ran out of time, the points after this one are missing'); process.exit(0); }, 32 * 60 * 1000 * Math.min(SLOW, 2)).unref();
+            if (PART !== 'wall') {
+              await getProgram();
+              if (!MAC) await doctor();
+              if (PART === 'line' || PART === 'stop') await getImage();
+            }
+            try { await parts[PART](); } catch (e) { row('-', `Part "${PART}"`, 'FAILED', e.message); }
+            log('done');
+            process.exit(process.exitCode ?? 0);
+          }
+          TRIAL_END
+          node --check "$RUNNER_TEMP/t/trial.mjs"
+
+      - name: Measure
+        timeout-minutes: 38
+        run: |
+          umask 077
+          TRIAL_BASE="$RUNNER_TEMP/t" node "$RUNNER_TEMP/t/trial.mjs" "$PART" < /dev/null
+
+      - name: Hand over the results
+        id: results
+        if: ${{ always() }}
+        run: |
+          rows=$(node -e 'const f = process.argv[1], fs = require("fs"); console.log(JSON.stringify(fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []))' "$RUNNER_TEMP/t/results.jsonl")
+          echo "$PART=$rows" >> "$GITHUB_OUTPUT"
+
+  table:
+    name: Table
+    needs: trial
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      FIT: ${{ needs.trial.outputs.fit }}
+      WALL: ${{ needs.trial.outputs.wall }}
+      LINE: ${{ needs.trial.outputs.line }}
+      STOP: ${{ needs.trial.outputs.stop }}
+      MAC: ${{ needs.trial.outputs.mac }}
+    steps:
+      - name: Print the table
+        run: |
+          cat > "$RUNNER_TEMP/table.mjs" <<'TRIAL_END'
+          // Prints the results of all parts as one table. Each part handed over its lines as JSON.
+          import fs from 'node:fs';
+          const parts = ['fit', 'wall', 'line', 'stop', 'mac'].map((p) => { try { return [p, JSON.parse(process.env[p.toUpperCase()] || 'null')]; } catch { return [p, null]; } });
+          const all = parts.flatMap(([p, rows]) => (rows?.length ? rows : [{ nr: '-', what: 'The whole part', how: 'FAILED', say: 'no results' }]).map((r) => ({ part: p, ...r })));
+          const count = (how) => all.filter((r) => r.how === how).length;
+          const first = `${count('good')} good, ${count('NOT GOOD')} not good, ${count('FAILED')} failed or not measured, ${count('number')} numbers`;
+          console.log(first + '\n');
+          for (const r of all) console.log(`${r.part.padEnd(5)}${r.nr.padEnd(6)}${r.how.toUpperCase().padEnd(10)}${r.what}\n${' '.repeat(21)}${r.say}`);
+          console.log('\nOnce more, only what is not good or failed:');
+          for (const r of all) if (r.how === 'NOT GOOD' || r.how === 'FAILED') console.log(`${r.part.padEnd(5)}${r.nr.padEnd(6)}${r.how.toUpperCase().padEnd(10)}${r.what}: ${r.say}`);
+          const cell = (t) => String(t).replace(/[|`<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+          if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${first}\n\n| Part | Nr | What | Result | Numbers |\n|---|---|---|---|---|\n${all.map((r) => `| ${r.part} | ${r.nr} | ${cell(r.what)} | ${r.how} | ${cell(r.say)} |`).join('\n')}\n`);
+          TRIAL_END
+          node "$RUNNER_TEMP/table.mjs"
