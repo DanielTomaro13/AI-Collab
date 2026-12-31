@@ -1,10 +1,10 @@
 import { html } from 'hono/html';
-import { isClosedOff, MACHINE_LIMITS, MACHINE_SIZES, wallMarks as marksOf, whyClosed, type MachineSize, type WallCheck } from '../../shared/machines.js';
+import { deletedToo, isClosedOff, MACHINE_LIMITS, MACHINE_SIZES, wallMarks as marksOf, whyClosed, type MachineSize, type WallCheck } from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
 import { agentName, formatMoment, nameAgents } from '../../shared/wording.js';
 import { agentMark, markOf, type Html, type Mark, type Sheet } from '../connections/mac-page-frame.js';
 import { act, back, linkRow, noteBox, notRunning, select, type AppNow, type Note } from '../connections/mac-page-views.js';
-import type { MakingStep } from './by-owner.js';
+import type { MakingStep, OwnMachine } from './by-owner.js';
 
 /* What the page on the Mac shows about workspaces. Every link and form begins with `base`, the random part of the address. */
 
@@ -311,12 +311,17 @@ ${more(base)}`,
 
 // --- One of them, and the end of all ---
 
-export interface MachineFacts extends MachineRow {
+/** What of the owner lies in a workspace and goes with it. */
+type Along = Pick<OwnMachine, 'project' | 'hasMoments'>;
+const alsoGoes = (all: readonly Along[]): string => deletedToo({ projects: all.flatMap(({ project }) => project ?? []), hasMoments: all.some(({ hasMoments }) => hasMoments) });
+const withSpace = (words: string): string => (words ? `${words} ` : '');
+
+export interface MachineFacts extends MachineRow, Along {
   /** The conversation has it switched on. */
   isUsedThere: boolean;
 }
 
-export function machineSheet(base: string, { id, title, bytes, usedAt, isOn, isUsedThere }: MachineFacts, note: Note | null): Sheet {
+export function machineSheet(base: string, { id, title, bytes, usedAt, isOn, isUsedThere, ...along }: MachineFacts, note: Note | null): Sheet {
   const at = `${base}/workspaces/w/${id}`;
   return {
     title: nameOf(title),
@@ -326,18 +331,19 @@ ${noteBox(note)}
 <dl class="values card">${value('Now', isOn ? 'Switched on' : isUsedThere ? 'Asleep. The next question there wakes it.' : 'Switched off')}
 ${value('Takes', inGb(bytes))}${value('Last used', whenWords(usedAt))}</dl>
 ${isOn || isUsedThere ? html`<div class="btns">${act(`${at}/off`, 'Switch it off')}</div>` : ''}
-<div class="card"><h2>Delete it?</h2><p>Everything in it goes. What was said in the conversation stays, and so do the files that were made for you there. This cannot be undone.</p>
+<div class="card"><h2>Delete it?</h2><p>Everything in it goes. ${withSpace(alsoGoes([along]))}What was said in the conversation stays, and so do the files that were made for you there. This cannot be undone.</p>
 <div class="btns">${act(`${at}/delete`, 'Delete it', 'danger')}</div></div>`,
   };
 }
 
-/** `count`: null when nothing is set up, and something from before is still there. */
-export function deleteAllSheet(base: string, { count, bytes, isShared }: { count: number | null; bytes: number; isShared: boolean }): Sheet {
+/** `machines`: null when nothing is set up, and something from before is still there. */
+export function deleteAllSheet(base: string, { machines, bytes, isShared }: { machines: readonly Along[] | null; bytes: number; isShared: boolean }): Sheet {
+  const count = machines && machines.length;
   const all = count === null ? 'What is still here from before goes, with every workspace in it.' : count === 0 ? 'No conversation has a workspace yet.' : `${count === 1 ? 'The workspace of one conversation goes' : `The workspaces of ${count} conversations go`}, with everything in ${count === 1 ? 'it' : 'them'}.`;
   return {
     title: 'Delete everything?',
     body: html`${backToStart(base)}
-<div class="head"><h1>Delete everything?</h1><p>${all} ${isShared
+<div class="head"><h1>Delete everything?</h1><p>${all} ${withSpace(alsoGoes(machines ?? []))}${isShared
     ? 'The program and Linux stay, because another AI-Collab on this Mac uses them.'
     : `The program and Linux go too. Together that is ${inGb(bytes)}.`}</p>
 <p>What was said in your conversations stays, and so do the files that were made for you there. This cannot be undone.</p></div>

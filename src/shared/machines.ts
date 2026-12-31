@@ -458,6 +458,19 @@ export interface Moments {
   bytes: number;
 }
 
+export const MOMENTS_GO_TOO = 'The moments you can go back to go too.';
+/**
+ * What else goes when a workspace is deleted, for the question before it: in the app, on the page on the Mac and in the Terminal.
+ * `projects`: the names of those whose copies are in it, or in all that are deleted together. Empty: nothing else.
+ */
+export function deletedToo({ projects, hasMoments }: { projects: readonly string[]; hasMoments: boolean }): string {
+  const names = [...new Set(projects)];
+  const copies = names.length > 1
+    ? 'The copies of your projects go too. Your folders on the Mac stay as they are.'
+    : names.map((name) => `The copy of “${name}” goes too. Your folder on the Mac stays as it is.`).join('');
+  return [copies, hasMoments ? MOMENTS_GO_TOO : ''].filter(Boolean).join(' ');
+}
+
 /** Body of `POST /api/machines/:id/back`. `to`: a message, to before its answer. `again`: its question is asked again after that. */
 export type GoBack = { to: string; again?: true } | { undo: true };
 /** Answer to it. `run`: only with `again`. Null: it went back, but the question was not asked. */
@@ -474,6 +487,8 @@ export interface MachineNews {
   project?: ProjectHere;
   /** There are moments to go back to, and a copy of the project can be in them. */
   hasMoments?: true;
+  /** The owner went back then. When this is another one than before, all answers of the conversation stand differently. Absent: nobody did. */
+  wentBackAt?: number;
 }
 
 /** The page of one workspace. */
@@ -611,7 +626,8 @@ export type MachineEnd = 'stopped' | 'taken' | 'time' | 'mac_full' | 'all_full' 
 /** What a tap on "Go on" sends, to the AI that began. */
 export const GO_ON = 'Go on';
 
-const FILES_STAY = 'The files are still there.';
+/** Behind most reasons why a workspace ended. It is not true any more once the owner went back to before that answer. */
+export const FILES_STAY = 'The files are still there.';
 /** Whatever the reason, an answer that ended because of the project ends with this. By it the screen knows such an answer. */
 export const NOTHING_ASKED = 'Nothing was asked.';
 /** Read by the owner. */
