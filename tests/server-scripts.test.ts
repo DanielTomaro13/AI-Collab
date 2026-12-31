@@ -196,10 +196,12 @@ esac`,
   it.each([
     ['install-launchd.sh', 'AI-Collab is running.'],
     ['uninstall-launchd.sh', 'uninstall complete'],
-  ])('%s gives the old service the 20 seconds that macOS gives it to stop', (script, end) => {
+  ])('%s gives the old service the 30 seconds that macOS gives it to stop', (script, end) => {
     serverThatAnswers();
     run('install-launchd.sh');
-    fs.writeFileSync(stateFile('slow'), '20');
+    // Long enough to switch a workspace off and to write everything down.
+    expect(plist()).toMatch(/ExitTimeOut<\/key>\s*<integer>30</);
+    fs.writeFileSync(stateFile('slow'), '30');
     const { status, said } = run(script);
     expect(status).toBe(0);
     expect(said).toContain(end);

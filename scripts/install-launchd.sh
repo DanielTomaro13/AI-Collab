@@ -301,6 +301,8 @@ cat > "${PLIST_PATH}" <<EOF
   <true/>
   <key>ThrottleInterval</key>
   <integer>10</integer>
+  <key>ExitTimeOut</key>
+  <integer>30</integer>
   <key>StandardOutPath</key>
   <string>/dev/null</string>
   <key>StandardErrorPath</key>
@@ -321,9 +323,10 @@ SERVICE_TARGET="${DOMAIN_TARGET}/${LABEL}"
 
 echo "==> Starting ${SERVICE_TARGET}..."
 launchctl bootout "${SERVICE_TARGET}" 2>/dev/null || true
-# The old one needs a moment to stop, and macOS refuses a new one until then. After 20 s macOS ends it.
+# The old one needs a moment to stop, and macOS refuses a new one until then. It switches a workspace off first.
+# After 30 s macOS ends it, and an older one after 20 s.
 waited=0
-while [ "${waited}" -lt 25 ] && service_is_loaded; do
+while [ "${waited}" -lt 35 ] && service_is_loaded; do
   sleep 1
   waited=$((waited + 1))
 done

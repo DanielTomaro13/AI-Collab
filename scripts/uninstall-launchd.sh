@@ -23,7 +23,8 @@ Options:
                         (from AI_COLLAB_PUBLIC_URL, default 443). Never runs
                         global 'tailscale serve off'.
   --purge-data          Delete local data/ directory (SQLite DB, traces, logs, backups)
-                        and the programs that were installed for connections
+                        and the programs that were installed for connections.
+                        Workspaces go too, with everything in them
   -h, --help            Show this help message
 EOF
 }
@@ -100,9 +101,9 @@ if [ "$(uname -s)" = "Darwin" ]; then
   echo "==> Unloading ${SERVICE_TARGET}..."
   launchctl bootout "${SERVICE_TARGET}" 2>/dev/null || true
   # The server needs a moment to stop. Without this, a step that follows could still find it running.
-  # After 20 s macOS ends it.
+  # It switches a workspace off first. After 30 s macOS ends it.
   waited=0
-  while [ "${waited}" -lt 25 ] && launchctl print "${SERVICE_TARGET}" >/dev/null 2>&1; do
+  while [ "${waited}" -lt 35 ] && launchctl print "${SERVICE_TARGET}" >/dev/null 2>&1; do
     sleep 1
     waited=$((waited + 1))
   done
