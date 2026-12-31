@@ -30,7 +30,8 @@ import { useToolCalls, type CallAnswer, type ToolCallsState } from '../src/web/l
 import { castNow, describeSeats } from '../src/web/lib/workflows.js';
 import * as yes from '../src/web/lib/yes.js';
 
-const AT = new Date(2026, 11, 30, 10, 44).getTime();
+/** Today, because another day is named beside the time. */
+const AT = new Date().setHours(10, 44, 0, 0);
 
 const tool = (name: string, more: Partial<ToolView> = {}): ToolView => ({ name, title: name, description: '', looks: true, rule: 'free', ...more });
 const connection = (more: Partial<ConnectionView> = {}): ConnectionView => ({
