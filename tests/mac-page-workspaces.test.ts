@@ -208,6 +208,28 @@ describe('while it is made', () => {
     expect(fs.existsSync(vm.dir)).toBe(false);
   });
 
+  it('says that it stops, as long as something is still taken away', async () => {
+    let tidied = (): void => {};
+    const isTidy = new Promise<void>((resolve) => {
+      tidied = resolve;
+    });
+    await open({
+      place: (place) => ({
+        ...place,
+        prepare: (_say, signal) => new Promise((_resolve, reject) => {
+          signal!.addEventListener('abort', () => void isTidy.then(() => reject(signal!.reason as Error)));
+        }),
+      }),
+    });
+    const at = await pressMake();
+    await send(`${at}/stop`, { method: 'POST', headers: { origin: new URL(at).origin } });
+    const body = await look(at);
+    expect(body).toContain('Stopping…');
+    expect(body).not.toMatch(/Getting the program|>Stop</);
+    tidied();
+    expect((await mac!.visitor.open(at)).note).toBe('It was stopped.');
+  });
+
   it('leaves nothing either when the page is closed in the middle', async () => {
     const npmNow = slow();
     await open({ answer: npmNow.answer });

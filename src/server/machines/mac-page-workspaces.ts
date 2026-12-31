@@ -184,6 +184,13 @@ class WorkspaceDesk {
     return current && (await current.job).id === job.id ? current.live : { title: job.title, hint: job.hint };
   }
 
+  /** What was begun is still taken away then, and that can last some seconds. */
+  async stop(id: string): Promise<void> {
+    this.desk.jobs.get(id)?.stop();
+    const { current } = this;
+    if (current && (await current.job).id === id) current.live = { title: 'Stopping', hint: 'What was begun is taken away. This takes a moment.' };
+  }
+
   back(note: Note, to = HOME): Outcome {
     return { to: this.desk.pathWith(to, note) };
   }
@@ -196,7 +203,7 @@ class WorkspaceDesk {
       title: next ? 'Making your workspace' : 'Preparing it again',
       hint: 'How long it takes depends on your internet. Leave this page open.',
       step: { at: 'program' },
-      stop: next ? 'Stop also removes what was loaded.' : 'Your workspaces stay as they are.',
+      stop: !next ? 'Your workspaces stay as they are.' : this.own.isPrepared() ? 'What was here before stays.' : 'Stop also removes what was loaded.',
     };
     return this.run(c, live, async (signal) => {
       const trouble = await this.own.make(next, (step) => (live.step = step), signal);
@@ -305,8 +312,8 @@ export function workspaceRoutes(app: Hono, desk: Desk, o: WorkspacePageOptions):
     if (!job.outcome) return desk.show(c, liveSheet(base, job.id, live));
     return 'to' in job.outcome ? desk.go(c, job.outcome.to) : desk.show(c, job.outcome.show);
   });
-  app.post(`${HOME}/wait/:job/stop`, (c) => {
-    desk.jobs.get(c.req.param('job'))?.stop();
+  app.post(`${HOME}/wait/:job/stop`, async (c) => {
+    await ws.stop(c.req.param('job'));
     return desk.go(c, `${HOME}/wait/${c.req.param('job')}`);
   });
 

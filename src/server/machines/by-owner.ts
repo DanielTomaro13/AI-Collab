@@ -52,6 +52,9 @@ export class OwnMachines {
   setup = (): SetupRecord | null => readSetup(this.db, this.config);
   isElsewhere = (): boolean => isElsewhere(this.db, this.config);
 
+  /** By this set-up, by one from before or by another AI-Collab. A stop then takes nothing away. */
+  isPrepared = (): boolean => this.place.prepared() !== null || isSetUp(this.place.folder);
+
   // Setting up
 
   /**
@@ -61,7 +64,7 @@ export class OwnMachines {
    */
   async make(next: { agents: readonly ProviderId[]; size: MachineSize } | null, say: (step: MakingStep) => void, signal: AbortSignal): Promise<string | null> {
     const { place, db, config } = this;
-    const wasThere = place.prepared() !== null || isSetUp(place.folder);
+    const wasThere = this.isPrepared();
     await place.assertMayLoad();
     signal.throwIfAborted();
     try {
