@@ -25,8 +25,10 @@ const KEPT_BYTES = 32 * 1024;
 const ENDED_KEPT = 300;
 /** A request with the largest text there may be, every character of it written as six. */
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
-/** In one answer about a folder. The app takes no line that is much longer. */
+/** In one answer about folders. The app takes no line that is much longer. */
 const MAX_LIST_BYTES = 300_000;
+/** With more names than this, those of a folder are kept from one answer to the next. */
+const LARGE_FOLDER = 10_000;
 /** When a command has ended but something it started still holds its output, this much silence is the end. */
 const OUTPUT_QUIET_MS = 150;
 const OUTPUT_LATEST_MS = 1_500;
@@ -505,6 +507,41 @@ function withoutLinks(name) {
   return place;
 }
 
+/** Makes a folder that is not there yet, with those above it, but nothing behind a link. */
+function makeFolder(place) {
+  if (quietly(() => fs.realpathSync(place), null) === place) return;
+  // Something is there after all, so a link is on the way or leads nowhere.
+  if (fs.lstatSync(place, { throwIfNoEntry: false })) throw new No('link');
+  makeFolder(path.dirname(place));
+  fs.mkdirSync(place);
+}
+
+/** What lies there, as the app wants to hear it, and never what a link leads to. */
+function lookAt(place) {
+  const stat = quietly(() => fs.lstatSync(place, { throwIfNoEntry: false }), null);
+  const kind = stat?.isFile() ? 'file' : stat?.isDirectory() ? 'folder' : stat?.isSymbolicLink() ? 'link' : 'other';
+  return {
+    kind,
+    // A file can say that it is larger than any number the app takes.
+    bytes: kind === 'file' ? Math.min(stat.size, Number.MAX_SAFE_INTEGER) : 0,
+    mayRun: kind === 'file' && (stat.mode & 0o111) !== 0,
+    changedAt: Math.min(Math.max(Math.floor(stat?.mtimeMs ?? 0), 0), 8.64e15),
+    isGone: stat === undefined,
+  };
+}
+
+let large = { stamp: '', names: [] };
+/** What is in a folder, in order. Two names that are no text can look the same. */
+function namesIn(place) {
+  const { ino, mtimeNs } = fs.lstatSync(place, { bigint: true });
+  const stamp = `${mtimeNs} ${ino} ${place}`;
+  if (large.stamp === stamp) return large.names;
+  const names = fs.readdirSync(place).sort().filter((name, i, all) => name !== all[i - 1]);
+  // Reading and sorting all of them again for each answer would take longer than everything else.
+  if (names.length > LARGE_FOLDER) large = { stamp, names };
+  return names;
+}
+
 /** Opens a file without waiting for whoever writes into it, and only if it is one. */
 function openPlain(place, flags = 0) {
   const fd = fs.openSync(place, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | flags);
@@ -551,6 +588,47 @@ function writeText(place, text) {
     fs.writeFileSync(fd, text);
   } finally {
     fs.closeSync(fd);
+  }
+}
+
+/** SHA-256 of a file with so many bytes. */
+function digestOf(place, bytes) {
+  const { fd } = openPlain(place, fs.constants.O_NOFOLLOW);
+  try {
+    return createHash('sha256').update(readAt(fd, 0, bytes)).digest('hex');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** One piece of a file, or all of it. It is written beside its place, and gets its name only when nothing is missing. */
+function writePiece(place, { at = 0, data, isLast = true, mayRun }) {
+  const part = path.join(path.dirname(place), `.${createHash('sha256').update(path.basename(place)).digest('hex').slice(0, 16)}.part`);
+  if (at === 0) fs.rmSync(part, { force: true });
+  const { O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW } = fs.constants;
+  try {
+    const fd = fs.openSync(part, O_WRONLY | O_NOFOLLOW | (at === 0 ? O_CREAT | O_EXCL : 0), mayRun ? 0o755 : 0o644);
+    try {
+      if (fs.fstatSync(fd).size !== at) throw new No('failed');
+      const piece = Buffer.from(data, 'base64');
+      for (let done = 0; done < piece.length; ) done += fs.writeSync(fd, piece, done, piece.length - done, at + done);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (isLast) fs.renameSync(part, place);
+  } catch (error) {
+    quietly(() => fs.rmSync(part, { force: true }));
+    throw error;
+  }
+}
+
+/** Of a link only the link goes. What is not there does not have to go. */
+function takeAway(place) {
+  try {
+    if (fs.lstatSync(withoutLinks(place)).isDirectory()) throw new No('is_folder');
+    fs.unlinkSync(place);
+  } catch (error) {
+    if (codeOf(error) !== 'not_found') throw error;
   }
 }
 
@@ -656,10 +734,8 @@ const answers = {
         if (at < from) continue;
         isMore = entries.length === limits.listed || bytes > MAX_LIST_BYTES;
         if (isMore) break;
-        const stat = quietly(() => fs.lstatSync(path.join(place, entry.name)), null);
-        const kind = stat?.isFile() ? 'file' : stat?.isDirectory() ? 'folder' : stat?.isSymbolicLink() ? 'link' : 'other';
-        const changedAt = Math.min(Math.max(Math.floor(stat?.mtimeMs ?? 0), 0), 8.64e15);
-        const found = { name: entry.name, kind, bytes: kind === 'file' ? stat.size : 0, changedAt };
+        const { kind, bytes: size, changedAt } = lookAt(path.join(place, entry.name));
+        const found = { name: entry.name, kind, bytes: size, changedAt };
         entries.push(found);
         bytes += Buffer.byteLength(JSON.stringify(found));
       }
@@ -669,26 +745,84 @@ const answers = {
     return { entries, next: isMore ? at : null };
   },
 
-  /** One piece of a file that the app sends. It gets its name only when all of it is there. */
-  take({ path: name, at, data, isLast, mayRun }) {
-    if (at === 0) fs.mkdirSync(path.dirname(placeOf(name)), { recursive: true });
-    const place = withoutLinks(name);
-    const part = path.join(path.dirname(place), `.${createHash('sha256').update(path.basename(place)).digest('hex').slice(0, 16)}.part`);
-    if (at === 0) fs.rmSync(part, { force: true });
-    const { O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW } = fs.constants;
-    const fd = fs.openSync(part, O_WRONLY | O_NOFOLLOW | (at === 0 ? O_CREAT | O_EXCL : 0), mayRun ? 0o755 : 0o644);
-    try {
-      if (fs.fstatSync(fd).size !== at) throw new No('failed');
-      const piece = Buffer.from(data, 'base64');
-      for (let done = 0; done < piece.length; ) done += fs.writeSync(fd, piece, done, piece.length - done, at + done);
-    } catch (error) {
-      quietly(() => fs.rmSync(part, { force: true }));
-      throw error;
-    } finally {
-      fs.closeSync(fd);
+  /**
+   * What is in a folder and in those below it. The order is that of the names, part by part, so what is in a folder comes right
+   * after it. An answer begins behind `after`, whatever has come or gone since the last one.
+   */
+  walk({ path: name, skip, after }) {
+    const base = withoutLinks(name);
+    if (fs.lstatSync(base).isSymbolicLink()) throw new No('link');
+    // One that begins looks at everything itself.
+    if (after === undefined) large = { stamp: '', names: [] };
+    const skipped = new Set(skip);
+    const isSkipped = (one) => skipped.has(one.toLowerCase());
+    /** The folder that is looked at now, after all those in which it lies. */
+    const open = [{ before: '', names: namesIn(base), next: 0 }];
+    const enter = (below) => quietly(() => open.push({ before: `${below}/`, names: namesIn(`${base}/${below}`), next: 0 }), 0) > 0;
+    for (const part of after?.split('/') ?? []) {
+      const here = open.at(-1);
+      const next = here.names.findIndex((one) => one > part);
+      here.next = next < 0 ? here.names.length : next;
+      const below = here.before + part;
+      // Something else can lie there by now.
+      if (isSkipped(part) || lookAt(`${base}/${below}`).kind !== 'folder' || !enter(below)) break;
     }
-    if (isLast) fs.renameSync(part, place);
+
+    const entries = [];
+    let [bytes, counted] = [0, 0];
+    for (let here = open.at(-1); here; here = open.at(-1)) {
+      const one = here.names[here.next++];
+      if (one === undefined) {
+        open.pop();
+        continue;
+      }
+      const below = here.before + one;
+      const { isGone, ...seen } = lookAt(`${base}/${below}`);
+      // A name that is no text cannot be looked for, so it only seems to be gone.
+      if (isGone && !one.includes('\ufffd')) continue;
+      const hasDigest = seen.kind === 'file' && seen.bytes <= limits.mediaFileBytes;
+      const isFull = entries.length === limits.listed || bytes > MAX_LIST_BYTES || (hasDigest && counted + seen.bytes > limits.walkedBytes);
+      if (isFull) return { entries, isAll: false, now: Date.now() };
+      let digest = null;
+      if (hasDigest) {
+        digest = quietly(() => digestOf(`${base}/${below}`, seen.bytes), null);
+        counted += seen.bytes;
+      }
+      // What cannot be opened is nothing that the app could take, and it must not look like an empty folder.
+      const isClosed = hasDigest ? !digest : seen.kind === 'folder' && !isSkipped(one) && !enter(below);
+      const found = { path: below, ...seen, ...(isClosed && { kind: 'other', bytes: 0, mayRun: false }), digest };
+      entries.push(found);
+      bytes += Buffer.byteLength(JSON.stringify(found));
+    }
+    return { entries, isAll: true, now: Date.now() };
+  },
+
+  /** One piece of a file that the app sends. */
+  take({ path: name, ...piece }) {
+    if (piece.at === 0) makeFolder(path.dirname(placeOf(name)));
+    writePiece(withoutLinks(name), piece);
     return {};
+  },
+
+  /** Many small files at once, and some that go. Those that did not work come back by their number in the list. */
+  fill({ path: name, files }) {
+    const base = placeOf(name);
+    makeFolder(base);
+    const no = [];
+    for (const [i, { path: below, isGone, ...content }] of files.entries()) {
+      const place = `${base}/${below}`;
+      try {
+        if (isGone) {
+          takeAway(place);
+          continue;
+        }
+        makeFolder(path.dirname(place));
+        writePiece(place, content);
+      } catch (error) {
+        no.push([i, codeOf(error)]);
+      }
+    }
+    return { no };
   },
 
   /** One piece of a file for the app. `stamp` changes when somebody writes into it meanwhile. */
