@@ -116,8 +116,9 @@ async function open(news: Partial<AisSheetProps> & { memory?: Partial<MemoryView
   };
   const draw = (more: Partial<typeof app> = {}) =>
     act(async () => {
-      const state = { ...NO_MEMORY_STATE, loaded: memory !== null, view: { ...EMPTY_MEMORY, ...memory } };
-      root.render(createElement(MemoryHere.Provider, { value: state }, createElement(App, { ...app, ...more })));
+      const props = { ...app, ...more };
+      const state = { ...NO_MEMORY_STATE, online: props.online, loaded: memory !== null, view: { ...EMPTY_MEMORY, ...memory } };
+      root.render(createElement(MemoryHere.Provider, { value: state }, createElement(App, props)));
     });
   await draw();
   await act(async () => (page === 'memory' ? sheet.showMemory() : page ? sheet.showAi(page) : sheet.show()));
@@ -513,6 +514,20 @@ describe('the page of an AI', () => {
     await page.draw({ online: true });
     expect(api.getAgentJobs).toHaveBeenCalledOnce();
     expect(page.card('What it may use')).not.toBeNull();
+  });
+
+  it('keeps a line that is being written when the Mac is gone for a moment', async () => {
+    const page = await open({}, 'claude');
+    await page.tap('Add something');
+    const field = () => page.card('What it remembers')!.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), 'Prices are in');
+      field().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.draw({ online: false });
+    expect(field().value).toBe('Prices are in');
+    await page.draw({ online: true });
+    expect(field().value).toBe('Prices are in');
   });
 
   it('stays as it was while "Remembered" lies on it', async () => {
