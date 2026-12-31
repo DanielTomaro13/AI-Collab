@@ -17,6 +17,20 @@ export async function inTime<T>(limitMs: number, signal: AbortSignal | undefined
   }
 }
 
+/** So long the app may work on one list without a break. */
+const STRETCH_MS = 20;
+
+/** For long lists out of a workspace. Now and then the app serves others, and hears when nobody waits for this any more. */
+export function pausing(signal?: AbortSignal): () => Promise<void> {
+  let since = performance.now();
+  return async () => {
+    if (performance.now() - since < STRETCH_MS) return;
+    await sleep(0);
+    signal?.throwIfAborted();
+    since = performance.now();
+  };
+}
+
 export const quoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 
 const LOOK_MS = 20_000;

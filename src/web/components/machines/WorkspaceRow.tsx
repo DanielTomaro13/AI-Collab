@@ -30,6 +30,7 @@ export interface WorkspaceChoice {
   isAnswering: boolean;
   /** To the place where this device is set up for a yes. */
   onSetUpYes: () => void;
+  onToast: (message: string) => void;
   /** Takes along what stands in the message box. */
   onNew: (withWorkspace: boolean) => Promise<void>;
 }
@@ -114,11 +115,15 @@ export function WorkspaceRow({ choice }: { choice: WorkspaceChoice }) {
  */
 export function NotTogether({ choice, hasConnections }: { choice: WorkspaceChoice; hasConnections: boolean }) {
   if (choice.isOn && !hasConnections) return null;
+  /** No folder is read here any more, but a copy of one can still go into the workspace. */
+  const canGoIn = !choice.isOn && choice.wasUsed && choice.overview?.setup?.isOn === true;
   return (
     <div className="machine-choice">
       <span className="field-label">{choice.isOn ? 'Connections' : hasConnections ? 'Project folder and connections' : 'Project folder'}</span>
       <span className="option-card-desc">
-        Not together with the workspace.{!choice.wasUsed && ' Switch it off to choose something here.'}
+        Not together with the workspace.
+        {!choice.wasUsed && ' Switch it off to choose something here.'}
+        {canGoIn && ' Switch it on, and a copy of a folder can go into it.'}
       </span>
       {choice.wasUsed && (
         <div>

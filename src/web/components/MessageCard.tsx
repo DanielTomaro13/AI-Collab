@@ -26,6 +26,7 @@ import { AiDoor } from './ais/AiDoor.js';
 import { SourceList, UsedList } from './AnswerExtras.js';
 import { CopyIcon, ExpandIcon, RetryIcon, StarIcon, StopIcon } from './Icons.js';
 import { MarkdownView, type FullscreenContent } from './MarkdownView.js';
+import { ProjectNotes } from './machines/ProjectFound.js';
 import { StoppedBefore, WorkspaceDone, WorkspaceEnded, WorkspaceLines } from './machines/WorkspaceAnswer.js';
 import { WithCode } from './WithCode.js';
 
@@ -79,7 +80,9 @@ export function MessageCard({
   const asked = useContext(LinkedOfTurn)[message.agentId ?? ''];
   const { stage, missed = asked?.missed } = useContext(NotesOfAnswers)[message.id] ?? {};
   /** Its question was asked with the workspace. */
-  const isInIt = useContext(WorkspaceOfTurns).runs.has(message.runId ?? '');
+  const ofTurns = useContext(WorkspaceOfTurns);
+  const isInIt = ofTurns.runs.has(message.runId ?? '');
+  const whyWithout = message.agentId ? ofTurns.without.get(message.runId ?? '')?.[message.agentId] : undefined;
   const transportTag = isLinked ? whereItWas(asked, providerHealth) : getTransportLabel(message.transportMode);
   const modelId = message.modelId || asked?.model;
   const latencyStr = formatDurationMs(message.latencyMs);
@@ -311,6 +314,7 @@ export function MessageCard({
 
         {isInIt && <StoppedBefore message={message} />}
         {isInIt && message.status !== 'streaming' && <WorkspaceDone message={message} />}
+        {whyWithout && message.status !== 'streaming' && <ProjectNotes notes={[whyWithout]} />}
         <UsedList messageId={message.id} activity={message.activity} />
         <SourceList citations={citations ?? message.citations} />
       </div>

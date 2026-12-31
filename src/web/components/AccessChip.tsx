@@ -9,6 +9,8 @@ interface AccessChipProps {
   services?: string[];
   /** The workspace of the conversation is on. */
   hasWorkspace?: boolean;
+  /** Name of the folder with a copy in it. Absent: none. */
+  inWorkspace?: string;
   /** Something is switched on, but none of the agents that will answer can use it. */
   ineffective: boolean;
   loading?: boolean;
@@ -16,8 +18,8 @@ interface AccessChipProps {
 }
 
 /** Always says what agents may use in this conversation, and opens the place to change it. */
-export function AccessChip({ choices, project, services = [], hasWorkspace = false, ineffective, loading, onOpen }: AccessChipProps) {
-  const label = loading ? 'Loading…' : describeChoices(choices, project, services, hasWorkspace);
+export function AccessChip({ choices, project, services = [], hasWorkspace = false, inWorkspace, ineffective, loading, onOpen }: AccessChipProps) {
+  const label = loading ? 'Loading…' : describeChoices(choices, project, services, hasWorkspace, inWorkspace);
   const on = choices.webAccess || project !== null || services.length > 0 || hasWorkspace;
   return (
     <button

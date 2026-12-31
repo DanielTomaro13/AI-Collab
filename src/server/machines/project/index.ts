@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CHANGE_LIMITS } from '../../../shared/changes.js';
 import { AppError, ERROR_CODES } from '../../../shared/errors.js';
 import { MACHINE_LIMITS, type ProjectHere, type ProjectLook } from '../../../shared/machines.js';
 import type { ProviderId } from '../../../shared/types.js';
@@ -11,18 +10,19 @@ import { nameProblem } from '../../changes/rules.js';
 import type { ChangeResult } from '../../changes/types.js';
 import type { ProjectRecord } from '../../db/repo.js';
 import { LineEnded } from '../line.js';
-import { bringIn } from './bring-in.js';
+import { afterAnEnd, bringIn } from './bring-in.js';
+import { firstNames } from './compare.js';
 import { deleteFolders, inTime } from './inside.js';
 import { lookAtFolder, type MacChanges } from './look-at-mac.js';
 import { goBackTo, markOf, once } from './moments.js';
 import { OnMac } from './on-mac.js';
 import { baseDirOf, bytesOfPack } from './pack.js';
-import { ProjectRows, type ProjectRow } from './rows.js';
+import { ProjectRows, type ProjectRow, type StoredLook } from './rows.js';
 import { toldOf } from './told.js';
 import type { CreateProject, Project } from './types.js';
 import { lookInside, whyHeld, type LookDeps } from './way-back.js';
 import { putIn, type There } from './way-in.js';
-import { bringingIn, broughtInWords, cannotGoIn, missing, mostGoneWords, noProject, notBroughtWords, notLookedAt, olderCopyWords, puttingIn, wentInWords } from './words.js';
+import { bringingIn, broughtInWords, cannotGoIn, missing, mostGoneWords, noProject, notBroughtWords, notLookedAt, notOnMac, offListWords, olderCopyWords, puttingIn, wentInWords } from './words.js';
 
 type Begin = Parameters<Project['begin']>[0];
 
@@ -50,6 +50,8 @@ export const createProject: CreateProject = (deps) => {
     if (problem) throw cannotGoIn(problem);
     return project;
   }
+  const isThereAlready = ({ name }: ProjectRow): AppError =>
+    new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message: `“${name}” is in the workspace already.`, status: 409 });
   const assertMaySuggest = (project: string): void => assertMayChangeFiles({ repo, changes: NO_CHANGES }, { workspaceId: project, changeFiles: true });
 
   /** What is kept on the Mac to compare with. Belongs into the transaction in which nothing needs it any more. */
@@ -90,7 +92,11 @@ export const createProject: CreateProject = (deps) => {
   }
 
   const look = (row: ProjectRow, there: There, o: { machineId: string; runId: string }): Promise<ChangeResult | null> =>
-    withBase(row.threadId, () => inTime(MACHINE_LIMITS.filesMs, there.signal, (signal) => lookInside(ways, { ...there, signal }, { ...o, row })));
+    withBase(row.threadId, () => inTime(MACHINE_LIMITS.filesMs, there.signal, async (signal) => {
+      const now = { ...there, signal };
+      await afterAnEnd(ways, now);
+      return lookInside(ways, now, { ...o, row: rows.get(row.threadId) ?? row });
+    }));
 
   const hereOf = ({ threadId }: Pick<Begin, 'threadId'>, machineId: string, woken: Begin['woken'], signal: AbortSignal): There => ({
     threadId, madeAt: store.get(machineId)!.madeAt, line: woken.line, work: woken.folders.work, signal,
@@ -104,10 +110,11 @@ export const createProject: CreateProject = (deps) => {
     const now = repo.getProject(row.project);
     // Taken off the list on the Mac, which takes it out of here as well.
     const project = now?.path === row.path ? now : null;
-    if (row.state === 'in' && !project) await takeOut(threadId);
+    const isOffList = row.state === 'in' && !project;
+    if (isOffList) await takeOut(threadId);
     row = rows.get(threadId)!;
     await sweep(row, there);
-    if (row.state === 'out') return null;
+    if (row.state === 'out') return isOffList ? { here: { name: row.name, files: 0, notes: [offListWords(row.name)] }, told: null } : null;
     if (row.state === 'wanted' && withoutProject) return null;
     if (!project) throw missing(row.name, 'gone');
     if (row.state === 'in' && row.madeAt !== there.madeAt) {
@@ -126,8 +133,8 @@ export const createProject: CreateProject = (deps) => {
     } else {
       // Beside everything else. Later than this nobody waits for it.
       const mac = row.wish ? null : inTime(MACHINE_LIMITS.lookAtMacMs, signal, (over) => onMac.look(row!, over)).catch(() => null);
-      if (row.unseen.length > 0) {
-        await look(row, there, { machineId, runId: row.unseen.at(-1)!.runId }).catch((error: unknown) => {
+      if (row.unseen.length > 0 || rows.wereOnTheWay(threadId).length > 0) {
+        await look(row, there, { machineId, runId: (row.unseen.at(-1) ?? rows.lastAnswer(machineId))?.runId ?? runId }).catch((error: unknown) => {
           if (signal.aborted || error instanceof LineEnded) throw error;
           logger.warn('project_not_looked_at', { threadId, runId, error: String(error) });
         });
@@ -185,6 +192,8 @@ export const createProject: CreateProject = (deps) => {
     if (row.state === 'wanted') return { isNew: false };
     const { name } = row;
     if (!isIn(row)) throw missing(name, 'lost');
+    // Nothing can be compared with it then, and that is not the same as nothing new.
+    if (repo.getProject(row.project)?.path !== row.path || projectPathProblem(row.path, config)) throw notOnMac(name);
     const last = row.unseen.at(-1) ?? rows.lastAnswer(machineId);
     if (!last) return { isNew: false };
     const before = shown(threadId);
@@ -222,15 +231,21 @@ export const createProject: CreateProject = (deps) => {
     return { held, notTaken, isAllowedNow };
   }
 
+  /** Once the owner has decided about what waits there, the rest has room. */
+  function besideCard(threadId: string, { isBeside, ...tooMany }: NonNullable<StoredLook['tooMany']>): NonNullable<ProjectLook['tooMany']> {
+    const waiting = isBeside ? changes.list(threadId).find(({ status }) => status === 'open')?.files.filter(({ leftOut }) => !leftOut).length : 0;
+    return { ...tooMany, ...(waiting ? { waiting } : {}) };
+  }
+
   function lookOf(row: ProjectRow): ProjectLook | undefined {
     const { stays = [], moreStay = 0, ignored = 0, tooMany, isMostGone = false } = row.look ?? {};
     const { held, notTaken } = heldIn(row);
     if (stays.length + ignored + held.length + notTaken === 0 && !tooMany && !isMostGone) return undefined;
-    const most = CHANGE_LIMITS.notCopiedListed;
+    const listed = firstNames(stays, (one) => one.path);
     return {
-      stays: stays.slice(0, most).map(({ path: name, why, isNew }) => ({ path: name, why, isNew })),
-      moreStay: moreStay + Math.max(0, stays.length - most),
-      ignored, held, notTaken, ...(tooMany ? { tooMany } : {}), isMostGone,
+      stays: listed.map(({ path: name, why, isNew }) => ({ path: name, why, isNew })),
+      moreStay: moreStay + stays.length - listed.length,
+      ignored, held, notTaken, ...(tooMany ? { tooMany: besideCard(row.threadId, tooMany) } : {}), isMostGone,
     };
   }
 
@@ -275,6 +290,16 @@ export const createProject: CreateProject = (deps) => {
       const project = folderOf(id);
       changes.assertMayUse(threadId, project);
       if (suggests) assertMaySuggest(id);
+      const before = rows.get(threadId);
+      // Another screen can still ask for what has its yes since. What an AI has made there is not lost by that.
+      if (before?.project === id && before.path === project.path && (before.state === 'wanted' || isIn(before))) {
+        if (before.media === media) {
+          if (suggests && !before.suggests) rows.set(threadId, { suggests });
+          deps.changed(threadId);
+          return false;
+        }
+        if (before.state === 'in') throw isThereAlready(before);
+      }
       rows.transaction(() => {
         rows.begin(threadId, project);
         const row = rows.get(threadId)!;
@@ -286,6 +311,7 @@ export const createProject: CreateProject = (deps) => {
       });
       dropFolder(threadId);
       deps.changed(threadId);
+      return true;
     },
 
     async change(threadId, { suggests, bring, over, part, putAgain, again }) {
@@ -294,7 +320,7 @@ export const createProject: CreateProject = (deps) => {
       if (suggests && !row.suggests) assertMaySuggest(row.project);
       const isLost = row.state === 'in' && !isIn(row);
       if (putAgain && row.state === 'in' && !isLost && !row.look?.isMostGone) {
-        throw new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message: `“${row.name}” is in the workspace already.`, status: 409 });
+        throw isThereAlready(row);
       }
       rows.transaction(() => {
         if (suggests !== undefined) rows.set(threadId, { suggests });

@@ -265,7 +265,7 @@ describe('below an answer', () => {
   it('draws no answer again while the owner types, where nothing changed in the workspace', async () => {
     let drawn = 0;
     const seen = { ...message, get status() { return (drawn += 1), message.status; } };
-    const turns = { runs: new Set<string>(), given: [] };
+    const turns = { runs: new Set<string>(), without: new Map(), given: [] };
     const card = createElement('div', null, createElement(MessageCard, { message: seen, onToast: () => {} }), createElement(GivenFiles, { messageId: 'm' }));
     // What is around it is new each time, as in the app.
     const draw = (runs = turns) =>
@@ -274,7 +274,7 @@ describe('below an answer', () => {
     const first = drawn;
     await draw();
     expect([first > 0, drawn]).toEqual([true, first]);
-    await draw({ runs: new Set([message.runId!]), given: [] });
+    await draw({ ...turns, runs: new Set([message.runId!]) });
     expect(drawn).toBeGreaterThan(first);
   });
 

@@ -1,11 +1,15 @@
-import type { FileReason } from '../../../shared/changes.js';
+import { CHANGE_LIMITS, type FileReason } from '../../../shared/changes.js';
+import { MACHINE_LIMITS } from '../../../shared/machines.js';
+import { inParallel } from '../../changes/parallel.js';
 import { TOOL_FOLDERS } from '../../changes/rules.js';
 import type { ProjectRecord } from '../../db/repo.js';
 import { takenOut } from '../ended.js';
+import { Refused } from '../line.js';
 import { inTime, Sender, walkAll } from './inside.js';
-import { changedOnMac, lookAtFolder, readForCopy, withoutMedia, type MacChanges, type MacFolder } from './look-at-mac.js';
+import { changedOnMac, isMediaName, lookAtFolder, readForCopy, withoutMedia, type MacChanges, type MacFolder } from './look-at-mac.js';
 import { baseDirOf, digestOf, PackWriter } from './pack.js';
 import type { BaseFile, ProjectRow, ProjectRows } from './rows.js';
+import { NEW_FILE_MODE, whole } from './way-back.js';
 import { mayRun, PUT_MS, type There, type WayDeps } from './way-in.js';
 
 /** What has changed on the Mac since goes into the copy in the workspace. Only after a tap of the owner, and never over the work of an AI. */
@@ -76,6 +80,7 @@ async function whileNobodyWrites(
   const sender = new Sender(line, folder, signal);
   const pack = row.pack === null ? null : await PackWriter.open(baseDirOf(basesDir, threadId), row.pack, rows.places(threadId));
   if (!pack) return { result: nothing('failed', changes), moved: [] };
+  rows.onTheWay(threadId, asked.map(([path, file]) => ({ path, digest: file?.digest ?? '', bytes: file?.bytes ?? 0 })));
   try {
     for (const [path, file] of asked) {
       const before = base.get(path);
@@ -113,6 +118,7 @@ async function whileNobodyWrites(
   rows.transaction(() => {
     const now = rows.get(threadId);
     if (now?.state !== 'in' || now.nr !== row.nr || now.inside !== row.inside) throw takenOut(row.name);
+    rows.areThrough(threadId);
     rows.moveBase(threadId, [...went, ...others]);
     const seenAt = rows.nextSeen(threadId, clock.now());
     for (const { path, now: file } of went) rows.sawBase(threadId, path, file?.digest ?? '', seenAt);
@@ -129,6 +135,53 @@ async function whileNobodyWrites(
     },
     moved: paths,
   };
+}
+
+/** So many of them are written down together. Whatever comes in between, the next look goes on behind them. */
+const AT_ONCE = 200;
+
+/**
+ * Everything ended while something from the Mac went in. What of it is there is what both sides have in common, and nothing that
+ * an AI has made. For the others it is as if they had not been sent.
+ */
+export async function afterAnEnd({ rows, clock, basesDir }: WayDeps, there: There): Promise<void> {
+  const { threadId, work } = there;
+  const sent = rows.wereOnTheWay(threadId);
+  for (let i = 0; i < sent.length; i += AT_ONCE) {
+    const some = sent.slice(i, i + AT_ONCE);
+    const row = rows.get(threadId);
+    if (row?.state !== 'in' || row.pack === null) return;
+    const base = rows.base(threadId);
+    const known: { path: string; now: BaseFile | null }[] = [];
+    const later = new Set<string>();
+    const pack = await PackWriter.open(baseDirOf(basesDir, threadId), row.pack, rows.places(threadId));
+    try {
+      await inParallel(some, 4, async ({ path, digest }) => {
+        const isMedia = isMediaName(path);
+        const mostBytes = isMedia ? MACHINE_LIMITS.mediaFileBytes : CHANGE_LIMITS.fileBytes;
+        const data = await whole(there, `${work}/${row.inside}/${path}`, mostBytes).catch((error: unknown) => {
+          if (!(error instanceof Refused)) throw error;
+          if (error.code === 'being_saved') later.add(path);
+          return error.code;
+        });
+        if (data === 'not_found' && digest === '') known.push({ path, now: null });
+        if (typeof data === 'string' || digestOf(data) !== digest) return;
+        const at = isMedia ? null : pack.add(data, digest);
+        known.push({ path, now: { path, why: null, digest, bytes: data.length, mode: base.get(path)?.mode || NEW_FILE_MODE, at, stamp: null } });
+        await pack.room();
+      });
+    } finally {
+      await pack.close();
+    }
+    rows.transaction(() => {
+      const now = rows.get(threadId);
+      if (now?.state !== 'in' || now.nr !== row.nr || now.inside !== row.inside) return;
+      rows.areThrough(threadId, some.map(({ path }) => path).filter((path) => !later.has(path)));
+      rows.moveBase(threadId, known);
+      const seenAt = rows.nextSeen(threadId, clock.now());
+      for (const { path, now: file } of known) rows.sawBase(threadId, path, file?.digest ?? '', seenAt);
+    });
+  }
 }
 
 /** What stays out on the Mac from now on, or for another reason. The older version of a file that went in counts on. */

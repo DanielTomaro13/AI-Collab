@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { sayTasksPause } from '../../../shared/connection-words.js';
 import { isToolOn, type ConnectionsOverview, type ConnectionView, type LowerBody, type ToolRule, type ToolView } from '../../../shared/connections.js';
 import type { ScheduleView } from '../../../shared/schedules.js';
@@ -22,10 +22,12 @@ interface ConnectionsPaneProps {
   onToast: (msg: string) => void;
   /** Less is allowed now, which may keep a task from running. */
   onLowered?: () => void;
+  /** Somebody wanted to say yes on this device and has to set it up first. */
+  isForYes?: boolean;
 }
 
 /** The tab "Connections" of the library: what is connected, what it may do, and how this device says yes. */
-export function ConnectionsPane({ connections, tasks = [], onToast, onLowered }: ConnectionsPaneProps) {
+export function ConnectionsPane({ connections, tasks = [], onToast, onLowered, isForYes = false }: ConnectionsPaneProps) {
   const { overview, failed, refresh, lower, setUp } = connections;
   const [open, setOpen] = useState<string | null>(null);
   /** Without it nothing can be switched on, so it comes first, and stays there to say that it worked. */
@@ -45,8 +47,8 @@ export function ConnectionsPane({ connections, tasks = [], onToast, onLowered }:
   }
 
   const isEmpty = overview.connections.length === 0;
-  beginsWithYes.current ||= !isEmpty && !overview.yesKey;
-  const sayingYes = <SayingYes yesKey={overview.yesKey} isEmpty={isEmpty} onSetUp={setUp} />;
+  beginsWithYes.current ||= (!isEmpty || isForYes) && !overview.yesKey;
+  const sayingYes = <SayingYes yesKey={overview.yesKey} isEmpty={isEmpty} isForYes={isForYes} onSetUp={setUp} />;
   return (
     <div className="connections-pane">
       {beginsWithYes.current && sayingYes}
@@ -238,12 +240,18 @@ function Tool({ tool, onLower }: { tool: ToolView; onLower: (change: LowerBody) 
 interface SayingYesProps {
   yesKey: ConnectionsOverview['yesKey'];
   isEmpty: boolean;
+  isForYes: boolean;
   onSetUp: ConnectionsState['setUp'];
 }
 
 /** The number comes from the Mac, so that a device that only got hold of a sign-in cannot say yes. */
-function SayingYes({ yesKey, isEmpty, onSetUp }: SayingYesProps) {
+function SayingYes({ yesKey, isEmpty, isForYes, onSetUp }: SayingYesProps) {
   const id = useId();
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    // Whoever comes for this does not have to look for it. The sheet around it opens only after this.
+    if (isForYes) window.setTimeout(() => titleRef.current?.focus(), 0);
+  }, [isForYes]);
   const face = faceWords();
   const form = <SetUpYes onSetUp={onSetUp} />;
 
@@ -268,19 +276,22 @@ function SayingYes({ yesKey, isEmpty, onSetUp }: SayingYesProps) {
           <CheckIcon size={16} />
           This device can say yes with {face}.
         </p>
+        {isForYes && <p className="option-card-desc">Close this and say yes where you were.</p>}
         {/* The device can lose its half of the key, and then it says nothing but that it did not work. */}
         {later('It does not work any more')}
       </section>
     );
   }
-  if (isEmpty) return later('I have a number from my Mac');
+  if (isEmpty && !isForYes) return later('I have a number from my Mac');
   return (
     <section className="settings-card" aria-labelledby={`${id}-title`}>
-      <h3 id={`${id}-title`} className="card-heading">
+      <h3 ref={titleRef} id={`${id}-title`} className="card-heading" tabIndex={-1}>
         Saying yes on this device
       </h3>
       <p className="option-card-desc">
-        Not set up. You need {face} to switch a connection on, and to say yes before an agent changes something. Without it you can still say no here.
+        {isForYes
+          ? `Not set up. You need ${face} to say yes here.`
+          : `Not set up. You need ${face} to switch a connection on, and to say yes before an agent changes something. Without it you can still say no here.`}
       </p>
       {form}
     </section>

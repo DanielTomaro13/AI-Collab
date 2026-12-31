@@ -296,8 +296,8 @@ export function createMachines(deps: MachinesDeps): Machines {
         inside = await project.begin({ ...of, machineId, woken: app, withoutProject, signal: over, doing: (words) => (said = true, doing(words)) });
         if (said) doing('');
       }
-      if (!inside) letGo();
-      furnished = await furnish(app, hold, { threadId, runId, told: inside?.told, signal: over });
+      if (!inside?.told) letGo();
+      furnished = await furnish(app, hold, { threadId, runId, told: inside?.told ?? undefined, signal: over });
     } catch (error) {
       letGo();
       const why = await whyNot(error, hold, over);
@@ -309,7 +309,7 @@ export function createMachines(deps: MachinesDeps): Machines {
       throw why;
     }
     writeDown();
-    const toldProject = inside ? { project: inside.told } : {};
+    const toldProject = inside?.told ? { project: inside.told } : {};
     let hadSteps = false;
     const turn = new MachineTurn(
       {
@@ -335,7 +335,7 @@ export function createMachines(deps: MachinesDeps): Machines {
       try {
         await turn.close(isStopped);
         const canLook = !isStopped && !woken.line.ended;
-        const looking = canLook && inside && project ? project.end({ ...of, machineId, woken: app, hadSteps }) : null;
+        const looking = canLook && inside?.told && project ? project.end({ ...of, machineId, woken: app, hadSteps }) : null;
         const more = await (canLook ? fetchMade(
           { store, madeDir, now: () => clock.now(), failed: (error) => logger.warn('workspace_result_not_fetched', { runId, error: String(error) }) },
           { machineId, ...of }, woken.line,
@@ -428,8 +428,8 @@ export function createMachines(deps: MachinesDeps): Machines {
     async choose(threadId, choice) {
       assertOnIn(threadId);
       const before = project.of(threadId);
-      await project.choose(threadId, choice);
-      if (before && project.of(threadId)?.state !== 'in') await endWorkIn(threadId, before.name);
+      const isNew = (await project.choose(threadId, choice)) !== false;
+      if (before && isNew && project.of(threadId)?.state !== 'in') await endWorkIn(threadId, before.name);
     },
     async change(threadId, o) {
       const before = project.of(threadId);

@@ -512,7 +512,7 @@ test('whoever may not read files answers without the workspace, and that is said
   await openAccess(page);
   await expect(at).toContainText('Grok answers without the workspace. “shop” is in it, and you have not let Grok read files.');
   const gets = sheet(page).getByRole('region', { name: 'What each agent gets' }).getByRole('listitem').filter({ hasText: 'Grok' });
-  await expect(gets).toContainText('Workspace: Off under Your AIs');
+  await expect(gets).toContainText('Workspace: Not while it may not read files');
   // Nobody who is asked next works there, so the box takes only what an AI can read in the message itself.
   const files = page.locator('input.hidden-file-input');
   await expect(files).toHaveAttribute('accept', /image/);

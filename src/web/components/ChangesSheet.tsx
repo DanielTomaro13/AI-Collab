@@ -47,7 +47,7 @@ interface ChangesSheetProps {
   onApply: (files: FileRef[]) => Promise<string | null>;
   onThrowAway: () => Promise<string | null>;
   onAskForChange: (file: ChangedFile) => void;
-  onAskAgain: (file: ChangedFile) => void;
+  onAskAgain: (file: ChangedFile) => Promise<string | null>;
 }
 
 /** Everything that agents want to change in a folder, one file after the other. */
@@ -282,7 +282,9 @@ function ChangeList({
               onNo={notNow}
               onYes={() => act('throw_away', onThrowAway)}
             >
-              They cannot be brought back. Your folder “{set.folder}” stays as it is.
+              {set.workspace
+                ? `In the workspace ${total === 1 ? 'it stays as it is' : 'they stay as they are'}, and so does your folder “${set.folder}”.`
+                : `They cannot be brought back. Your folder “${set.folder}” stays as it is.`}
             </SecondTap>
           ) : (
             <>

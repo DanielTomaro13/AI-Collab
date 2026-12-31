@@ -5,7 +5,7 @@ import {
   NOTHING_ASKED, projectMissingWords,
   type AnswerProject, type ChangeProject, type MachineStep, type ProjectChoice, type ProjectHere, type ProjectLook, type ProjectOffer,
 } from '../../shared/machines.js';
-import type { MessageRecord, ProviderId, RunRecord } from '../../shared/types.js';
+import type { AgentMap, MessageRecord, ProviderId, RunRecord } from '../../shared/types.js';
 import { agentName, formatMoment, joinNames } from '../../shared/wording.js';
 import { typeOfFile } from './api-machines.js';
 import { REASON_WORDS } from './changes.js';
@@ -103,6 +103,8 @@ export function sayWhere(here: ProjectHere): string {
       return sayOut(here.name);
   }
 }
+/** A folder was picked, and then nobody said yes to it. */
+export const sayNotIn = (name: string): string => `“${name}” stays out, because you have not said yes to it.`;
 export const sayOut = (name: string): string => `“${name}” is out. What was said here stays.`;
 
 /** Something of the project could still be there, so taking it out takes a second tap. */
@@ -124,11 +126,20 @@ export function sayNotThere(agents: readonly ProviderId[], { name, state }: Proj
     : `${answers} “${name}” is in it, and you have not let ${them} read files.`;
 }
 
+/** The same for answers that are there already, by run. The Mac has written it down with the run. */
+export const whyWithout = (runs: readonly RunRecord[]): ReadonlyMap<string, AgentMap<string>> =>
+  new Map(runs.flatMap(({ id, configSnapshot }) => {
+    const words = configSnapshot?.withoutMachine as AgentMap<string> | undefined;
+    return words ? [[id, words] as const] : [];
+  }));
+
 // Changed on the Mac meanwhile
 
 export const sayOnMac = (changed: number): string => `${formatCount(changed, 'file')} changed on your Mac since the copy went in.`;
 export const BROUGHT_LATER = 'What has changed until then goes in with your next question.';
 export const sayBoth = (path: string): Words => [code(path), ' was changed on your Mac and in the workspace. It stays as the AI has it.'];
+/** While the owner is asked whether to take it all the same. */
+export const sayWhich = (path: string): Words => [code(path)];
 export const sayTaken = (path: string): Words => [code(path), ' from your Mac goes in with your next question.'];
 
 // What was tried
@@ -167,7 +178,10 @@ export function sortStaying({ stays, moreStay }: Pick<ProjectLook, 'stays' | 'mo
   return {
     pictures: stays.filter(isPicture).map(({ path }) => path),
     others: stays.filter((each) => !isPicture(each)).map(({ path, why }) =>
-      why === 'protected' ? [code(path), ' can only be changed by you.'] : [code(path), ` stayed in the workspace. ${REASON_WORDS[why]}`]),
+      why === 'protected'
+        ? [code(path), ' can only be changed by you.']
+        // Here it can be anything but a new picture.
+        : [code(path), ` stayed in the workspace. ${why === 'not_text' ? 'It is not a text file.' : REASON_WORDS[why]}`]),
     more: moreStay,
   };
 }
@@ -184,14 +198,17 @@ export interface HeldBack {
   command?: string;
   /** It is decided under "Your AIs". */
   isLimit?: true;
+  /** The switch "Suggest file changes" is all that is in the way. */
+  isSwitch?: true;
 }
 /** Why what was held back does not come yet. Null: nothing stands in its way any more, so it is worth another look. */
 export function sayHeld({ agent, files, why }: Held, here: Pick<ProjectHere, 'name' | 'suggests' | 'project'>, access: AccessOverview | null): HeldBack | null {
   const project = access?.projects.find(({ id }) => id === here.project);
   const changed = `${formatCount(files, 'file')} changed in the workspace. ${one(files, 'It stays', 'They stay')} there, because`;
   // Whatever it was held for at first, this is what the owner has to do now.
-  if (!here.suggests) return { words: `${changed} Suggest file changes is off.` };
+  // As long as the folder is closed there, the switch for the suggestions cannot be moved.
   if (project && !project.changes) return { words: `${changed} “${here.name}” is closed for changes. Allow it on the Mac:`, command: allowChangesCommand(here.name) };
+  if (!here.suggests) return { words: `${changed} Suggest file changes is off.`, isSwitch: true };
   const isAllowed = access?.agents.find(({ provider }) => provider === agent)?.limit.changes ?? why !== 'agent';
   if (isAllowed) return null;
   return {
@@ -205,10 +222,15 @@ export const sayNotTaken = (count: number): string =>
 export const sayUnseen = (name: string): string => `What changed in “${name}” was not looked at yet.`;
 export const sayMostGone = (name: string): string => `Most of “${name}” is gone in the workspace, so nothing is suggested.`;
 
-export function sayTooMany(files: number): string {
+/** `waiting`: what was chosen has to fit beside so many files that wait on the card. */
+export function sayTooMany(files: number, waiting = 0): string {
+  if (waiting > 0) {
+    return `This does not fit beside the ${formatCount(waiting, 'file')} to look at above. Decide about ${one(waiting, 'it', 'them')} first, or choose a smaller part:`;
+  }
   if (files <= CHANGE_LIMITS.files) return `${formatCount(files, 'file')} changed. That is too much text for one look. Choose a part:`;
   return `${files.toLocaleString('en-US')} files changed. At most ${CHANGE_LIMITS.files} go into one look. Choose a part:`;
 }
+export const sayMoreFolders = (count: number): string => `${formatCount(count, 'more folder')} ${one(count, 'comes', 'come')} when you are through with these.`;
 /** One part that is too large by itself is split by the next look. Several have to fit together. */
 export const fitsOneLook = (parts: readonly { files: number }[]): boolean =>
   parts.length === 1 || (parts.length > 1 && parts.reduce((sum, { files }) => sum + files, 0) <= CHANGE_LIMITS.files);

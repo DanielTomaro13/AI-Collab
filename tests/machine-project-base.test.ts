@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { describe, expect, it } from 'vitest';
 import type { ProjectMark, WalkEntry } from '../src/server/machines/project/types.js';
 import { compare, groupsOf, isInPart } from '../src/server/machines/project/compare.js';
@@ -155,38 +156,59 @@ describe('the list of a workspace against it', () => {
   const entry = (name: string, o: Partial<WalkEntry> = {}): WalkEntry => ({ path: name, kind: 'file', bytes: 1, mayRun: false, digest: name, changedAt: 1, ...o });
   const against = (base: BaseFile[], entries: WalkEntry[], o: { isAll?: boolean; part?: string[] } = {}) =>
     compare(new Map(base.map((one) => [one.path, one])), new Map(entries.map((one) => [one.path, one])), { isAll: true, part: null, ...o });
-  const short = ({ found, stays, same, isMostGone }: ReturnType<typeof compare>) => ({
+  const short = ({ found, stays, same, isMostGone }: Awaited<ReturnType<typeof compare>>) => ({
     found: found.map(({ path: name, digest }) => `${digest === '' ? '-' : '+'}${name}`), stays: stays.map(({ path: name, why }) => `${name} ${why}`), same, isMostGone,
   });
 
-  it('tells new, changed and gone ones apart', () => {
-    expect(short(against([file('a'), file('b'), file('c')], [entry('a'), entry('b', { digest: 'x' }), entry('d')])))
+  it('tells new, changed and gone ones apart', async () => {
+    expect(short(await against([file('a'), file('b'), file('c')], [entry('a'), entry('b', { digest: 'x' }), entry('d')])))
       .toEqual({ found: ['+b', '+d', '-c'], stays: [], same: ['a'], isMostGone: false });
   });
 
-  it('calls nothing gone when not everything was looked at, or when something is in the way', () => {
+  it('calls nothing gone when not everything was looked at, or when something is in the way', async () => {
     const base = [file('a'), file('src/b'), file('lib/c')];
-    expect(short(against(base, [entry('a')], { isAll: false }))).toMatchObject({ found: [] });
-    expect(short(against(base, [entry('a'), entry('src', { kind: 'link', digest: null }), entry('lib', { kind: 'other', digest: null })])))
+    expect(short(await against(base, [entry('a')], { isAll: false }))).toMatchObject({ found: [] });
+    expect(short(await against(base, [entry('a'), entry('src', { kind: 'link', digest: null }), entry('lib', { kind: 'other', digest: null })])))
       .toEqual({ found: [], stays: ['src link', 'lib not_a_file'], same: ['a'], isMostGone: false });
-    expect(short(against(base, [], { part: ['src'] }))).toMatchObject({ found: ['-src/b'] });
+    expect(short(await against(base, [], { part: ['src'] }))).toMatchObject({ found: ['-src/b'] });
   });
 
-  it('knows what stayed out, and does not take something else for it', () => {
+  it('knows what stayed out, and does not take something else for it', async () => {
     const base = [file('a'), file('data.csv', { why: 'too_big', digest: '' }), file('logo.png', { at: null })];
-    expect(short(against(base, [entry('a'), entry('data.csv'), entry('logo.png', { digest: 'x' }), entry('data.csv/x')])).stays)
+    expect(short(await against(base, [entry('a'), entry('data.csv'), entry('logo.png', { digest: 'x' }), entry('data.csv/x')])).stays)
       .toEqual(['data.csv too_big', 'logo.png not_text', 'data.csv/x too_big']);
   });
 
-  it('takes no name that is the same one on a Mac', () => {
-    expect(short(against([file('src/a')], [entry('src/a'), entry('SRC/a'), entry('new'), entry('New')])))
+  it('takes no name that is the same one on a Mac', async () => {
+    expect(short(await against([file('src/a')], [entry('src/a'), entry('SRC/a'), entry('new'), entry('New')])))
       .toEqual({ found: ['+new'], stays: ['SRC/a same_name', 'New same_name'], same: ['src/a'], isMostGone: false });
   });
 
-  it('calls most of it gone only when it is more than twenty and more than half', () => {
+  it('tells each of several files that are the same one on a Mac, also when that one is gone', async () => {
+    expect(short(await against([file('README.md')], [entry('Readme.md'), entry('readme.md')])))
+      .toEqual({ found: ['+README.md'], stays: ['readme.md same_name'], same: [], isMostGone: false });
+  });
+
+  it('lets others work while very many names are compared, and ends when nobody waits for it', async () => {
+    const deep = Array.from({ length: 400 }, () => 'a').join('/');
+    const entries = new Map(Array.from({ length: 4_000 }, (_, i) => entry(`${deep}/f${i}`)).map((one) => [one.path, one]));
+    const delay = monitorEventLoopDelay({ resolution: 5 });
+    delay.enable();
+    const { found } = await compare(new Map(), entries, { isAll: true, part: null });
+    delay.disable();
+    expect(found).toHaveLength(4_000);
+    // In one go this takes many times as long.
+    expect(delay.max / 1e6).toBeLessThan(400);
+
+    const over = new AbortController();
+    setTimeout(() => over.abort(new Error('Nobody waits.')), 1);
+    await expect(compare(new Map(), entries, { isAll: true, part: null, signal: over.signal })).rejects.toThrow('Nobody waits.');
+  }, 60_000);
+
+  it('calls most of it gone only when it is more than twenty and more than half', async () => {
     const base = (n: number) => Array.from({ length: n }, (_, i) => file(`f${i}`));
-    const left = (n: number, there: number) => against(base(n), base(there).map(({ path: name }) => entry(name))).isMostGone;
-    expect([left(41, 20), left(42, 21), left(20, 0), left(21, 0), left(100, 60)]).toEqual([true, false, false, true, false]);
+    const left = async (n: number, there: number) => (await against(base(n), base(there).map(({ path: name }) => entry(name)))).isMostGone;
+    expect(await Promise.all([left(41, 20), left(42, 21), left(20, 0), left(21, 0), left(100, 60)])).toEqual([true, false, false, true, false]);
   });
 
   it('makes groups by folder, and splits one that is too large where its files part ways', () => {
@@ -194,6 +216,9 @@ describe('the list of a workspace against it', () => {
     expect(groupsOf([...files(301, 'web/src/pages/'), ...files(20, 'web/src/lib/'), ...files(2, 'web/src/'), ...files(200, 'docs/a/'), ...files(3, '')])).toEqual([
       { folder: 'web/src/pages', files: 301 }, { folder: 'docs', files: 200 }, { folder: 'web/src/lib', files: 20 }, { folder: '', files: 3 }, { folder: 'web/src/', files: 2 },
     ]);
+    // Those that part ways a long way up, whatever begins with the same letters.
+    expect(groupsOf([...files(200, 'web/a/b/c/'), ...files(200, 'web/ab/'), ...files(1, 'web/a/b2/')]))
+      .toEqual([{ folder: 'web/a', files: 201 }, { folder: 'web/ab', files: 200 }]);
     const inPart = (part: string) => ['a', 'web/src/a', 'web/src/lib/a', 'web/srcs/a'].filter((name) => isInPart(name, [part]));
     expect([inPart(''), inPart('web/src'), inPart('web/src/')]).toEqual([['a'], ['web/src/a', 'web/src/lib/a'], ['web/src/a']]);
   });

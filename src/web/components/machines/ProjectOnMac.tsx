@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ChangeProject, ProjectHere } from '../../../shared/machines.js';
-import { BROUGHT_LATER, sayBoth, sayOnMac, sayTaken, textOf } from '../../lib/projects.js';
+import { BROUGHT_LATER, sayBoth, sayOnMac, sayTaken, sayWhich, textOf } from '../../lib/projects.js';
 import { SecondTap } from '../SecondTap.js';
 import { Said } from '../WithCode.js';
 
@@ -61,7 +61,7 @@ export function ProjectOnMac({ here, online, onChange, onMore }: ProjectOnMacPro
             onYes={() => change({ over: [...over, path] })}
             onNo={() => setAsking(null)}
           >
-            <Said words={words} />
+            <Said words={sayWhich(path)} />
           </SecondTap>
         ) : (
           <div key={path} className="project-line">

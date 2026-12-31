@@ -86,9 +86,11 @@ export function AccessSheet({
   /** They may use the workspace, but not read files, so one with a project in it stays closed for them. */
   const keptOut = (id: ProviderId): boolean =>
     projectInIt !== null && workspaceBlock(id, workspace!.overview!, providers) === null && !mayWorkThere(id, projectInIt, overview);
+  /** The switch of the conversation is on, and does nothing as long as all of them are off. */
+  const areAllOff = workspace?.overview?.setup?.isOn === false;
   /** What an AI in the workspace gets of the project in it. */
   const inIt =
-    overview && workspace?.overview && projectInIt && projectInIt.state !== 'out'
+    overview && workspace?.overview && !areAllOff && projectInIt && projectInIt.state !== 'out'
       ? describeAgentAccess(overview, agents.filter((id) => workspaceBlock(id, workspace.overview!, providers) === null), {
           ...choices, workspaceId: projectInIt.project, changeFiles: projectInIt.suggests,
         })
@@ -145,7 +147,9 @@ export function AccessSheet({
             without={autoPicks || !workspace.isAsked || !workspace.overview ? [] : agents.filter(keptOut)}
             isAnswering={workspace.isAnswering}
             online={workspace.online}
+            isShown={open}
             onSetUpYes={workspace.onSetUpYes}
+            onToast={workspace.onToast}
           />
         )}
         {isApart && <NotTogether choice={workspace} hasConnections={(services?.overview?.connections.length ?? 0) > 0} />}
@@ -272,7 +276,9 @@ export function AccessSheet({
                     {isInIt && workspace.overview && (
                       <AccessState
                         label="Workspace"
-                        block={keptOut(state.agentId) ? 'settings' : workspaceBlock(state.agentId, workspace.overview, providers)}
+                        block={
+                          areAllOff ? 'all_off' : keptOut(state.agentId) ? 'unread' : workspaceBlock(state.agentId, workspace.overview, providers)
+                        }
                       />
                     )}
                     {inIt.filter(({ agentId }) => agentId === state.agentId).map(({ files, changes }) => (

@@ -147,7 +147,7 @@ import { MemoryHere, ShowAi } from './lib/ais-context.js';
 import { useAisSheet } from './lib/use-ais-sheet.js';
 import { useMemory } from './lib/use-memory.js';
 import { useSchedules } from './lib/use-schedules.js';
-import { findStopped, mayWorkThere } from './lib/projects.js';
+import { findStopped, mayWorkThere, whyWithout } from './lib/projects.js';
 import { choiceOf, projectState, type NewProject } from './lib/use-project.js';
 import { useWorkspaces, whatHappened, WorkspaceHere, WorkspaceOfTurns, type WorkspaceHereState } from './lib/use-workspaces.js';
 import { agentsAtLimit, intentOf as intentOfMessage } from './lib/waiting.js';
@@ -2137,6 +2137,12 @@ export function App() {
     document.addEventListener('visibilitychange', look);
     return () => document.removeEventListener('visibilitychange', look);
   }, [canUseLiveSession, hasChanges, agentsWork, reloadChangesSoon]);
+  // The list of the folders is asked for more often, and says first that one is there again.
+  const waitsForFolder = changes.sets.some(({ blocked }) => blocked === 'folder_missing' || blocked === 'folder_closed');
+  const folders = JSON.stringify(access?.projects);
+  useEffect(() => {
+    if (canUseLiveSession && waitsForFolder) reloadChangesSoon();
+  }, [canUseLiveSession, waitsForFolder, folders, reloadChangesSoon]);
 
   // Messages at the bottom of the screen float above the prompt box, however tall that is.
   const dockRef = useRef<HTMLElement | null>(null);
@@ -2232,7 +2238,10 @@ export function App() {
   /** What the Mac has not said counts as it was. Where workspaces are off, the switch of a conversation does nothing. */
   const hasWorkspace = machineHere?.isOn === true && (workspaces.overview === null || workspaces.overview.setup?.isOn === true);
   const { given: filesGiven } = workspaces;
-  const inWorkspace = useMemo(() => ({ runs: new Set(runs.filter(isInWorkspace).map(({ id }) => id)), given: filesGiven }), [runs, filesGiven]);
+  const inWorkspace = useMemo(
+    () => ({ runs: new Set(runs.filter(isInWorkspace).map(({ id }) => id)), without: whyWithout(runs), given: filesGiven }),
+    [runs, filesGiven],
+  );
   const { runs: workspaceRuns } = inWorkspace;
   /** The copy of a folder in the workspace, here or in the next conversation. */
   const project = projectState({
@@ -3468,7 +3477,7 @@ export function App() {
 
   /** What stands behind the tab "Connections". */
   const connections = services && (
-    <ConnectionsPane connections={services} tasks={schedules.overview?.tasks} onToast={pushToast} onLowered={() => void schedules.refresh()} />
+    <ConnectionsPane connections={services} tasks={schedules.overview?.tasks} onToast={pushToast} onLowered={() => void schedules.refresh()} isForYes={librarySheet.isForYes} />
   );
 
   const openChanges = (setId: string) => {
@@ -3545,6 +3554,11 @@ export function App() {
 
   const showSwUpdateToast = Boolean((waitingSw || shellUpdateAvailable) && !atWork);
 
+  /** What was said while the workspace got ready stays below the answer, so nothing has to lie on the screen for it. */
+  const standsAtAnswer = (notice: string) =>
+    messages.some(({ id, runId, agentId, status }) =>
+      status !== 'streaming' && agentId !== null &&
+      (workspaces.answers[id]?.project?.notes.includes(notice) || inWorkspace.without.get(runId ?? '')?.[agentId] === notice));
   const notifications = (
     <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
       {showSwUpdateToast && (
@@ -3566,9 +3580,11 @@ export function App() {
           </button>
         </div>
       )}
-      {notices.map((message) => (
+      {notices.filter((message) => !standsAtAnswer(message)).map((message) => (
         <div key={message} className="toast-item">
-          <span>{message}</span>
+          <span>
+            <WithCode text={message} />
+          </span>
         </div>
       ))}
       {toasts.map((t) => (
@@ -3718,7 +3734,7 @@ export function App() {
           changeSets={changes.sets}
           toolCalls={toolCalls.calls}
           onAnswerCall={toolCalls.answer}
-          onSetUpYes={() => librarySheet.show('connections')}
+          onSetUpYes={librarySheet.showYes}
           changesOnline={canDecideChanges}
           onOpenChanges={openChanges}
           onUndoChanges={async (setId) => {
@@ -4005,6 +4021,7 @@ export function App() {
                   project={chosenProject}
                   services={hasWorkspace ? [] : services?.namesOn}
                   hasWorkspace={hasWorkspace}
+                  inWorkspace={projectHere && projectHere.state !== 'out' ? projectHere.name : undefined}
                   ineffective={accessIneffective}
                   loading={choicesLoading}
                   onOpen={() => setAccessSheetOpen(true)}
@@ -4204,8 +4221,9 @@ export function App() {
           isAnswering: isInWorkspace(activeRun),
           onSetUpYes: () => {
             setAccessSheetOpen(false);
-            librarySheet.show('connections');
+            librarySheet.showYes();
           },
+          onToast: pushToast,
           onNew: goOnInNew,
         }}
         onChange={changeChoices}
@@ -4371,7 +4389,14 @@ export function App() {
           return null;
         }}
         onAskForChange={(file) => writeAboutChange(`${file.path}: `)}
-        onAskAgain={(file) => writeAboutChange(askAgainText(file))}
+        onAskAgain={async (file) => {
+          const here = openSet?.workspace !== undefined && projectHere?.state === 'in' ? projectHere : null;
+          const over = here?.wish?.over ?? [];
+          // The one of the Mac is not in the workspace, so it has to go in before anybody can look at it.
+          const problem = here && !over.includes(file.path) ? await project.change({ over: [...over, file.path] }) : null;
+          if (problem === null) writeAboutChange(askAgainText(file));
+          return problem;
+        }}
       />
 
       <WorkSheet

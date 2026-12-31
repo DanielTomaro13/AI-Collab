@@ -399,7 +399,14 @@ export interface ProjectLook {
   /** The owner did not take them, and they are still there. */
   notTaken: number;
   /** Nothing was fetched, because it is too much for one look. An empty `folder`: the files at the top. */
-  tooMany?: { files: number; groups: { folder: string; files: number }[] };
+  tooMany?: {
+    files: number;
+    groups: { folder: string; files: number }[];
+    /** So many more folders, which have their turn later. */
+    moreGroups?: number;
+    /** What was chosen did not fit beside so many files that wait on the card. */
+    waiting?: number;
+  };
   /** Most of it is gone in the workspace, so nothing is suggested. */
   isMostGone: boolean;
 }

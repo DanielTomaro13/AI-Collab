@@ -65,15 +65,19 @@ export function findProject(
 export const mayChange = (choices: ConversationChoices, project: ProjectSummary | null): boolean =>
   choices.changeFiles && project !== null && project.changes;
 
-/** The state of a conversation in a few words, such as `Web`, `Reads: shop`, `Changes: shop`, `Web + Notion` or `Workspace`. */
+/**
+ * The state of a conversation in a few words, such as `Web`, `Reads: shop`, `Changes: shop`, `Web + Notion`, `Workspace` or
+ * `Workspace: shop`. `inIt`: the folder with a copy in the workspace.
+ */
 export function describeChoices(
   choices: ConversationChoices,
   project: ProjectSummary | null,
   services: readonly string[] = [],
   hasWorkspace = false,
+  inIt?: string,
 ): string {
   // Never together with a folder or a connection.
-  if (hasWorkspace) return choices.webAccess ? 'Web + workspace' : 'Workspace';
+  if (hasWorkspace) return `${choices.webAccess ? 'Web + workspace' : 'Workspace'}${inIt ? `: ${inIt}` : ''}`;
   const connections = services.length > 1 ? `${services.length} connections` : services[0];
   if (!connections) return describeOwn(choices, project);
   const isAlone = !choices.webAccess && !project;
@@ -91,7 +95,7 @@ function describeOwn(choices: ConversationChoices, project: ProjectSummary | nul
 }
 
 /** `null` when the agent can use it, otherwise why it cannot. */
-export type AccessBlock = 'not_chosen' | 'settings' | 'connection' | 'folder' | 'mac' | 'too_old' | 'paid' | 'linked' | null;
+export type AccessBlock = 'not_chosen' | 'settings' | 'unread' | 'all_off' | 'connection' | 'folder' | 'mac' | 'too_old' | 'paid' | 'linked' | null;
 
 export interface AgentAccessState {
   agentId: ProviderId;
@@ -138,6 +142,8 @@ export function describeAgentAccess(
 export const BLOCK_REASONS: Record<Exclude<AccessBlock, null>, string> = {
   not_chosen: 'Off',
   settings: 'Off under Your AIs',
+  unread: 'Not while it may not read files',
+  all_off: 'Switched off',
   connection: 'Not possible with this connection',
   folder: 'Folder not found on the Mac',
   mac: 'Not allowed on your Mac',

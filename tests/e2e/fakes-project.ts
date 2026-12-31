@@ -107,6 +107,11 @@ export class FakeProject extends FakeMachines {
   override async serve(page: Page): Promise<void> {
     await this.connections.serve(page);
     await super.serve(page);
+    // The device is set up on the page itself.
+    await page.route('**/api/yes-key', (route) => {
+      this.spki = (route.request().postDataJSON() as { spki: string }).spki;
+      return route.fallback();
+    });
     await page.route('**/api/access', (route) => (route.request().method() === 'GET' ? route.fulfill({ json: this.access }) : route.fallback()));
     await page.route(/\/api\/(new-thread|threads\/[^/]+)\/project(\/(look|find))?(\?|$)/, (route) => this.ofProject(page, route));
     await page.route(/\/api\/runs\/[^/]+\/again$/, (route) => {

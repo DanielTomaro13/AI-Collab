@@ -128,6 +128,8 @@
 
 .second-tap-buttons button {
   flex: 1 1 auto;
+  /* With larger text the words take two lines. */
+  padding-block: 6px;
 }
 
 /* The sheet ------------------------------------------------------------------------------------ */

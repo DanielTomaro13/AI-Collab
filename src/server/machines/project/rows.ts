@@ -32,7 +32,9 @@ export interface Stays {
 }
 
 /** What the last look found, apart from what is on the card. Who may not suggest is found out each time anew. */
-export interface StoredLook extends Pick<ProjectLook, 'moreStay' | 'ignored' | 'tooMany' | 'isMostGone'> {
+export interface StoredLook extends Pick<ProjectLook, 'moreStay' | 'ignored' | 'isMostGone'> {
+  /** `isBeside`: what was chosen did not fit beside what waits on the card. */
+  tooMany?: Omit<NonNullable<ProjectLook['tooMany']>, 'waiting'> & { isBeside?: boolean };
   stays: Stays[];
   /** Not suggested, and too many to know each of them. */
   more: { agent: ProviderId; files: number } | null;
@@ -128,6 +130,8 @@ const stored = (value: Values[keyof Values]): string | number | null =>
 const FILE = 'path, why, digest, bytes, mode, at, stamp';
 /** What counts now at `nr`, or did when that was the number. */
 const COUNTED = 'from_nr <= ? AND (to_nr IS NULL OR to_nr > ?)';
+
+const ON_THE_WAY = "fate = 'held' AND by_json = '[]'";
 
 const toFile = ({ path, why, digest, bytes, mode, at, stamp }: FileRow): BaseFile => ({
   path, why, digest: digest ?? '', bytes: bytes ?? 0, mode: mode ?? 0, at, stamp,
@@ -361,6 +365,36 @@ export class ProjectRows {
          WHERE s.thread_id = ? AND s.status = 'applied' AND f.path = ? AND f.base_digest = ? AND f.inside_digest = ?`,
       threadId, path, baseDigest, insideDigest,
     ) !== undefined;
+  }
+
+  // On the way from the Mac
+
+  /**
+   * Written down before they are sent, because the app can end before it says that they went in. They have no names, and nobody
+   * can say that an AI has made them. A version that an AI has made as well stays its own.
+   */
+  onTheWay(threadId: string, files: Iterable<Pick<Version, 'path' | 'digest' | 'bytes'>>): void {
+    this.db.transaction(() => {
+      for (const { path, digest, bytes } of files) {
+        this.db.run(
+          `INSERT INTO machine_project_versions (thread_id, path, digest, by_json, fate, bytes, at, seen_at) VALUES (?, ?, ?, '[]', 'held', ?, NULL, 0)
+             ON CONFLICT DO NOTHING`, threadId, path, digest, bytes,
+        );
+      }
+    });
+  }
+
+  /** Those of which nobody knows whether they went in. */
+  wereOnTheWay(threadId: string): Pick<Version, 'path' | 'digest'>[] {
+    return this.db.all(`SELECT path, digest FROM machine_project_versions WHERE thread_id = ? AND ${ON_THE_WAY} ORDER BY path`, threadId);
+  }
+
+  /** Without `paths` all of them. */
+  areThrough(threadId: string, paths?: readonly string[]): void {
+    this.db.run(
+      `DELETE FROM machine_project_versions WHERE thread_id = ? AND ${ON_THE_WAY} AND (? IS NULL OR path IN (SELECT value FROM json_each(?)))`,
+      threadId, ...(paths ? [JSON.stringify(paths), JSON.stringify(paths)] : [null, '[]']),
+    );
   }
 
   // Answers

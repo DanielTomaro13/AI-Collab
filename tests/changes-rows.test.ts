@@ -71,6 +71,21 @@ describe('names that are looked up', () => {
   });
 });
 
+it('names that lie a long way down are found as fast as others', () => {
+  const deep = Array.from({ length: 400 }, () => 'a').join('/');
+  const known = knownNames({ files: new Map([['a.ts', { mode: 0o644 }]]), notCopied: [] });
+  const started = performance.now();
+  for (let i = 0; i < 2_000; i += 1) {
+    expect(known.problemOf(`${deep}/new-${i}.ts`)).toBeNull();
+    known.add(`${deep}/new-${i}.ts`);
+  }
+  // With a look at each whole path above them it takes many times as long.
+  expect(performance.now() - started).toBeLessThan(5_000);
+  expect(known.problemOf(`${deep}/NEW-3.ts`)).toBe('same_name');
+  expect(known.problemOf(deep)).toBe('not_a_file');
+  expect(known.problemOf(`${deep.slice(0, -1)}A/x.ts`)).toBe('same_name');
+});
+
 describe('a lock file', () => {
   const isMarked = (name: string, before: string | null, after: string) =>
     marksOf({ path: name, before, after, mode: null }).includes('new_address');

@@ -4,7 +4,7 @@ import type { ProjectHere, ProjectOffer } from '../../../shared/machines.js';
 import type { ProviderId } from '../../../shared/types.js';
 import { groupNotCopied, REASON_WORDS } from '../../lib/changes.js';
 import { plainLine } from '../../lib/machines.js';
-import { ADD_FOLDER_COMMAND, countOut, formatBytes, isInside, sayCannot, sayNotThere, sayOut, sayStaysOut, sayWhere, sayWithout } from '../../lib/projects.js';
+import { ADD_FOLDER_COMMAND, countOut, formatBytes, isInside, sayCannot, sayNotIn, sayNotThere, sayOut, sayStaysOut, sayWhere, sayWithout } from '../../lib/projects.js';
 import type { ProjectState } from '../../lib/use-project.js';
 import { whatHappened } from '../../lib/use-workspaces.js';
 import { formatCount } from '../../lib/work.js';
@@ -17,6 +17,8 @@ import { ProjectOnMac } from './ProjectOnMac.js';
 
 /** Whoever goes through the folders with the arrow keys does not want each of them read. */
 const WAIT_MS = 300;
+/** What was signed counts for at least five minutes from when the Mac gave the text for it. */
+const FRESH_MS = 4 * 60_000;
 
 interface ProjectChoiceProps {
   project: ProjectState;
@@ -26,23 +28,38 @@ interface ProjectChoiceProps {
   /** Something is being written here with the workspace. */
   isAnswering: boolean;
   online: boolean;
+  /** The sheet around it is open. */
+  isShown: boolean;
   /** To the place where this device is set up for a yes. */
   onSetUpYes: () => void;
+  onToast: (message: string) => void;
 }
 
 /** In "What agents can use here", while the workspace is on: which folder of the owner has a copy in it. */
 export function ProjectChoice(props: ProjectChoiceProps) {
-  const { project, access, without, online, onSetUpYes } = props;
+  const { project, access, without, online, isShown, onSetUpYes, onToast } = props;
   const { here } = project;
   const id = useId();
   const [asked, setAsked] = useState<ProjectSummary | null>(null);
   const [tookOut, setTookOut] = useState<string | null>(null);
+  const [saidYes, setSaidYes] = useState(false);
   const outRef = useRef<HTMLParagraphElement | null>(null);
+  const noneRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     // The button that was tapped is gone.
     if (tookOut) outRef.current?.focus();
   }, [tookOut]);
   const isChosen = here !== null && here.state !== 'out';
+  /** Picked, and nobody has said yes to it. */
+  const open = useRef<string | null>(null);
+  open.current = asked && !isChosen ? asked.name : null;
+  const isLeaving = useRef(false);
+  const wasShown = useRef(isShown);
+  useEffect(() => {
+    if (wasShown.current && !isShown && open.current !== null && !isLeaving.current) onToast(sayNotIn(open.current));
+    wasShown.current = isShown;
+    if (isShown) isLeaving.current = false;
+  }, [isShown, onToast]);
   const projects = access?.projects ?? [];
   const notThere = here && sayNotThere(without, here);
   return (
@@ -54,7 +71,7 @@ export function ProjectChoice(props: ProjectChoiceProps) {
         A copy goes into the workspace. Your folder stays as it is. Nothing gets back into it without your yes.
       </p>
       {isChosen ? (
-        <Chosen {...props} here={here} onOut={() => setTookOut(here.name)} />
+        <Chosen {...props} here={here} isNew={saidYes} onOut={() => (setSaidYes(false), setTookOut(here.name))} />
       ) : (
         <>
           {tookOut && (
@@ -65,7 +82,7 @@ export function ProjectChoice(props: ProjectChoiceProps) {
           {projects.length > 0 && (
             <div className="choice-list" role="radiogroup" aria-labelledby={id}>
               <label className="choice-row">
-                <input type="radio" name="workspace-project" checked={!asked} onChange={() => setAsked(null)} />
+                <input ref={noneRef} type="radio" name="workspace-project" checked={!asked} onChange={() => setAsked(null)} />
                 <span className="option-card-title">None</span>
               </label>
               {projects.map((one) => (
@@ -94,7 +111,28 @@ export function ProjectChoice(props: ProjectChoiceProps) {
               No folders yet. Add one on the Mac: <code>{ADD_FOLDER_COMMAND}</code>
             </p>
           )}
-          {asked && <Offer key={asked.id} asked={asked} project={project} online={online} onSetUpYes={onSetUpYes} onDone={() => setAsked(null)} />}
+          {asked && (
+            <Offer
+              key={asked.id}
+              asked={asked}
+              project={project}
+              online={online}
+              isShown={isShown}
+              onSetUpYes={() => {
+                isLeaving.current = true;
+                onSetUpYes();
+              }}
+              onNo={() => {
+                setAsked(null);
+                // The button that was tapped is gone.
+                noneRef.current?.focus();
+              }}
+              onDone={() => {
+                setAsked(null);
+                setSaidYes(true);
+              }}
+            />
+          )}
         </>
       )}
       {notThere && <p className="notice-box">{notThere}</p>}
@@ -103,41 +141,65 @@ export function ProjectChoice(props: ProjectChoiceProps) {
 }
 
 /** What would go in, and the yes for it. Until that nothing of the folder went anywhere. */
-function Offer({ asked, project, online, onSetUpYes, onDone }: {
+function Offer({ asked, project, online, isShown, onSetUpYes, onNo, onDone }: {
   asked: ProjectSummary;
   project: ProjectState;
   online: boolean;
+  isShown: boolean;
   onSetUpYes: () => void;
+  onNo: () => void;
   onDone: () => void;
 }) {
   const id = useId();
-  const [offer, setOffer] = useState<ProjectOffer | null>(null);
+  const [known, setKnown] = useState<{ offer: ProjectOffer; about: string; at: number } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [withMedia, setWithMedia] = useState(false);
   const [busy, setBusy] = useState(false);
   const [times, setTimes] = useState(0);
   const [mustSetUp, setMustSetUp] = useState(false);
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const lookRef = useRef(project.look);
-  lookRef.current = project.look;
+  const latest = useRef({ look: project.look, known });
+  latest.current = { look: project.look, known };
+  const offer = known?.offer ?? null;
+  /** The text to sign is for one conversation, comes only for a device that is set up, and counts once. */
+  const about = JSON.stringify([project.threadId, project.canSayYes, times]);
+  const isOld = known !== null && known.about !== about;
 
   useEffect(() => {
+    if (!isShown) return;
     let isHere = true;
-    const timer = window.setTimeout(() => {
-      lookRef.current(asked.id).then(
-        (next) => isHere && setOffer(next),
-        (err: unknown) => isHere && setProblem(whatHappened(err)),
-      );
-    }, times === 0 ? WAIT_MS : 0);
+    let timer: number | undefined;
+    const lookIn = (ms: number) => {
+      timer = window.setTimeout(() => {
+        latest.current.look(asked.id).then(
+          (next) => {
+            if (!isHere) return;
+            setKnown({ offer: next, about, at: Date.now() });
+            lookIn(FRESH_MS);
+          },
+          (err: unknown) => {
+            if (!isHere) return;
+            // One that still counts stays, and it is looked at again with the next opening or tap.
+            if (latest.current.known?.about === about) return;
+            setKnown(null);
+            setProblem(whatHappened(err));
+          },
+        );
+      }, ms);
+    };
+    const before = latest.current.known;
+    if (before?.about === about) lookIn(Math.max(0, before.at + FRESH_MS - Date.now()));
+    else lookIn(before === null && times === 0 ? WAIT_MS : 0);
     return () => {
       isHere = false;
       window.clearTimeout(timer);
     };
-  }, [asked.id, times]);
+  }, [asked.id, about, times, isShown]);
+  const hasOffer = offer !== null;
   useEffect(() => {
     // Below several folders it would be out of sight, and the tap would seem to do nothing.
-    if (offer || mustSetUp) boxRef.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [offer, mustSetUp]);
+    if (hasOffer || mustSetUp) boxRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [hasOffer, mustSetUp]);
 
   const cannot = offer && sayCannot(offer);
   const isAsking = offer !== null && cannot === null;
@@ -221,10 +283,10 @@ function Offer({ asked, project, online, onSetUpYes, onDone }: {
       )}
       {isAsking && (
         <div className="second-tap-buttons">
-          <button type="button" className="btn-secondary" disabled={busy} onClick={onDone}>
+          <button type="button" className="btn-secondary" disabled={busy} onClick={onNo}>
             Not now
           </button>
-          <button type="button" className="btn-primary" disabled={busy || !online} onClick={say}>
+          <button type="button" className="btn-primary" disabled={busy || isOld || !online} onClick={say}>
             Yes, with {faceWords()}
           </button>
         </div>
@@ -269,11 +331,19 @@ function StaysOut({ offer: { leftOut } }: { offer: ProjectOffer }) {
   );
 }
 
-function Chosen({ project, here, access, isAnswering, online, onOut }: ProjectChoiceProps & { here: ProjectHere; onOut: () => void }) {
+/** `isNew`: the owner has just said yes to it. */
+function Chosen({ project, here, access, isAnswering, online, isNew, onOut }: ProjectChoiceProps & { here: ProjectHere; isNew: boolean; onOut: () => void }) {
   const [isAsking, setIsAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const takeOutRef = useRef<HTMLButtonElement | null>(null);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!isNew) return;
+    // The offer was much taller, so this can be out of sight, and the button that was tapped is gone.
+    rowRef.current?.focus({ preventScroll: true });
+    rowRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [isNew]);
   const folder = access?.projects.find(({ id }) => id === here.project);
   // Taken off the list on the Mac, it has nothing to suggest changes to.
   const isOpen = folder?.changes === true;
@@ -292,7 +362,7 @@ function Chosen({ project, here, access, isAnswering, online, onOut }: ProjectCh
   };
   return (
     <>
-      <div className="machine-not-here project-here">
+      <div ref={rowRef} className="machine-not-here project-here" tabIndex={-1}>
         <FolderIcon size={18} />
         <span className="switch-row-text">
           <span className="option-card-title">{here.name}</span>

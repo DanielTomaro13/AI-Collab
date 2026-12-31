@@ -151,6 +151,11 @@ export class MachineTurn implements TurnParts {
     }
   }
 
+  /** A command that has ended can have left something that goes on. It would work into the answer of somebody else. */
+  private async stopRest(): Promise<void> {
+    if (this.started.size > 0) await this.woken.line.stopAll().catch(() => undefined);
+  }
+
   /** The answer is over. What it started ends, and what comes too late reaches nothing. `isStopped`: the machine goes off right after this. */
   async close(isStopped = false): Promise<void> {
     if (this.isOver) return;
@@ -159,7 +164,7 @@ export class MachineTurn implements TurnParts {
     if (this.woken.line.ended === null && !isStopped) {
       const limit = new AbortController();
       await Promise.race([
-        Promise.all([...this.running].map((id) => this.stopJob(id))),
+        Promise.all([...this.running].map((id) => this.stopJob(id))).then(() => this.stopRest()),
         sleep(END_MS, undefined, { ref: false, signal: limit.signal }).catch(() => undefined),
       ]);
       limit.abort();

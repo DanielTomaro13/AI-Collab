@@ -41,12 +41,15 @@ export function toldOf(
   };
 }
 
-/** For a path as an AI gives it to a tool: from the folder of the workspace, or whole. */
+/**
+ * For a path as an AI gives it to a tool: from the folder of the workspace, or whole. Only what the name itself says, or a file
+ * that is there: that one of this name stayed out on the Mac is told to the owner alone.
+ */
 function whyItStays(base: ReadonlyMap<string, BaseFile>, { work, folder }: { work: string; folder: string }): (written: string) => FileReason | null {
   let names: KnownNames | null = null;
   return (written) => {
     const below = path.posix.relative(folder, path.posix.resolve(work, written));
     if (below === '' || below === '..' || below.startsWith('../')) return null;
-    return (names ??= namesOf(base)).problemOf(below);
+    return (names ??= namesOf(new Map([...base].filter(([, { why }]) => why === null)))).problemOf(below);
   };
 }

@@ -241,6 +241,19 @@ describe('a copy that is not whole', () => {
   });
 });
 
+it('says after a file was written only what its name says, and not that such a file stayed on the Mac', async () => {
+  const t = shopGround({ ...SHOP, 'keyed.js': `const key = '${KEY}';\n`, 'large.txt': 'x'.repeat(2_100_000), 'logo.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]) });
+  const { begun, answer } = await t.begin();
+  const why = (name: string) => begun!.told.staysThere(`shop/${name}`);
+  expect(['keyed.js', 'KEYED.js', 'large.txt', 'logo.png'].map(why)).toEqual([null, null, null, null]);
+  expect([why('.env'), why('.github/a.yml'), why('node_modules/a.js'), why('SRC/cart.ts')]).toEqual(['secret_name', 'protected', 'tool_folder', 'same_name']);
+  // The owner hears of it.
+  await t.step(answer);
+  write(t.inside(), { 'keyed.js': 'mine\n' });
+  await t.end(answer);
+  expect(t.project.of(t.threadId)?.look?.stays).toEqual([{ path: 'keyed.js', why: 'secret_text', isNew: true }]);
+});
+
 describe('its folder there', () => {
   it('never takes the place of something', async () => {
     const t = shopGround(SHOP);
@@ -344,9 +357,12 @@ describe('taken out', () => {
     const t = shopGround(SHOP);
     await t.begin();
     t.repo.deleteProject(t.shop.id);
-    expect((await t.begin()).begun).toBeNull();
+    // The owner reads it once, and no AI is told of it.
+    const words = '“shop” is not on the list on your Mac any more, so its copy was taken out of the workspace.';
+    expect((await t.begin()).begun).toEqual({ here: { name: 'shop', files: 0, notes: [words] }, told: null });
     expect(holds(t.config.paths.machinesDir, 'cart.ts')).toBe(false);
     expect(t.project.of(t.threadId)).toMatchObject({ state: 'out' });
+    expect((await t.begin()).begun).toBeNull();
   });
 
   it('makes room for another one', async () => {
