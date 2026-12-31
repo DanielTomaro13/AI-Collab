@@ -121,6 +121,8 @@ test('the sheet is the way from what everybody did to one of them, and back', as
 });
 
 test('says how each one is, and coming back leads to the place one left', async ({ page }) => {
+  // Low enough that the list is longer than the screen.
+  await page.setViewportSize({ width: 390, height: 600 });
   const { jobs } = await open(page);
   await openAis(page);
   await expect(aiRow(page, 'Claude')).toContainText('91%');

@@ -56,7 +56,7 @@ plain('while nothing is linked there is one quiet line under Your AIs, and nothi
   await expect(ais.getByText('npm run ais')).toBeHidden();
   expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await row.click();
-  await expect(ais.getByText('Ollama, LM Studio, DeepSeek, Qwen, Hugging Face')).toBeVisible();
+  await expect(ais.getByText('Ollama, LM Studio, DeepSeek, Qwen or Hugging Face')).toBeVisible();
   await expect(ais.getByText('npm run ais')).toBeVisible();
   await expect(ais.getByRole('button', { name: 'Copy npm run ais' })).toBeVisible();
 });
@@ -387,7 +387,7 @@ for (const text of ['100%', '150%']) {
     await expect(sheet.locator('.work-legend')).toBeVisible();
     await fits(page, 'dialog[open] .work-legend li', 'dialog[open] .agent-name-tag');
     await sheet.getByText('Days as a table').click();
-    await fits(page, 'dialog[open] .work-readout', 'dialog[open] .work-sentence', 'dialog[open] .work-share-head');
+    await fits(page, 'dialog[open] .work-readout', 'dialog[open] .work-sentence', 'dialog[open] .work-share-list .ai-door');
     expect(await sheet.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
   });
 
@@ -428,10 +428,12 @@ test('without credit it says once what to do, and "Check again" brings it back l
   await expect(warning).toContainText('Cloud Example: top up your account there.');
   expect((await warning.innerText()).match(/top up/gi)).toHaveLength(1);
   const ais = await openAis(page);
-  const row = aiRow(page, 'Cloud Example');
-  await expect(row).toContainText('Has no credit left');
+  await expect(aiRow(page, 'Cloud Example')).toContainText('No credit');
+  await openAi(page, 'Cloud Example');
+  const state = ais.getByRole('region', { name: 'Can it answer now' });
+  await expect(state).toContainText('Has no credit left');
   await ais.getByRole('button', { name: 'Check again' }).click();
-  await expect(row).not.toContainText('Has no credit left');
+  await expect(state).not.toContainText('Has no credit left');
   expect(asked).toEqual(['/api/providers/own:cloud00001/reset']);
   await ais.getByRole('button', { name: 'Close' }).click();
   await expect(warning).toHaveCount(0);

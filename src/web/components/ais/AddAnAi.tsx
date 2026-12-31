@@ -33,7 +33,8 @@ export function AddAnAi({ providers, isFirst }: { providers: ProviderHealth[]; i
         <div className="not-set-up-row">
           <span className="option-card-title">Another AI</span>
           <span className="option-card-desc">
-            On your own computer or from a company, such as Ollama, LM Studio, DeepSeek or Qwen. Link it on your Mac:
+            On your own computer or from a company, such as Ollama, LM Studio, DeepSeek, Qwen or Hugging Face. Link it on your
+            Mac:
           </span>
           <CommandLine command={AIS_COMMAND} />
         </div>
