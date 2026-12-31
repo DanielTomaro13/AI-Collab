@@ -1,4 +1,5 @@
 import type { Citation } from '../shared/access.js';
+import type { GivenFile, MachineAnswer, StepState } from '../shared/machines.js';
 import { readExtras } from '../shared/run-extras.js';
 import { jobsOfTeam, readRunTeam } from '../shared/saved-teams.js';
 import type {
@@ -38,6 +39,10 @@ export interface ConversationContent {
   workItems: WorkItemRecord[];
   attachments: AttachmentRecord[];
   teamQuestions: TeamQuestion[];
+  /** Files that went into the workspace. */
+  givenFiles?: GivenFile[];
+  /** What an answer did in the workspace. Null: it had none. */
+  workspaceOf?: (messageId: string) => MachineAnswer | null;
 }
 
 /**
@@ -45,7 +50,7 @@ export interface ConversationContent {
  * about, in the same words and the same order as on the screen.
  */
 export function formatConversation(content: ConversationContent, timeZone?: string): string {
-  const { thread, runs, rounds, attachments, workItems, teamQuestions } = content;
+  const { thread, runs, rounds, attachments, workItems, teamQuestions, givenFiles = [], workspaceOf } = content;
   const clock = makeClock(timeZone);
   const messages = withPeerNames(content.messages, rounds);
   const blocks = [`# ${oneLine(thread.title)}`, `*Saved from AI-Collab on ${clock.day(Date.now())}*`];
@@ -57,6 +62,9 @@ export function formatConversation(content: ConversationContent, timeZone?: stri
     if (question?.content.trim()) blocks.push(nest(question.content, 2));
     for (const picture of attachments.filter((a) => a.messageId === question?.id)) {
       blocks.push(`[Picture: ${oneLine(picture.filename)}]`);
+    }
+    for (const file of givenFiles.filter(({ messageId }) => messageId === question?.id)) {
+      blocks.push(`[File: ${oneLine(file.name)}]`);
     }
     if (run) blocks.push(...(turn.workflow ? formatWhoOfAll(turn.workflow.runs) : formatWho(run)));
     for (const note of turn.interjections) {
@@ -81,7 +89,7 @@ export function formatConversation(content: ConversationContent, timeZone?: stri
       answers.forEach((m, step) => {
         const label = run?.mode === 'relay' ? `Step ${step + 1}` : 'Answer';
         const role = m.stepRoleLabel ? `: ${m.stepRoleLabel}` : '';
-        blocks.push(...part(3, `${label}${role}`, m), ...formatSources(m.citations));
+        blocks.push(...part(3, `${label}${role}`, m), ...formatSources(m.citations), ...formatWorkspace(workspaceOf?.(m.id)));
       });
     }
   });
@@ -261,6 +269,35 @@ function formatSources(citations: readonly Citation[] | undefined): string[] {
   const links = toSafeLinks(citations);
   if (links.length === 0) return [];
   return ['Sources:', links.map((link) => `- ${oneLine(link.title)}: ${link.href}`).join('\n')];
+}
+
+const STEP_ENDS: Record<StepState, string> = {
+  running: 'still running', done: 'done', failed: 'did not work', stopped: 'stopped', unknown: 'its end was not seen',
+};
+const COMMAND_CHARS = 300;
+
+/** What was finished for the owner, and every step on the way there. The app forgets the steps after 90 days. */
+function formatWorkspace(answer: MachineAnswer | null | undefined): string[] {
+  if (!answer) return [];
+  const made = answer.made.map(({ name, isHere }) => `- ${oneLine(name)}${isHere ? '' : ' (only in the workspace)'}`);
+  if (answer.moreMade) made.push(`- ${answer.moreMade} more (only in the workspace)`);
+  const steps = answer.steps.map(({ why, command, state }) => {
+    const text = oneLine(command);
+    const short = text.length > COMMAND_CHARS ? `${text.slice(0, COMMAND_CHARS)}…` : text;
+    return `- ${[oneLine(why), short && asCode(short)].filter(Boolean).join(': ')} (${STEP_ENDS[state]})`;
+  });
+  return [
+    ...(made.length > 0 ? ['Files made in the workspace:', made.join('\n')] : []),
+    ...(steps.length > 0 ? ['What was done in the workspace:', steps.join('\n')] : []),
+  ];
+}
+
+/** In as many marks as it takes, so that a command with such marks in it stays one text. */
+function asCode(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((marks) => marks.length));
+  const marks = '`'.repeat(longest + 1);
+  const space = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
+  return `${marks}${space}${text}${space}${marks}`;
 }
 
 /** An attempt that did not work is of no interest once the same agent tried again. */

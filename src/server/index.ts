@@ -332,7 +332,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
     });
 
     hooks.onRunComplete('web-push', async (ctx) => {
-      await pushService.notifyRunComplete(ctx, changes.waitingFrom(ctx.threadId, ctx.runId));
+      await pushService.notifyRunComplete(ctx, { waiting: changes.waitingFrom(ctx.threadId, ctx.runId), made: machines?.countMade(ctx.runId) ?? 0 });
     });
 
     // The services of the owner, for turns that may use them. Steps of an earlier start are closed before anybody asks.

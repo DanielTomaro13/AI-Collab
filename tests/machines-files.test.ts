@@ -289,6 +289,26 @@ describe('the next AI in the same folder', () => {
   });
 });
 
+describe('what is left of it elsewhere', () => {
+  it('is a line on the lock screen without any name, and every step in the exported conversation', async () => {
+    const t = await bootMachines();
+    const { id: sessionId } = t.server.repo.createSession({ tokenHash: 'h', deviceLabel: 'Phone', expiresAt: Date.now() + 60_000 });
+    t.server.repo.upsertPushSubscription({ sessionId, endpoint: 'https://push.example.com/a', p256dh: 'k', auth: 'a' });
+    const thread = await t.withMachine();
+    const large = MACHINE_LIMITS.madeFileBytes + 1;
+    const content = `Build it ${run(`mkdir results; echo one > results/a.txt; truncate -s ${large} results/film.mp4; echo \`date\``, 'Building the list')} ${run('exit 3', '')}`;
+    await ask(t, thread, content, { givenFiles: [await t.give(thread, 'in.csv', '1')] });
+    await t.waitFor(() => t.pushes[0], 'the push message');
+    expect(t.pushes[0]!.body).toBe('Claude has answered. 2 files are ready for you.');
+
+    const text = await (await fetch(`${t.server.baseUrl}/api/threads/${thread}/export`)).text();
+    expect(text).toContain('[File: in.csv]');
+    expect(text).toContain('Files made in the workspace:\n\n- a.txt\n- film.mp4 (only in the workspace)');
+    expect(text).toContain('What was done in the workspace:\n\n- Building the list: `` mkdir results;');
+    expect(text).toContain('echo `date` `` (done)\n- `exit 3` (did not work)');
+  });
+});
+
 describe('what the next AI is told', () => {
   it('is what lies there and what the last commands came to', async () => {
     const t = await bootMachines();

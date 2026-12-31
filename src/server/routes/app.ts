@@ -1244,7 +1244,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     return c.json({ ok: true, thread });
   });
 
-  registerExportRoutes(app, authed, { repo });
+  registerExportRoutes(app, authed, { repo, machines });
 
   // ---------------------------------------------------------------------------
   // 8. Thread-Scoped SSE Event Stream (Last-Event-ID Replay + Heartbeat)

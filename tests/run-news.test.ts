@@ -53,12 +53,21 @@ describe('the line on the lock screen', () => {
   });
 
   it('adds how many files wait, but not to a failure or a plan', () => {
-    expect(describeRunNews(ended({}), 30)).toBe('The team is done. 30 files are waiting for you.');
-    expect(describeRunNews(ended({ consensus: 'majority', hasPendingDecision: true }), 1)).toBe(
+    expect(describeRunNews(ended({}), { waiting: 30 })).toBe('The team is done. 30 files are waiting for you.');
+    expect(describeRunNews(ended({ consensus: 'majority', hasPendingDecision: true }), { waiting: 1 })).toBe(
       'The team is done. A decision waits for you. 1 file is waiting for you.',
     );
-    expect(describeRunNews(ended({ status: 'waiting_steer' }), 2)).toBe("Your team's plan is ready to check");
-    expect(describeRunNews(ended({ status: 'failed' }), 2)).toBe('It did not work. Open the app to try again.');
+    expect(describeRunNews(ended({ status: 'waiting_steer' }), { waiting: 2 })).toBe("Your team's plan is ready to check");
+    expect(describeRunNews(ended({ status: 'failed' }), { waiting: 2 })).toBe('It did not work. Open the app to try again.');
+  });
+
+  it('adds how many finished files came out of a workspace, and says when it stopped', () => {
+    const one = { mode: 'parallel' as const, selectedAgents: AGENTS.slice(0, 1) };
+    expect(describeRunNews(ended(one), { made: 1 })).toMatch(/ has answered\. 1 file is ready for you\.$/);
+    expect(describeRunNews(ended({ mode: 'relay' }), { made: 3 })).toBe('The relay is finished. 3 files are ready for you.');
+    expect(describeRunNews(ended({ ...one, status: 'failed', errorCode: 'MACHINE_ENDED' }), { made: 1 })).toBe(
+      'The workspace stopped before the answer was finished. Open the app to go on.',
+    );
   });
 
   it('keeps for a day, or as long as the plan waits', () => {
