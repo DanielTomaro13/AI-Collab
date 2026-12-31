@@ -126,6 +126,8 @@ describe('an answer on the screen', () => {
       '{"goal": "win"}',
       'The tag `ai-collab-remember` marks a sentence.',
       'ai-collab-remember is the tag of a block. {"words": "..."} stands in it.',
+      '### ai-collab-remember\n\nThis block marks a sentence.',
+      'Its tag:\n\nai-collab-remember',
       `It looks like this:\n\n${BLOCK}\n\nThe app takes it out.`,
       `In a file:\n\n\`\`\`ts\nconst TAG = 'ai-collab-remember';\n\`\`\``,
       '  Two blanks first.\n\n\n\nMany lines.  ',

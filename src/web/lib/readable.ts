@@ -103,23 +103,20 @@ function withoutRemember(text: string, streaming: boolean): string {
   const lines = text.replace(/([^\n`])(`{3,}\s*(?:json\s+)?ai-collab-remember)/gi, '$1\n$2').split('\n');
   let i = 0;
   while (i < lines.length) {
-    const fence = FENCE.exec(lines[i]!);
-    const next = lines.findIndex((line, at) => at > i && line.trim() !== '');
-    const isBlock = fence
-      ? REMEMBER_FENCE.test(fence[2]!) || REMEMBER_LINE.test(lines[next] ?? '')
-      : REMEMBER_LINE.test(lines[i]!);
-    if (!fence && !isBlock) {
-      i += 1;
-      continue;
-    }
-    const isInFence = !fence && FENCE.test(lines[next] ?? '');
-    const end = fence
-      ? endOfFence(lines, i, fence[1]!)
-      : isInFence
-        ? endOfFence(lines, next, FENCE.exec(lines[next]!)![1]!)
-        : endOfObject(lines, i);
+    const own = FENCE.exec(lines[i]!);
+    let next = i + 1;
+    while (next < lines.length && !lines[next]!.trim()) next += 1;
+    const inside = lines[next] ?? '';
+    const isBlock = own
+      ? REMEMBER_FENCE.test(own[2]!) || REMEMBER_LINE.test(inside)
+      : REMEMBER_LINE.test(lines[i]!) &&
+        (lines[i]!.includes('{') || /^\s*(?:\{|`{3}|~{3})/.test(inside) || (streaming && next === lines.length));
+    // The tag can also stand above a fence.
+    const fence = own ?? (isBlock ? FENCE.exec(inside) : null);
+    const end = fence ? endOfFence(lines, own ? i : next, fence[1]!) : isBlock ? endOfObject(lines, i) : i + 1;
     if (isBlock) {
-      const [before, behind] = [lines.slice(0, i).join('\n').trimEnd(), lines.slice(end).join('\n').trim()];
+      const before = lines.slice(0, i).join('\n').trimEnd();
+      const behind = lines.slice(end).join('\n').trim();
       if (!behind) return before;
       return streaming ? [before, withoutRemember(behind, true)].filter(Boolean).join('\n\n') : text;
     }
