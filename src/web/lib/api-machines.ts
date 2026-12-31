@@ -1,6 +1,10 @@
-import type { GivenFile, LowerMachines, MachineAnswer, MachineDetail, MachinesOverview } from '../../shared/machines.js';
+import type { AnswerResult } from '../../shared/connections.js';
+import type {
+  ChangeProject, ChooseProject, GivenFile, LowerMachines, MachineAnswer, MachineDetail, MachinesOverview, ProjectFound, ProjectOffer,
+} from '../../shared/machines.js';
 import type { ThreadRecord } from '../../shared/types.js';
 import { apiFetch, ApiClientError } from './api.js';
+import { resultOf } from './api-connections.js';
 
 /** What is at a path in a workspace: a folder, or a text in parts. As `InMachine` of the server. */
 export type InWorkspace =
@@ -76,6 +80,24 @@ export const machinesApi = {
     if (!res.ok) throw new Error(res.status === 404 ? 'This file is not there any more.' : 'Could not load this file. Try again.');
     const blob = await res.blob();
     return new File([blob], name, { type: typeOfFile(name) });
+  },
+};
+
+/** Null: the next conversation that this device begins. */
+const projectAt = (threadId: string | null) => (threadId === null ? '/api/new-thread/project' : `/api/threads/${encodeURIComponent(threadId)}/project`);
+
+/** The copy of a project in the workspace of a conversation. */
+export const projectApi = {
+  /** What would go in. Nothing goes anywhere by it. */
+  look: (threadId: string | null, project: string): Promise<ProjectOffer> =>
+    apiFetch(`${projectAt(threadId)}/look?${new URLSearchParams({ project })}`, { timeoutMs: SLOW_MS }),
+  choose: (threadId: string | null, body: ChooseProject): Promise<AnswerResult> => resultOf(projectAt(threadId), body),
+  change: async (threadId: string, body: ChangeProject): Promise<void> => {
+    await apiFetch(projectAt(threadId), { method: 'PATCH', body: JSON.stringify(body) });
+  },
+  find: (threadId: string): Promise<ProjectFound> => post(`${projectAt(threadId)}/find`),
+  takeOut: async (threadId: string): Promise<void> => {
+    await apiFetch(projectAt(threadId), { method: 'DELETE', timeoutMs: SLOW_MS });
   },
 };
 

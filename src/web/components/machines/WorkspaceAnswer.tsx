@@ -7,6 +7,7 @@ import {
   describeSteps, describeWait, endOf, fileNameOf, formatMinutes, formatSize, goOnText, isWorthTrying, plainLine, stepEnd, stepTitle, tryItText, waysToOpen,
   whoCouldTry, whyStaysClosed,
 } from '../../lib/machines.js';
+import { hasChanged, isLost, sayTakenOut } from '../../lib/projects.js';
 import { openMade } from '../../lib/open-made.js';
 import { saveFile, saveFromAddress } from '../../lib/save-file.js';
 import { WorkspaceHere, type WorkspaceHereState } from '../../lib/use-workspaces.js';
@@ -14,6 +15,7 @@ import { formatCount } from '../../lib/work.js';
 import { AgentMark } from '../AgentMark.js';
 import { ChevronIcon, FileIcon, RetryIcon, WorkspaceIcon } from '../Icons.js';
 import { WithCode } from '../WithCode.js';
+import { ProjectNotes } from './ProjectFound.js';
 import { StepList, useClock } from './Steps.js';
 import { useAct } from './use-act.js';
 
@@ -103,7 +105,8 @@ export function WorkspaceLines({ message, words, children }: { message: MessageR
         <span>In the workspace · {formatMinutes(now - machine.work!.since)}</span>
       </div>
       <span className="machine-why" role="status">
-        {running ? stepTitle(running) : words}
+        {/* Before its first step something may go in, such as the copy of a project. The Mac says what. */}
+        {running ? stepTitle(running) : (steps.length === 0 && plainLine(machine.work!.why)) || words}
       </span>
       {running && now - running.startedAt >= LONG_MS && <span className="option-card-desc">{stepEnd(running, now)}</span>}
       {before.length > 0 && (
@@ -128,6 +131,18 @@ export function WorkspaceLines({ message, words, children }: { message: MessageR
 /** After these the next message goes on where the answer stopped. */
 const GOES_ON: readonly MachineEnd[] = ['time', 'app', 'stopped'];
 
+/** At another try after an answer that was stopped: what that one changed in the project was not taken back by it. */
+export function StoppedBefore({ message }: { message: MessageRecord }) {
+  const { triesAgain, news, answers, load, online } = useContext(WorkspaceHere);
+  const stopped = triesAgain?.messageId === message.id && news?.project?.state === 'in' ? triesAgain.stopped : null;
+  // It may not be on screen any more, and then nobody has asked for its steps.
+  useEffect(() => {
+    if (stopped && online) void load(stopped);
+  }, [stopped, load, online]);
+  if (!stopped || !hasChanged(answers[stopped]?.steps ?? [])) return null;
+  return <p className="project-notes option-card-desc">What the stopped answer changed is still there.</p>;
+}
+
 /** Below an answer: what was made for the owner, and what was done for it. */
 export function WorkspaceDone({ message }: { message: MessageRecord }) {
   const here = useContext(WorkspaceHere);
@@ -137,12 +152,16 @@ export function WorkspaceDone({ message }: { message: MessageRecord }) {
   }
   // An answer with an error says itself how it ended.
   const endedBy = message.status === 'error' ? undefined : answer?.endedBy;
-  if (answer === null || (answer.steps.length === 0 && answer.made.length === 0 && !endedBy)) return null;
+  const notes = answer?.project?.notes ?? [];
+  if (answer === null || (answer.steps.length === 0 && answer.made.length === 0 && notes.length === 0 && !endedBy)) return null;
   const { steps, made, moreMade = 0, sentBytes } = answer;
   const isNewest = here.tryAfter === message.id;
+  // With the workspace still on, it was the project that was taken away.
+  const isOut = endedBy === 'taken' && answer.project !== undefined && here.switched?.isOn === true && here.news?.project?.state !== 'in';
   const other = message.agentId && isNewest && here.switched?.isOn && isWorthTrying(message, steps, made) ? whoCouldTry({ ...here, agentId: message.agentId }) : null;
   return (
     <>
+      <ProjectNotes notes={notes} />
       {made.length > 0 && (
         <section className="made-for-you" aria-label="Made for you">
           <h4>Made for you</h4>
@@ -168,7 +187,7 @@ export function WorkspaceDone({ message }: { message: MessageRecord }) {
       {endedBy && (
         <div className="machine-buttons machine-over">
           <span>
-            <WithCode text={MACHINE_END_WORDS[endedBy]} />
+            {isOut ? sayTakenOut(answer.project!) : <WithCode text={MACHINE_END_WORDS[endedBy]} />}
           </span>
           {isNewest && GOES_ON.includes(endedBy) && (
             <button type="button" className="btn-secondary" disabled={!here.online} onClick={() => here.onSay(goOnText(message.agentId))}>
@@ -263,6 +282,11 @@ function Made({ file, here }: { file: MadeFile; here: WorkspaceHereState }) {
 export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; onRetry?: () => void }) {
   const here = useContext(WorkspaceHere);
   const { busy, run } = useAct(here.act, here.onToast);
+  const [isAsking, setIsAsking] = useState(false);
+  const asks = (what: () => Promise<void>) => {
+    setIsAsking(true);
+    void what().finally(() => setIsAsking(false));
+  };
   const steps = here.answers[message.id]?.steps ?? [];
   const words = plainLine(message.errorDetail ?? '') || 'The workspace went away.';
   const why = here.answers[message.id]?.endedBy ?? endOf(message.errorDetail);
@@ -330,7 +354,35 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
       </button>
     ),
     mac_full: again(),
-    project: again(),
+    project: (
+      <>
+        {onRetry && here.project && isLost(words) && (
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={off || isAsking}
+            onClick={() => asks(async () => {
+              const problem = await here.project!.change({ putAgain: true });
+              if (problem) here.onToast(problem);
+              else onRetry();
+            })}
+          >
+            Put it in again
+          </button>
+        )}
+        {message.runId && here.project && (
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={off || isAsking}
+            onClick={() => asks(() => here.onAskWithoutProject(message.runId!))}
+          >
+            Ask without the project
+          </button>
+        )}
+        {!isLost(words) && again()}
+      </>
+    ),
     all_full: (
       <>
         <button type="button" className="btn-primary" onClick={() => here.onOpen(null)}>

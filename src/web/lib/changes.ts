@@ -1,4 +1,5 @@
 import { inOrder as agentsInOrder, type MessageRecord, type ProviderId } from '../../shared/types.js';
+import { isLockFile } from '../../shared/changes.js';
 import type {
   ChangedFile,
   ChangeFinding,
@@ -30,9 +31,24 @@ const unsolved = (file: ChangedFile) => file.findings.filter((f) => f.state !== 
 export const needsCloseLook = (file: ChangedFile) =>
   file.state !== 'ok' || file.marks.length > 0 || unsolved(file).length > 0;
 
+export interface FileGroups {
+  close: ChangedFile[];
+  others: ChangedFile[];
+  /** Long files that a tool has written. Each of them still waits until it was opened. */
+  byTools: ChangedFile[];
+}
+
+/** Tools only run in a workspace, so a copy has no files that they have written. */
+export function inGroups(files: readonly ChangedFile[], isFromWorkspace: boolean): FileGroups {
+  const isByTools = (file: ChangedFile) => isFromWorkspace && isLockFile(file.path);
+  const rest = files.filter((file) => !needsCloseLook(file));
+  return { close: files.filter(needsCloseLook), others: rest.filter((file) => !isByTools(file)), byTools: rest.filter(isByTools) };
+}
+
 /** The files in the order in which the owner goes through them. */
-export function inOrder(files: readonly ChangedFile[]): ChangedFile[] {
-  return [...files.filter(needsCloseLook), ...files.filter((file) => !needsCloseLook(file))];
+export function inOrder(files: readonly ChangedFile[], isFromWorkspace = false): ChangedFile[] {
+  const { close, others, byTools } = inGroups(files, isFromWorkspace);
+  return [...close, ...others, ...byTools];
 }
 
 /** The next file that waits, after `path` and then from the start. Null when there is none left. */

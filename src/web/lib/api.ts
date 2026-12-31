@@ -26,7 +26,7 @@ import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import { linkedHealth, type AnswerStage, type LinkedView, type ProvidersAnswer } from '../../shared/linked.js';
 import type { ChangeRows, ChangeSet, FileProblem, FileRef, LookAtChange } from '../../shared/changes.js';
 import type { AnswerResult, ConnectionCode, TaskYes } from '../../shared/connections.js';
-import type { GivenFile, MachineCode, MachineNews } from '../../shared/machines.js';
+import type { GivenFile, MachineCode, MachineNews, ProjectChoice } from '../../shared/machines.js';
 import type { AccountProblem, ApiErrorEnvelope } from '../../shared/errors.js';
 import type { LibraryChoice } from '../../shared/library.js';
 import type { LibraryCode } from '../../shared/library-words.js';
@@ -500,7 +500,7 @@ export const api = {
     /** Ids of connections that this device was just allowed to begin with. */
     connections?: string[];
     /** With a workspace from the start. */
-    machine?: { knowsYou?: boolean };
+    machine?: { knowsYou?: boolean; project?: ProjectChoice };
   } & ThreadChoiceInput & LibraryChoice): Promise<ThreadRecord> {
     const res = await apiFetch<{ thread: ThreadRecord } | ThreadRecord>('/api/threads', {
       method: 'POST',
@@ -673,11 +673,11 @@ export const api = {
     });
   },
 
-  /** Tries a run again that ended early, or asks its question only of `agentId`. */
-  askAgain(runId: string, agentId?: ProviderId): Promise<{ run: RunRecord }> {
+  /** Tries a run again that ended early, or asks its question only of `agentId`. `withoutProject`: without the one in the workspace. */
+  askAgain(runId: string, agentId?: ProviderId, withoutProject = false): Promise<{ run: RunRecord }> {
     return apiFetch(`/api/runs/${encodeURIComponent(runId)}/again`, {
       method: 'POST',
-      body: JSON.stringify({ agentId }),
+      body: JSON.stringify({ agentId, ...(withoutProject ? { withoutProject } : {}) }),
     });
   },
 

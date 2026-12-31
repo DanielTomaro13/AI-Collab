@@ -15,7 +15,7 @@ const threadAt = (id: string) => `/api/threads/${encodeURIComponent(id)}`;
 const callAt = (id: string) => `/api/tool-calls/${encodeURIComponent(id)}`;
 
 /** "Already answered" and the like are answers of the Mac too, whatever their status is. */
-async function resultOf(path: string, body: unknown): Promise<AnswerResult> {
+export async function resultOf(path: string, body: unknown): Promise<AnswerResult> {
   try {
     return (await apiFetch<{ result: AnswerResult }>(path, { method: 'POST', body: JSON.stringify(body) })).result;
   } catch (err) {

@@ -63,6 +63,7 @@ import type { PlanWait } from './PlanCard.js';
 import { RelayTurnView } from './RelayTurnView.js';
 import { SentFiles } from './SentFiles.js';
 import { GivenFiles } from './machines/GivenFiles.js';
+import { ProjectFound } from './machines/ProjectFound.js';
 import { SentPictures } from './SentPictures.js';
 import { StandInLine } from './StandInLine.js';
 import { TryAgain } from './TryAgain.js';
@@ -478,6 +479,12 @@ const TurnBlock = memo(function TurnBlock({
           />
         </ErrorBoundary>
       ))}
+
+      {isNewest && !busy && (
+        <ErrorBoundary fallback={null}>
+          <ProjectFound />
+        </ErrorBoundary>
+      )}
 
       {singleRun && singleRun.mode !== 'parallel' && escalateAvailable && endedEarly(singleRun.status) && (
         <TryAgain run={singleRun} messages={turn.messages} access={access} onTryAgain={onTryAgain} />
