@@ -30,6 +30,8 @@ const MAX_LIST_BYTES = 300_000;
 /** When a command has ended but something it started still holds its output, this much silence is the end. */
 const OUTPUT_QUIET_MS = 150;
 const OUTPUT_LATEST_MS = 1_500;
+/** When nothing it started is left, only a computer that is too busy keeps back the rest. */
+const OUTPUT_LATE_MS = 15_000;
 /** Ending is quick. What has not gone after this long cannot be ended from in here. */
 const KILL_MS = 5_000;
 /** Before the app has said how long it may be silent. */
@@ -116,6 +118,13 @@ class Groups {
     return quietly(() => /^populated 0$/m.test(fs.readFileSync(path.join(dir, 'cgroup.events'), 'utf8')), true);
   }
 
+  /** What runs in one. Whatever a command has put into one below it has no name here, and counts as well. */
+  static names(dir) {
+    const own = quietly(() => fs.readFileSync(path.join(dir, 'cgroup.procs'), 'utf8').split('\n').filter(Boolean).map(nameOf), []);
+    const isBelow = (entry) => entry.isDirectory() && !Groups.isEmpty(path.join(dir, entry.name));
+    return [...own, ...quietly(() => fs.readdirSync(dir, { withFileTypes: true }), []).filter(isBelow).map(() => '')];
+  }
+
   /** What a command has made below its own goes first. */
   static remove(dir) {
     const inside = quietly(() => fs.readdirSync(dir, { withFileTypes: true }), []);
@@ -153,6 +162,7 @@ class Groups {
 
 const hasFiles = fs.existsSync('/proc/self/stat');
 const numbers = () => fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name));
+const nameOf = (pid) => quietly(() => fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(), '');
 /** What Linux says about a process, or null when it has ended. */
 function lineOf(pid) {
   const stat = quietly(() => fs.readFileSync(`/proc/${pid}/stat`, 'latin1'), '');
@@ -200,6 +210,14 @@ const marks = {
   hasGroup(leader) {
     if (!quietly(() => process.kill(-leader, 0), false)) return false;
     return !hasFiles || numbers().some((pid) => lineOf(pid)?.group === leader);
+  },
+
+  /** What runs in the process group of a job. Whoever has left it is not found, so this holds only for a short time. */
+  names(leader) {
+    if (hasFiles) return numbers().filter((pid) => lineOf(pid)?.group === leader).map(nameOf);
+    const { stdout } = spawnSync('/bin/ps', ['-ax', '-o', 'pgid=', '-o', 'stat=', '-o', 'comm='], { encoding: 'utf8' });
+    const all = (stdout ?? '').split('\n').map((line) => /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(line) ?? []);
+    return all.filter(([, group, state]) => Number(group) === leader && !state.startsWith('Z')).map(([, , , name]) => path.basename(name));
   },
 
   /** Of one job, or without one of all of them, also of those of an earlier helper. */
@@ -408,10 +426,10 @@ class Job {
     child.once('exit', async (code, signal) => {
       // Something that goes on may hold the output for ever. The command itself has ended, and that is what counts.
       const endedAt = performance.now();
-      for (let now = endedAt; !isSilent && now < endedAt + OUTPUT_LATEST_MS; now = performance.now()) {
-        if (now - Math.max(lastSaid, endedAt) > OUTPUT_QUIET_MS) break;
-        await Promise.race([silence, sleep(10)]);
-      }
+      const isOver = (now) =>
+        (now - Math.max(lastSaid, endedAt) > OUTPUT_QUIET_MS || now > endedAt + OUTPUT_LATEST_MS) &&
+        (now > endedAt + (this.group ? OUTPUT_LATE_MS : OUTPUT_LATEST_MS) || !this.isSaid());
+      while (!isSilent && !isOver(performance.now())) await Promise.race([silence, sleep(hasFiles ? 10 : 50)]);
       // The last of its processes needs a moment to be gone.
       for (let wait = 0; wait < 8 && this.hasRest(); wait += 1) await sleep(wait);
       this.end(code, signal, endedAt);
@@ -442,6 +460,12 @@ class Job {
     // The number belongs to it only as long as somebody of the process group is there.
     if (this.leader && !marks.hasGroup(this.leader)) this.leader = null;
     return this.leader !== null;
+  }
+
+  /** Whether nothing of it is left but the program that hands its output on. Then nobody can say any more. */
+  isSaid() {
+    const names = this.group ? Groups.names(this.group) : marks.names(this.leader);
+    return names.length === 0 || (names.length === 1 && names[0] === 'cat');
   }
 
   /** Gives how many are left, which is none unless the system itself holds one. */
