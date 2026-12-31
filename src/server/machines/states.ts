@@ -50,6 +50,7 @@ export interface MachineNow {
 /** All words for going back that does not work. */
 export const NOT_BACK = {
   answers: 'An answer is being written. Stop it or wait for it.',
+  looks: 'The app is looking for changes in this workspace. Try again in a moment.',
   other: 'Another workspace is in use. One is awake at a time.',
   off: 'Switch the workspace on first.',
   noRoom: 'Not enough room to keep how it is now, so nothing was changed. Make room on your Mac, or tap Start fresh.',

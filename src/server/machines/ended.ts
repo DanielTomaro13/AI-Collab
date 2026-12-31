@@ -9,6 +9,10 @@ export class MachineEnded extends AppError {
   }
 }
 
+/** Somebody deleted it, also on the Mac, past this app. */
+export const GONE_WORDS = 'This workspace is not there any more.';
+export const notThere = (): MachineEnded => new MachineEnded('stopped', GONE_WORDS);
+
 /** The owner took the project out of the workspace in which an answer worked with it. */
 export const takenOut = (name: string): MachineEnded => new MachineEnded('taken', `You took “${name}” out of the workspace.`);
 

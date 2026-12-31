@@ -86,7 +86,9 @@ describe('what is said before the second tap', () => {
 
   it('what the Mac would refuse is said in the words of the Mac', () => {
     const why = (state: MachineState, bytes = 1) => whyNotNow({ state, bytes });
-    expect([why('working'), why('off'), why('asleep'), why('awake')]).toEqual([NOT_BACK.answers, NOT_BACK.off, null, null]);
+    expect(whyNotNow({ state: 'working', bytes: 1, work: { agent: 'claude', since: NOW, why: '' } })).toBe(NOT_BACK.answers);
+    // No AI is at work in it, so it is the app itself.
+    expect([why('working'), why('off'), why('asleep'), why('awake')]).toEqual([NOT_BACK.looks, NOT_BACK.off, null, null]);
     expect([why('asleep', MACHINE_LIMITS.stateBytes), why('asleep', MACHINE_LIMITS.stateBytes + 1)]).toEqual([null, NOT_BACK.tooLarge]);
   });
 });
@@ -175,7 +177,8 @@ const tapAfter = async (words: string) => {
 };
 
 const machine = (state: 'asleep' | 'working' | 'off' = 'asleep') =>
-  ({ id: 'w', threadId: 't', title: 'Shop', state, bytes: 1, madeAt: NOW, usedAt: NOW, offersDelete: false });
+  ({ id: 'w', threadId: 't', title: 'Shop', state, bytes: 1, madeAt: NOW, usedAt: NOW, offersDelete: false,
+    ...(state === 'working' ? { work: { agent: 'claude' as const, since: NOW, why: '' } } : {}) });
 const BACK: BackHere = { ...to({ at: Date.now() - 60_000 }), canTryAgain: true };
 const answered = (more: Partial<MachineAnswer> = {}): MachineAnswer => ({ steps: someSteps(), made: [fakeMade()], sentBytes: null, back: BACK, ...more });
 const providers = ['claude', 'grok', 'antigravity'].map((provider) => ({ provider, enabled: true, ready: true, transport: 'cli-oneshot', capabilities: { machine: 'yes' } })) as unknown as WorkspaceHereState['providers'];

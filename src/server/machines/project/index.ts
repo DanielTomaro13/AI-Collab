@@ -145,7 +145,8 @@ export const createProject: CreateProject = (deps) => {
       if (row.state === 'in' && row.wish) {
         const from = { row, project, doing: (files: number) => doing(bringingIn(files)) };
         const came = await withBase(threadId, () => bringIn(ways, there, from));
-        rows.set(threadId, { wish: null });
+        // What somebody has tapped meanwhile comes with the next question.
+        if (JSON.stringify(rows.get(threadId)!.wish) === JSON.stringify(row.wish)) rows.set(threadId, { wish: null });
         broughtIn = [...came.fresh, ...came.gone];
         older = came.onMac;
         if (came.problem === 'most_gone') notes.push(mostGoneWords(row.name));

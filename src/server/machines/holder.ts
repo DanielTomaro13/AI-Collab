@@ -5,7 +5,7 @@ import { isClosedOff, MACHINE_LIMITS, macFullWords, whyClosed, type GoBack, type
 import type { ProviderId } from '../../shared/types.js';
 import type { Clock } from '../clock.js';
 import type { Logger } from '../logger.js';
-import { MachineEnded, WithoutMachine } from './ended.js';
+import { MachineEnded, notThere, WithoutMachine } from './ended.js';
 import { MachineLine, type LineOptions } from './line.js';
 import { PlaceTrouble, type MachineFolders, type Place } from './places/types.js';
 import type { SetupRecord } from './setup.js';
@@ -16,6 +16,9 @@ import type { MachineStore } from './store.js';
  * Nobody else switches a machine on or off or opens a line to it. One is awake at a time, and one run at a time uses it. What
  * takes longer stands in one row, so that nothing is switched on while something else is still being switched off.
  */
+
+/** Stands in the place of a run while the app itself looks what has changed in a project. */
+export const LOOKING = 'look';
 
 /** For whom a machine is held: a run, and which of its answers is being written now. */
 export interface Holding {
@@ -105,6 +108,8 @@ interface Awake {
   idleSince: number | null;
   /** By the counter outside, which begins again each time. */
   sent: number;
+  /** Files that the owner is saving out of it, each until that is over. */
+  saves: Set<Promise<void>>;
   /** The app switches it off just now, so nobody has to look why it does not answer. */
   goesOff?: true;
 }
@@ -113,6 +118,8 @@ interface Awake {
 const SYNC_MS = 1_000;
 /** What runs gets so long to end by itself after an answer. */
 const JOBS_END_MS = 10_000;
+/** So long a question waits for a file that the owner is saving out of the workspace. */
+const SAVE_MS = 20_000;
 /** For a look from outside. */
 const LOOK_MS = 5_000;
 const GB = 1024 ** 3;
@@ -145,7 +152,7 @@ export class Holder {
   private waking: string | null = null;
   /** The program of a line that has not answered yet. */
   private opening: ChildProcess | null = null;
-  /** Ends the wait for the look at the network while one is awake. */
+  /** Ends the wait for the look at the network, or for a file that is being saved, while one is awake. */
   private giveUpLook: (() => void) | null = null;
   /** Wakes by the owner, which a stop ends as well. */
   private readonly byOwner = new Map<AbortController, string>();
@@ -308,7 +315,7 @@ export class Holder {
         await this.wake(machineId, () => {
           if (stop.signal.aborted) throw stop.signal.reason as Error;
           // Somebody has begun to work in another one meanwhile.
-          if (this.user && this.user.machineId !== machineId) throw new MachineEnded('stopped');
+          if (this.user && this.user.machineId !== machineId) throw notBack('other', 'machine_in_use');
         });
         const at = this.awake!;
         if (!this.user) at.idleSince = this.deps.clock.now();
@@ -324,6 +331,23 @@ export class Holder {
     if (at?.id !== machineId || !at.line || at.line.ended) return null;
     if (at.idleSince !== null) at.idleSince = this.deps.clock.now();
     return { line: at.line, folders: this.deps.place.folders(at.ref) };
+  }
+
+  /** Whether this is still the line to one that is awake. False: the app has switched it off, or does so just now. */
+  isCurrent = (line: MachineLine): boolean => this.awake?.line === line && !this.awake.goesOff;
+
+  /** The owner begins to save a file out of the one that is awake. Whoever calls this says when it is over. */
+  beginSave(): () => void {
+    const saves = this.awake?.saves;
+    let over = (): void => {};
+    const save = new Promise<void>((resolve) => {
+      over = resolve;
+    });
+    saves?.add(save);
+    return () => {
+      saves?.delete(save);
+      over();
+    };
   }
 
   /** `check` throws when nobody wants it any more. It is asked again after everything that takes a while. `using`: for a question. */
@@ -352,7 +376,8 @@ export class Holder {
       await this.off();
       const setup = readSetup();
       const record = store.get(id);
-      if (!setup || !record) throw new MachineEnded('stopped');
+      if (!setup) throw new MachineEnded('stopped');
+      if (!record) throw notThere();
       if (!setup.isOn) throw new MachineEnded('taken');
       const free = await this.assertMayStart();
       check();
@@ -362,8 +387,10 @@ export class Holder {
         await this.keepBefore(id, using);
         check();
       }
-      const at: Awake = { id, ref, line: null, since: clock.now(), idleSince: null, sent: 0 };
+      const at: Awake = { id, ref, line: null, since: clock.now(), idleSince: null, sent: 0, saves: new Set() };
       this.awake = at;
+      // Also when nobody could say before whether it was off: from here on it is on because somebody wants it.
+      this.away.delete(ref);
       this.look();
       await place.wake(ref);
       check();
@@ -379,6 +406,7 @@ export class Holder {
       // Why nobody wants it any more says more than what came of that.
       check();
       if (error instanceof MachineEnded) throw error;
+      if (!store.get(id)) throw notThere();
       logger.warn('workspace_not_awake', { machine: id, error: String(error), cause: error instanceof PlaceTrouble ? String(error.cause) : undefined });
       // The place knows what stands in the way, and says it to the owner.
       if (error instanceof PlaceTrouble) throw new MachineEnded('closed', error.message);
@@ -412,7 +440,19 @@ export class Holder {
     const { states } = this.deps;
     if (!states || !using || using.before !== undefined) return false;
     using.before = states.now(id)?.same ?? (await states.whyNot(id).catch(() => null)) ?? undefined;
+    if (using.before === undefined) await this.savesEnd();
     return using.before === undefined;
+  }
+
+  /** A file that is being saved would be cut off in the middle. A stop does not wait for it. */
+  private async savesEnd(): Promise<void> {
+    const { saves = new Set() } = this.awake ?? {};
+    if (saves.size === 0) return;
+    const givenUp = new Promise<void>((resolve) => {
+      this.giveUpLook = resolve;
+    });
+    await Promise.race([within(SAVE_MS, Promise.all(saves)), givenUp]);
+    this.giveUpLook = null;
   }
 
   /** Before the first answer of a question, while it is off. When something was done since it was last kept, it is kept now. */
@@ -486,7 +526,7 @@ export class Holder {
 
   private assertNobodyAnswers(id: string): void {
     const user = this.user ?? this.row[0];
-    if (user) throw user.machineId === id ? notBack('answers', 'machine_in_use') : notBack('other', 'machine_in_use');
+    if (user) throw notBack(user.machineId !== id ? 'other' : user.runId === LOOKING ? 'looks' : 'answers', 'machine_in_use');
   }
 
   private async goBackNow(id: string, to: GoBack, signal: AbortSignal): Promise<{ at: number }> {
@@ -582,7 +622,10 @@ export class Holder {
   private async onlyOne(id: string, setup: SetupRecord): Promise<{ ref: string | null; wasLost: boolean }> {
     const { place, store, states } = this.deps;
     const there = (await place.list()).filter(({ ref }) => ref.includes(setup.tag));
-    for (const { ref, isOn } of there) if (isOn) await place.off(ref);
+    for (const { ref, isOn } of there) {
+      if (isOn) await place.off(ref);
+      else this.away.delete(ref);
+    }
     const refs = there.map(({ ref }) => ref);
     let known = store.get(id)?.ref ?? null;
     const other = states ? otherName({ id, ref: known }, refs) : null;
@@ -607,7 +650,13 @@ export class Holder {
       return { ref: known, found: 'asleep' };
     }
     const size = await this.sizeOfNew(setup.size, free, others);
+    // Somebody may have deleted it on the Mac since. Nobody would know of a new one, or could delete it.
+    if (!store.get(id)) throw notThere();
     const ref = await place.make({ id, size });
+    if (!store.get(id)) {
+      await place.remove(ref);
+      throw notThere();
+    }
     store.made(id, ref, size, clock.now());
     const wasUsed = threadId !== null && store.wasUsedIn(threadId);
     return { ref, found: wasLost || wasUsed ? 'lost' : 'new' };
@@ -652,7 +701,8 @@ export class Holder {
   }
 
   /** Why one does not answer any more. What somebody has done on the Mac, past this app, says more than that it is gone. */
-  private whyGone(): MachineEnded {
+  private whyGone(machineId: string | null): MachineEnded {
+    if (machineId !== null && !this.deps.store.get(machineId)) return notThere();
     const setup = this.deps.setup();
     if (setup && !setup.isOn) return new MachineEnded('taken');
     const words = setup && !this.isClosedOff() ? whyClosed(setup.wall) : null;
@@ -665,7 +715,7 @@ export class Holder {
    */
   async stop(machineId: string | null, why = new MachineEnded('stopped'), quietly?: Using): Promise<void> {
     const isMeant = (id: string): boolean => machineId === null || machineId === id;
-    if (why.why === 'away') why = this.whyGone();
+    if (why.why === 'away') why = this.whyGone(machineId);
     if (!quietly) this.endWaits((one) => isMeant(one.machineId), why);
     for (const [stop, id] of this.byOwner) if (isMeant(id)) stop.abort(why);
     for (const long of [this.saving, ...this.goingBack]) if (long && isMeant(long.id)) long.stop.abort(why);

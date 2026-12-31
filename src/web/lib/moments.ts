@@ -78,8 +78,8 @@ export const wayToUndo = ({ at, answers }: UndoBack, now = Date.now()): Way => (
 });
 
 /** What the Mac would refuse anyway, so that nobody reads all of the above in vain. Null: it can be tried. */
-export function whyNotNow({ state, bytes }: Pick<MachineView, 'state' | 'bytes'>): string | null {
-  if (state === 'working') return 'An answer is being written. Stop it or wait for it.';
+export function whyNotNow({ state, bytes, work }: Pick<MachineView, 'state' | 'bytes' | 'work'>): string | null {
+  if (state === 'working') return work ? 'An answer is being written. Stop it or wait for it.' : 'The app is looking for changes in this workspace. Try again in a moment.';
   if (state === 'off') return 'Switch the workspace on first.';
   return bytes > MACHINE_LIMITS.stateBytes ? `${NO_WAY_BACK.too_large} Start fresh gives you an empty one.` : null;
 }

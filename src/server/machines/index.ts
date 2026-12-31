@@ -13,9 +13,9 @@ import { GatewayServer } from '../connections/gateway.js';
 import type { DbClient } from '../db/client.js';
 import type { Logger } from '../logger.js';
 import { assertNothingElseUsed, needsMac } from './apart.js';
-import { MachineEnded, takenOut, WithoutMachine } from './ended.js';
+import { GONE_WORDS, MachineEnded, takenOut, WithoutMachine } from './ended.js';
 import { dropGiven, dropOldGiven, giveAgain, keepGiven, sendGiven } from './given.js';
-import { Holder, type Hold, type HolderDeps, type Woken } from './holder.js';
+import { Holder, LOOKING, type Hold, type HolderDeps, type Woken } from './holder.js';
 import { putIn } from './into.js';
 import { madeDirOf, offersDelete, tidyMachines, tidyMade } from './keeper.js';
 import { LineEnded, Refused, type MachineLine } from './line.js';
@@ -62,8 +62,6 @@ const LINES_MS = 2_000;
 const TIDY_STATES_MS = 60 * 60_000;
 /** So many of the newest commands the next AI is told of. */
 const COMMANDS_TOLD = 5;
-/** Stands in the place of a run while the app itself looks what has changed in a project. */
-const LOOKING = 'look';
 
 interface Known {
   holder: Holder;
@@ -74,7 +72,7 @@ interface Known {
 
 const refuse = (message: string, problem?: MachineCode, status = 409): AppError =>
   new AppError({ code: status === 404 ? ERROR_CODES.NOT_FOUND : ERROR_CODES.VALIDATION_ERROR, message, status, problem });
-const gone = (): AppError => refuse('This workspace is not there any more.', undefined, 404);
+const gone = (): AppError => refuse(GONE_WORDS, undefined, 404);
 
 /** Rejects as soon as nobody waits any more. What was begun goes on until it notices. */
 function whileWanted<T>(what: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -250,13 +248,16 @@ export function createMachines(deps: MachinesDeps): Machines {
 
   /** For the owner, who has it on the screen that it is awake. */
   async function through<T>(id: string, what: (line: MachineLine) => Promise<T>): Promise<T> {
+    const isAsleep = (): AppError => refuse('The workspace is asleep. Wake it to see its files.', 'machine_asleep');
     const open = holder().lineOf(recordOf(id).id);
-    if (!open) throw refuse('The workspace is asleep. Wake it to see its files.', 'machine_asleep');
+    if (!open) throw isAsleep();
     try {
       return await what(open.line);
     } catch (error) {
       if (error instanceof Refused) throw refuse(error.message, undefined, error.code === 'not_found' ? 404 : 400);
       if (!(error instanceof LineEnded)) throw error;
+      // The next question may have switched it off to keep it. Nothing is wrong with it then.
+      if (!holder().isCurrent(open.line)) throw isAsleep();
       void known?.holder.stop(id, new MachineEnded('away'));
       throw new MachineEnded('away');
     }
@@ -652,11 +653,16 @@ export function createMachines(deps: MachinesDeps): Machines {
         return {
           name: path.posix.basename(at),
           pieces: (async function* () {
-            if (first.value) yield first.value;
-            for await (const piece of pieces) {
-              // So that it does not fall asleep in the middle of a large one.
-              known?.holder.lineOf(id);
-              yield piece;
+            const isSaved = holder().beginSave();
+            try {
+              if (first.value) yield first.value;
+              for await (const piece of pieces) {
+                // So that it does not fall asleep in the middle of a large one.
+                known?.holder.lineOf(id);
+                yield piece;
+              }
+            } finally {
+              isSaved();
             }
           })(),
         };
