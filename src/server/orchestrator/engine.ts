@@ -95,9 +95,10 @@ import { assertCalled, assertLinked } from '../linked/check.js';
 import { PICTURE_TOKENS, tokensOf } from '../linked/fit.js';
 import { whyNoCompany } from '../linked/money.js';
 import { createLogger, sanitizePublicErrorDetail, type Logger } from '../logger.js';
-import { NOTHING_STANDING, type StandingBlock } from '../memory/block.js';
+import { NOTHING_STANDING, knownGoesAlong, type StandingBlock } from '../memory/block.js';
 import { instructionsFor, whatIsKnown } from '../memory/goes-along.js';
 import { NO_MEMORY, type Memory } from '../memory/memory.js';
+import { extractRemember, isWorthALook, readRemember, whoPoints, type RunRemember } from '../memory/remember.js';
 import { TraceStore, type RunTracer } from '../observability/trace.js';
 import {
   COMPACTION_INPUT_MAX_CHARS,
@@ -1312,6 +1313,8 @@ export class OrchestrationEngine {
         throw new RunConflictError(activeRun);
       }
 
+      const access = this.accessFacts(opts.threadId, selectedAgents, opts.access, extras?.ceiling);
+      const asked = { typed, mode, question: sanitizedPrompt, changes: access.access?.changes === true };
       const createdRun = this.repo.createRun({
         id: runId,
         threadId: opts.threadId,
@@ -1327,7 +1330,7 @@ export class OrchestrationEngine {
           // Only a relay goes on later with what it was started with.
           ...(opts.noAutoApi && mode === 'relay' ? { noAutoApi: true } : {}),
           promptBundleHash: PROMPT_BUNDLE_HASH,
-          ...this.accessFacts(opts.threadId, selectedAgents, opts.access, extras?.ceiling),
+          ...access,
           ...this.linkedFacts(selectedAgents, quality),
           routing: routeDecision,
           ...(team ? { team } : {}),
@@ -1335,6 +1338,7 @@ export class OrchestrationEngine {
           ...(opts.priorAnswerContext ? { priorAnswerContext: opts.priorAnswerContext } : {}),
           ...(parsedMentions.rawMentions.length > 0 ? { mentions: parsedMentions.rawMentions } : {}),
           ...(extras ? { extras } : {}),
+          ...this.rememberFacts(opts.threadId, asked, selectedAgents, quality),
         },
         promptBundleVersion: PROMPT_BUNDLE_VERSION,
         status: 'running',
@@ -2966,6 +2970,7 @@ export class OrchestrationEngine {
       ...run.configSnapshot,
       ...(access ? { access: { ...access, agents: { ...access.agents, [standIn]: mayUse(standIn) } } } : {}),
       routing,
+      ...(readRemember(run) ? { remember: whoPoints([standIn], (id) => this.adapters.roomOf(id, handle.quality)) ?? undefined } : {}),
     });
     if (!updated) return null;
     handle.selectedAgents = [standIn];
@@ -6224,7 +6229,14 @@ export class OrchestrationEngine {
     let resetsAtMs: number | undefined;
     let recorder: TurnRecorder | null = null;
     let folder: { path: string | null; name: string | null } = { path: null, name: null };
-    const hidesTrailers = TRAILER_MESSAGE_KINDS.has(opts.message.kind);
+    /** Whether it may point at something worth remembering, and what it was told is remembered. Both count from its start on. */
+    let recalled = this.toldOfMemory(opts, takesIn);
+    const hidesTrailers = () => recalled.mayPoint || TRAILER_MESSAGE_KINDS.has(opts.message.kind);
+    /** What the owner sees of an answer: without the blocks that only the app reads. */
+    const cleaned = (text: string): string => {
+      if (recalled.mayPoint) return extractRemember(text, this.questionOf(opts.runId)).cleanText;
+      return hidesTrailers() ? stripTrailerBlocks(text) : text;
+    };
     const copy = opts.copy ?? opts.handle?.copy;
     let turn: ChangeTurn | null = null;
     /** What the round that is going on has written, and how much of it is shown. */
@@ -6353,8 +6365,8 @@ export class OrchestrationEngine {
             const tools: TurnGateway | null = !followUp && gateway?.facts.services.length ? gateway : null;
             const toolFacts: TurnGateway['facts'] | undefined = tools?.facts;
             // Read again for every turn, so that a line that was deleted is gone at once.
-            const standing = this.standingFor(opts.threadId, opts.agentId, opts.message.kind, takesIn);
-            const systemPrompt = prependTurnFacts(instructionsFor(this.repo, { ...opts, standing: standing.text }), {
+            recalled = this.toldOfMemory(opts, takesIn);
+            const systemPrompt = prependTurnFacts(instructionsFor(this.repo, { ...opts, ...recalled }), {
               now: new Date(this.clock.now()),
               zone: extras?.partOf?.task?.zone,
               web: access?.web ?? false,
@@ -6373,7 +6385,7 @@ export class OrchestrationEngine {
                 before: [turn?.rules ?? ''],
                 behind,
               };
-              const small = this.fitToReader(opts, opts.fit, { systemPrompt, around, leftOut: standing.leftOut > 0 }, smallRoom);
+              const small = this.fitToReader(opts, opts.fit, { systemPrompt, around, leftOut: recalled.leftOut > 0 }, smallRoom);
               if (followUp && !small.fits) break;
               texts = small.texts;
               missed = small.missed;
@@ -6441,7 +6453,7 @@ export class OrchestrationEngine {
             let ended = false;
             let outOfDate = false;
             let used: TokenUsage = {};
-            const trailers = hidesTrailers ? new TrailerFilter() : null;
+            const trailers = hidesTrailers() ? new TrailerFilter() : null;
             watch.use(access);
             const send = (kind: 'content' | 'thinking', text: string) =>
               this.eventBus.bufferDelta({
@@ -6471,9 +6483,8 @@ export class OrchestrationEngine {
               // It can wait for many minutes, and the owner may have taken something away or deleted a line meanwhile.
               stillFits: (): boolean => {
                 const now = this.turnAccess(opts.runId, opts.agentId, overApi, copy?.dir).access;
-                const remembered = this.standingFor(opts.threadId, opts.agentId, opts.message.kind, takesIn).text;
-                outOfDate =
-                  remembered !== standing.text || JSON.stringify([now, tools?.facts]) !== JSON.stringify([access, toolFacts]);
+                const facts = [now, tools?.facts, this.toldOfMemory(opts, takesIn)];
+                outOfDate = JSON.stringify(facts) !== JSON.stringify([access, toolFacts, recalled]);
                 return !outOfDate;
               },
             })) {
@@ -6596,7 +6607,7 @@ export class OrchestrationEngine {
           changesKept = result.changed.length > 0;
           recorder?.addChanges(result.activity);
           // An answer of nothing but blocks has no words of its own.
-          if (!(hidesTrailers ? extractTeamNotes(stripTrailerBlocks(content), undefined, opts.agentId).cleanText : content).trim()) {
+          if (!(hidesTrailers() ? extractTeamNotes(cleaned(content), undefined, opts.agentId).cleanText : content).trim()) {
             content = [describeResult(result), content.trim()].filter(Boolean).join('\n\n');
           }
           if (!content) {
@@ -6683,7 +6694,7 @@ export class OrchestrationEngine {
       // A price that is only assumed counts for the limits, but it is shown nowhere as if it were known.
       estimatedCostUsd: usage.some((round) => round?.costIsAssumed) ? null : (costUsd ?? null),
     };
-    const displayText = hidesTrailers ? stripTrailerBlocks(content) : content;
+    const displayText = cleaned(content);
     const usedSources = (text: string) => ({
       citations:
         opts.adoptSources && text.trim()
@@ -6735,6 +6746,11 @@ export class OrchestrationEngine {
       };
     }
 
+    if (succeeded && !errorCode && recalled.mayPoint && content.trim() && !displayText.trim()) {
+      errorCode = ERROR_CODES.MODEL_NO_ANSWER;
+      errorMessage = `${agentName(opts.agentId)} did not write an answer.`;
+      retryable = true;
+    }
     if (succeeded && !errorCode && FINAL_ANSWER_KINDS.has(opts.message.kind)) {
       const { cleanText } = extractVerdictTrailer(content, SynthesisVerdictSchema, undefined, opts.agentId);
       if (cleanText.trim().length === 0) {
@@ -6810,6 +6826,7 @@ export class OrchestrationEngine {
           ...(parsedVerdict ? { verdict: parsedVerdict } : {}),
         },
       });
+      if (recalled.mayPoint) this.suggestToRemember(opts, content);
 
       adapterSpan.end({
         status: 'ok',
@@ -6925,7 +6942,9 @@ export class OrchestrationEngine {
   }
 
   /** What a run may use, as it is stored with the run. */
-  private accessFacts(...choice: Parameters<typeof this.snapshotAccess>): Record<string, unknown> {
+  private accessFacts(
+    ...choice: Parameters<typeof this.snapshotAccess>
+  ): { access: RunAccessSnapshot | undefined; toolsPromptHash?: string } {
     const access = this.snapshotAccess(...choice);
     return { access, ...(access?.connections ? { toolsPromptHash: TOOLS_PROMPT_HASH } : {}) };
   }
@@ -8383,6 +8402,40 @@ export class OrchestrationEngine {
   private standingFor(threadId: string, agent: ProviderId, kind: MessageKind, room: number | null): StandingBlock {
     const thread = this.repo.getThread(threadId);
     return thread ? this.memory.blockFor({ thread, agent, kind, ...(room === null ? {} : { room }) }) : NOTHING_STANDING;
+  }
+
+  /** What stands in a new run in which something may be suggested. Nothing at all in every other one. */
+  private rememberFacts(
+    threadId: string,
+    asked: Omit<Parameters<typeof isWorthALook>[0], 'thread'>,
+    agents: readonly ProviderId[],
+    quality: QualityTier,
+  ): { remember?: RunRemember } {
+    const thread = this.repo.getThread(threadId);
+    if (!thread || !isWorthALook({ ...asked, thread }) || !this.memory.maySuggest()) return {};
+    const remember = whoPoints(agents, (agent) => this.adapters.roomOf(agent, quality));
+    return remember ? { remember } : {};
+  }
+
+  /** What one turn is told now of the memory, and whether it may suggest something. Not when it is asked again or as well. */
+  private toldOfMemory(
+    { handle, runId, threadId, agentId, message }: RunRef & { handle?: ActiveRunHandle; agentId: ProviderId; message: MessageRecord },
+    room: number | null,
+  ): { standing: string; leftOut: number; mayPoint: boolean } {
+    const { text, leftOut } = this.standingFor(threadId, agentId, message.kind, room);
+    const isAsked = handle && message.kind === 'reply' && readRemember(this.repo.getRun(runId))?.agent === agentId;
+    const thread = isAsked ? this.repo.getThread(threadId) : undefined;
+    return { standing: text, leftOut, mayPoint: Boolean(thread && knownGoesAlong(thread).owner && this.memory.maySuggest()) };
+  }
+
+  /** Never touches the answer, which is saved already. */
+  private suggestToRemember({ runId, threadId }: RunRef, answer: string): void {
+    try {
+      const { words } = extractRemember(answer, this.questionOf(runId));
+      if (words && this.memory.suggest({ runId, words })) this.eventBus.publish({ threadId, type: 'memory.updated', payload: {} });
+    } catch (err) {
+      this.logger.warn('A suggestion to remember something was not kept', { runId, error: err instanceof Error ? err.name : 'Error' });
+    }
   }
 
   /** The most bytes that the instructions of a run and what is remembered take in the system prompt of one of these agents. */
