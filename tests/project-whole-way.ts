@@ -14,6 +14,9 @@ import { Phone } from './signed-in-phone.js';
  * the routes, as a phone would do it, and the app can end and start again on the same data.
  */
 
+/** For example another place than pretend workspaces. What of `ShopApp` looks into their folders is not possible then. */
+type MachinesOptions = NonNullable<Parameters<typeof bootMachines>[0]>['machines'];
+
 const roots: string[] = [];
 export async function closeApps(): Promise<void> {
   await closeAll();
@@ -44,13 +47,13 @@ export class ShopApp {
   /** So many calls of agents there were before the last question. */
   private asked = 0;
 
-  private constructor(readonly root: string, private readonly env: Record<string, string>) {}
+  private constructor(readonly root: string, private readonly env: Record<string, string>, private readonly machines: MachinesOptions) {}
 
   /** The folder is on the list and open for changes, and a conversation has its workspace on. */
-  static async start(files: Files, { env = {} }: { env?: Record<string, string> } = {}): Promise<ShopApp> {
+  static async start(files: Files, { env = {}, machines }: { env?: Record<string, string>; machines?: MachinesOptions } = {}): Promise<ShopApp> {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-way-')));
     roots.push(root);
-    const app = new ShopApp(root, env);
+    const app = new ShopApp(root, env, machines);
     write(app.mac(), files);
     await app.boot();
     const { repo } = app.t.server;
@@ -73,7 +76,7 @@ export class ShopApp {
   bases = (): string => this.t.server.config.paths.basesDir;
 
   async boot(): Promise<void> {
-    this.t = await bootMachines({ root: this.root, env: this.env });
+    this.t = await bootMachines({ root: this.root, env: this.env, machines: this.machines });
     this.phone = null;
   }
 

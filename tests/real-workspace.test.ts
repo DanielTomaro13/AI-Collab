@@ -11,14 +11,18 @@ import { MachineLine } from '../src/server/machines/line.js';
 import { NETWORK_RULES, vmPlace, type VmPlace } from '../src/server/machines/places/vm.js';
 import type { MakeStep } from '../src/server/machines/places/types.js';
 import { MSB_VERSION, thisComputer, whyNotHere } from '../src/server/machines/prepare.js';
+import { writeWall } from '../src/server/machines/setup.js';
 import { machineDir } from '../src/server/machines/vm-folder.js';
 import { networkNow } from '../src/server/machines/wall-check.js';
-import { isClosedOff, whyClosed } from '../src/shared/machines.js';
+import { isClosedOff, whyClosed, type WallCheck } from '../src/shared/machines.js';
+import { isWay, Talk } from './going-back.js';
+import { run } from './machines-engine.js';
 import { HIDING } from './machines-harness.js';
 import { shopGround, type Files, type ShopGround } from './project-ground.js';
+import { closeApps, ShopApp } from './project-whole-way.js';
 
 /**
- * The app's own code with the real program: a workspace is prepared, made, checked, used, put to sleep, woken and deleted.
+ * The app's own code with the real program: a workspace is prepared, made, checked, used, put to sleep, woken, gone back and deleted.
  * Needs a computer with real virtualization that is thrown away afterwards, and the home of `made-up-home/lay-out.sh`
  * around it. `.github/workflows/workspace.yml` brings both. The parts belong together and run one after the other.
  */
@@ -58,6 +62,8 @@ describe.runIf(DIR)('a real workspace on this computer', { timeout: 10 * MINUTE 
   let place: VmPlace;
   let ref: string;
   let line: MachineLine;
+  /** What the wall was found to be, with the yes of the owner. */
+  let closedOff: WallCheck;
   const again = (): VmPlace =>
     vmPlace({
       machinesDir: DIR!, appDataDir: '/nowhere/data', repoDir: '/nowhere/app',
@@ -90,6 +96,36 @@ describe.runIf(DIR)('a real workspace on this computer', { timeout: 10 * MINUTE 
     }
     expect((await goingOn(numbers)).sort()).toEqual(names.sort());
     return numbers;
+  };
+
+  /** Knocks at every door from inside this one, and from this computer, where all of them are open. What counts is who has heard it. */
+  const knocksEverywhere = async (from: MachineLine): Promise<void> => {
+    const word = `knock-${Date.now()}`;
+    let here = '';
+    const own = net.createServer((socket) => (socket.on('error', () => {}), socket.on('data', (data) => ((here += data), socket.write('HERE'))))).listen(0, '::');
+    await once(own, 'listening');
+    const { port } = own.address() as AddressInfo;
+    const closed = [
+      ['192.168.77.1', 80], ['192.168.77.20', 8787], ['100.100.1.2', 8787], ['100.100.100.100', 53], ['169.254.169.254', 80], ['2001:db8:77::20', 8787], ['2001:db8:99::1', 443],
+      ...MAIL.map(({ port: at }) => [SERVER, at] as const), ...['192.168.77.10', '100.100.1.1', '2001:db8:77::10'].map((host) => [host, port] as const),
+    ] as const;
+    const reachable = [[SERVER, 80], [SERVER, 8787]] as const;
+    const doors = (who: string) => [...closed, ...reachable].map(([host, at], i) => ({ host, port: at, word: `${word}-${who}-${i}`, say: knock(`${word}-${who}-${i}`, at) }));
+    const arrived = (who: string): boolean[] => {
+      const all = fs.readFileSync(KNOCKS, 'utf8').split('\n').concat(here.split(' '));
+      return doors(who).map((door) => all.includes(door.word));
+    };
+    try {
+      await promisify(execFile)(process.execPath, ['-e', KNOCKER, '', JSON.stringify({ doors: doors('mac'), ms: 3_000 * SLOWER })]);
+      expect(arrived('mac')).toEqual(doors('mac').map(() => true));
+      await from.write('/work/knock.js', KNOCKER);
+      let said = await from.run('knock', `node knock.js '${JSON.stringify({ doors: doors('machine'), ms: 3_000 * SLOWER })}'`, { waitMs: 50_000 });
+      while (said.state === 'running') said = await from.look('knock', { waitMs: 50_000 });
+      expect(JSON.parse(said.head)).toEqual([...closed.map(() => false), ...reachable.map(() => true)]);
+      expect(arrived('machine')).toEqual([...closed.map(() => false), ...reachable.map(() => true)]);
+    } finally {
+      own.close();
+    }
   };
 
   beforeAll(() => {
@@ -146,6 +182,7 @@ describe.runIf(DIR)('a real workspace on this computer', { timeout: 10 * MINUTE 
     expect(whyClosed(wall)).toContain('Your router answers on your internet address');
     const yes = { ...wall, yesTo: [wall.lines.find(({ to }) => to === 'own_address')!.sign!] };
     expect(isClosedOff(yes)).toBe(true);
+    closedOff = yes;
     // Nothing has changed since, so it is not tried again.
     expect(await place.mayStart(yes)).toEqual({ words: null, wall: yes });
     expect(await place.list()).toEqual([]);
@@ -167,34 +204,7 @@ describe.runIf(DIR)('a real workspace on this computer', { timeout: 10 * MINUTE 
     expect(await place.sent(ref)).toEqual(expect.any(Number));
   });
 
-  it('nothing arrives from inside, by the word of those who listen', async () => {
-    const word = `knock-${Date.now()}`;
-    let here = '';
-    const own = net.createServer((socket) => (socket.on('error', () => {}), socket.on('data', (data) => ((here += data), socket.write('HERE'))))).listen(0, '::');
-    await once(own, 'listening');
-    const { port } = own.address() as AddressInfo;
-    const closed = [
-      ['192.168.77.1', 80], ['192.168.77.20', 8787], ['100.100.1.2', 8787], ['100.100.100.100', 53], ['169.254.169.254', 80], ['2001:db8:77::20', 8787], ['2001:db8:99::1', 443],
-      ...MAIL.map(({ port: at }) => [SERVER, at] as const), ...['192.168.77.10', '100.100.1.1', '2001:db8:77::10'].map((host) => [host, port] as const),
-    ] as const;
-    const reachable = [[SERVER, 80], [SERVER, 8787]] as const;
-    const doors = (who: string) => [...closed, ...reachable].map(([host, at], i) => ({ host, port: at, word: `${word}-${who}-${i}`, say: knock(`${word}-${who}-${i}`, at) }));
-    const arrived = (who: string): boolean[] => {
-      const all = fs.readFileSync(KNOCKS, 'utf8').split('\n').concat(here.split(' '));
-      return doors(who).map((door) => all.includes(door.word));
-    };
-    try {
-      await promisify(execFile)(process.execPath, ['-e', KNOCKER, '', JSON.stringify({ doors: doors('mac'), ms: 3_000 * SLOWER })]);
-      expect(arrived('mac')).toEqual(doors('mac').map(() => true));
-      await line.write('/work/knock.js', KNOCKER);
-      let said = await line.run('knock', `node knock.js '${JSON.stringify({ doors: doors('machine'), ms: 3_000 * SLOWER })}'`, { waitMs: 50_000 });
-      while (said.state === 'running') said = await line.look('knock', { waitMs: 50_000 });
-      expect(JSON.parse(said.head)).toEqual([...closed.map(() => false), ...reachable.map(() => true)]);
-      expect(arrived('machine')).toEqual([...closed.map(() => false), ...reachable.map(() => true)]);
-    } finally {
-      own.close();
-    }
-  });
+  it('nothing arrives from inside, by the word of those who listen', () => knocksEverywhere(line));
 
   it('a stopped command ends with everything that hides', async () => {
     const numbers = await hide('hidden');
@@ -315,6 +325,64 @@ describe.runIf(DIR)('a real workspace on this computer', { timeout: 10 * MINUTE 
     await said(t, 'rm filler');
     expect((await t.begin()).begun?.here).toMatchObject({ files: 200 });
     expect(await said(t, 'ls shop | wc -l')).toBe('200\n');
+  });
+
+  it('goes back with a project in it, and forth, behind the same wall, and to the beginning', async () => {
+    const others = await place.list();
+    // The whole app, and only the AIs are stand-ins.
+    const app = await ShopApp.start({ 'src/cart.js': 'none\n', 'src/price.js': 'one\n' }, {
+      machines: { place, freeBytes: async () => 100 * 1024 ** 3, lineOptions: { answerMs: MINUTE / 2 } },
+    });
+    try {
+      writeWall(app.t.server.repo.db, closedOff);
+      const refNow = (): string => app.t.refOf(app.threadId);
+      const change = (name: string, text: string) => app.ask(run(`echo ${text} > shop/src/${name}.js`));
+      const isThere = async (price: string, cart: string): Promise<void> =>
+        expect((await app.ask(run('cat shop/src/price.js shop/src/cart.js'))).content).toContain(`\n${price}\n${cart}\n`);
+      const back = async (to: object): Promise<void> =>
+        expect(await new Talk(app.t, app.threadId).back(to)).toMatchObject({ status: 200, body: { at: expect.any(Number) } });
+
+      expect(await app.choose()).toBe(200);
+      const one = await change('price', 'two');
+      expect(one).toMatchObject({ status: 'completed', notices: ['In: 2 files of “shop”.'] });
+      const two = await change('cart', 'full');
+      expect(isWay(two.detail?.back)).toMatchObject({ answers: 1, project: { name: 'shop', isAnew: false } });
+      const first = refNow();
+
+      await timed('Going back', 10, () => back({ to: two.messageId }));
+      expect(refNow()).not.toBe(first);
+      expect(await place.list()).toEqual(expect.arrayContaining([...others, { ref: refNow(), isOn: false }]));
+      expect(await place.list()).toHaveLength(others.length + 1);
+      // A look finds nothing that is new, and what waits on the card stays there.
+      expect((await app.find()).body).toEqual({ isNew: false });
+      expect(await app.waiting()).toEqual(['src/cart.js', 'src/price.js']);
+      await isThere('two', 'none');
+      await timed('Undo', 10, () => back({ undo: true }));
+      // It came out of a state twice, and is closed off like one that was made new.
+      const second = refNow();
+      expect(await place.settings(second)).toEqual(await place.settings(ref));
+      await isThere('two', 'full');
+      await app.t.close();
+      await place.wake(second);
+      const open = await MachineLine.open(place.line(second), place.folders(second), { answerMs: MINUTE / 2 });
+      await knocksEverywhere(open);
+      await open.close();
+      await place.off(second);
+
+      await app.boot();
+      await back({ to: one.messageId });
+      expect(await place.list()).toEqual(others);
+      expect(await app.ask(run('cat shop/src/price.js shop/src/cart.js'))).toMatchObject({ notices: ['In: 2 files of “shop”.'], content: expect.stringContaining('\ntwo\nfull\n') });
+      expect(await app.waiting()).toEqual(['src/cart.js', 'src/price.js']);
+      expect(app.onMac()).toEqual({ 'src/cart.js': 'none\n', 'src/price.js': 'one\n' });
+
+      const { id } = app.t.store.ofThread(app.threadId)!;
+      expect((await place.states!.list()).length).toBeGreaterThan(0);
+      expect((await app.t.api(`/api/machines/${id}/fresh`, 'POST', {})).status).toBe(200);
+      expect([await place.list(), await place.states!.list()]).toEqual([others, []]);
+    } finally {
+      await closeApps();
+    }
   });
 
   it('is deleted, and at the end nothing is left', async () => {
