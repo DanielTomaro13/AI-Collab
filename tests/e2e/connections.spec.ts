@@ -123,6 +123,33 @@ test.describe('the question of an agent', () => {
     });
   }
 
+  for (const helps of [true, false]) {
+    test(`stays where it is also when a scroll is reported in the middle of new text, in a browser that ${helps ? 'makes' : 'does not make'} up for it`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 900 });
+      await open(page, new FakeConnections({ ...notion(), calls: [fakeCall({ id: 'q-1', question: short })] }));
+      const feed = page.locator('.feed-container');
+      if (!helps) await feed.evaluate((el) => (el.style.overflowAnchor = 'none'));
+      await isInSight(press(page, 'No'));
+      const before = (await press(page, 'No').boundingBox())!;
+      // The text is on the page, and nothing has made up for its height yet.
+      await feed.evaluate((el) => {
+        new MutationObserver(() => el.dispatchEvent(new Event('scroll'))).observe(el, { subtree: true, childList: true, characterData: true });
+      });
+      for (let i = 0; i < 12; i += 1) {
+        await emit(page, 'message.delta', { messageId: 'm-claude', delta: `\n\nParagraph ${i} of a text that others can still write.` });
+      }
+      await expect(page.getByText('Paragraph 11')).toBeAttached();
+      expect(Math.abs((await press(page, 'No').boundingBox())!.y - before.y)).toBeLessThan(2);
+
+      // The owner moves the page, and that is where it stays from then on.
+      await feed.evaluate((el) => el.scrollBy(0, -60));
+      await expect.poll(async () => (await press(page, 'No').boundingBox())!.y - before.y).toBeCloseTo(60, 0);
+      await emit(page, 'message.delta', { messageId: 'm-claude', delta: '\n\nParagraph 12 of a text that others can still write.' });
+      await expect(page.getByText('Paragraph 12')).toBeAttached();
+      expect(Math.abs((await press(page, 'No').boundingBox())!.y - before.y - 60)).toBeLessThan(2);
+    });
+  }
+
   test('is not covered by what the run says meanwhile, which comes when it is over', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 640 });
     const fake = new FakeConnections({ ...notion(), calls: [fakeCall({ id: 'q-1', question: short })] });
