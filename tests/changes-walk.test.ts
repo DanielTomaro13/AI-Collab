@@ -148,6 +148,16 @@ describe('walking through a folder', () => {
     });
     await expect(walk).rejects.toThrow('Stopped.');
     expect(told).toEqual(['a.js']);
+    // Also when nothing comes after this folder.
+    fs.rmSync(path.join(shop, 'b'), { recursive: true });
+    put(Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`${i}.js`, ''])));
+    const other = new AbortController();
+    const files = vi.fn<File>(async () => {
+      other.abort(new Error('Stopped.'));
+      return { bytes: 1, mode: 0o644 };
+    });
+    await expect(walkFolder({ from: shop, signal: other.signal, file: files })).rejects.toThrow('Stopped.');
+    expect(files.mock.calls.length).toBeLessThan(50);
     await expect(walkFolder({ from: shop, signal: stop.signal, file: plain })).rejects.toThrow('Stopped.');
   });
 });

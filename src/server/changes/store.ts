@@ -346,11 +346,11 @@ export class ChangeStore {
 
   /** Which version is in the base now. Empty: there is no such file. Null: it stayed out. */
   private baseOf(threadId: string, path: string): string | null {
-    const row = this.db.get<{ why: string | null; digest: string | null }>(
-      'SELECT why, digest FROM machine_project_files WHERE thread_id = ? AND path = ? AND to_nr IS NULL',
+    const row = this.db.get<{ digest: string | null }>(
+      'SELECT digest FROM machine_project_files WHERE thread_id = ? AND path = ? AND to_nr IS NULL',
       threadId, path,
     );
-    return row ? (row.why === null ? row.digest : null) : '';
+    return row ? row.digest : '';
   }
 
   /** Where the text of a version lies that was in the base once, or that was found in the workspace. */

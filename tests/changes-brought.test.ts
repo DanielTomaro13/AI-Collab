@@ -148,6 +148,7 @@ describe('what was found in a workspace', () => {
     ['differs from another one only in letter case', 'SRC/new.js', 'same_name'],
   ])('is not taken when its name %s: %s', async (_, name, reason) => {
     writeFiles(c.root, { 'outside.js': 'mine\n' });
+    const opened = vi.spyOn(fs.promises, 'readdir');
     // Also when it is said to have been there before, and also when it is only to be deleted.
     const texts: Array<[string | null, string | null]> = [[null, 'x\n'], ['mine\n', 'x\n'], ['mine\n', null]];
     for (const [before, after] of texts) {
@@ -155,6 +156,8 @@ describe('what was found in a workspace', () => {
       const result = await bring([{ ...found({ 'a.js': 'x\n' })[0]!, path: name, before, after }, ...found({ 'price.js': 'tax=2\n' })]);
       expect(why(result), JSON.stringify([before, after])).toEqual({ [name]: reason });
       expect(Object.keys(rows())).toEqual(['price.js']);
+      // No folder is opened for a name that must not be looked for at all.
+      if (reason !== 'same_name' && reason !== 'protected') expect(opened).not.toHaveBeenCalled();
       c.service.discard(openSet(c, thread).id);
       c.db.run('DELETE FROM machine_project_versions');
     }
@@ -223,6 +226,15 @@ describe('what was found in a workspace', () => {
     writeFiles(shop.path, { 'src/cart.js': `${FILES['src/cart.js']}${KEY}\n` });
     await bringAll({ 'src/cart.js': CART });
     expect(rows()['src/cart.js']).toMatchObject({ state: 'clash', problem: 'secret_text' });
+  });
+
+  it('is not joined to more than one file can hold', async () => {
+    const lines = (word: string) => `${word}\n`.repeat(700_000 / (word.length + 1));
+    const middle = `${lines('middle')}end\n`;
+    writeFiles(shop.path, { 'long.txt': `${lines('mine')}${middle}` });
+    const long = `${middle}${lines('theirs')}`;
+    await bring(found({ 'long.txt': long }, { 'long.txt': middle }));
+    expect(rows()['long.txt']).toMatchObject({ state: 'clash', problem: 'too_big', before: middle, after: long });
   });
 
   it('waits as it is while the real file cannot be read for a moment', async () => {
@@ -359,6 +371,13 @@ describe('the next answer', () => {
     expect(setCount()).toBe(0);
   });
 
+  it('takes a file off the card that the owner has changed in the same way', async () => {
+    await bringAll({ 'price.js': 'tax=2\n', 'new.js': 'n\n' });
+    writeFiles(shop.path, { 'price.js': 'tax=2\n' });
+    await bringAll({ 'price.js': 'tax=2\n', 'new.js': 'n\n' });
+    expect(Object.keys(rows())).toEqual(['new.js']);
+  });
+
   it('leaves an older version on the card when the new one cannot come', async () => {
     await bringAll({ 'price.js': 'tax=2\n' });
     expect(why(await bringAll({ 'price.js': `tax='${KEY}'\n` }))).toEqual({ 'price.js': 'secret_text' });
@@ -442,7 +461,10 @@ describe('a decision of the owner', () => {
     ['another version is in the base', () => c.db.run("UPDATE machine_project_files SET digest = 'other'")],
     ['it stayed out meanwhile', () => c.db.run("UPDATE machine_project_files SET why = 'too_big', digest = NULL")],
     ['the versions are not known', () => c.db.run('UPDATE changed_files SET base_digest = NULL, inside_digest = NULL')],
-    ['only one of them is known', () => c.db.run('UPDATE changed_files SET inside_digest = NULL')],
+    ['only one of them is known', () => {
+      c.db.run('UPDATE changed_files SET base_digest = NULL');
+      c.db.run("UPDATE machine_project_files SET why = 'too_big', digest = NULL");
+    }],
     ['the text was never kept', () => c.db.run('UPDATE machine_project_versions SET at = NULL')],
   ])('changes nothing there when %s', async (_, change) => {
     await bringAll({ 'price.js': 'tax=2\n' });
@@ -513,9 +535,9 @@ describe('what goes in with the project', () => {
 
   it('is not what waits for another folder', async () => {
     const blog = addProject(c, 'blog', { 'x.md': 'x\n' });
-    await runWith(c, thread, blog, { 'x.md': { old: 'x', text: 'y' } });
+    await runWith(c, thread, blog, { 'x.md': { old: 'x', text: 'y' }, 'new.md': 'n\n' });
     expect(await waiting()).toEqual([]);
-    expect(openSet(c, thread).files).toHaveLength(1);
+    expect(openSet(c, thread).files).toHaveLength(2);
   });
 
   it('is written down as there, and nothing else is', async () => {
@@ -602,7 +624,9 @@ describe('the folder on the Mac', () => {
     await bringAll({ 'price.js': 'tax=2\n' });
     const set = openSet(c, thread);
     const files = good(c, set);
+    const before = c.events.length;
     const [one, two] = [c.service.hold(thread), c.service.hold(thread)];
+    expect(c.events.length).toBeGreaterThan(before);
     expect(openSet(c, thread).blocked).toBe('working');
     expect(c.events.at(-1)).toMatchObject({ type: 'changes.updated' });
     expect(await refusal(c.service.apply(set.id, files))).toEqual({ code: 'RUN_CONFLICT' });

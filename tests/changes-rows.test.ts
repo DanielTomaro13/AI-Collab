@@ -112,6 +112,8 @@ describe('a lock file', () => {
     expect(isMarked('package-lock.json', npm(HOME), written('\\u0068ttps:\\u002f\\u002ffiles.example/a.tgz'))).toBe(true);
     expect(isMarked('package-lock.json', npm(HOME), written('https://registry.npmjs.org\\u0009@files.example/a.tgz'))).toBe(true);
     expect(isMarked('package-lock.json', npm(HOME), written('https://registry.npmjs.org\\t@files.example/a.tgz'))).toBe(true);
+    expect(isMarked('package-lock.json', npm(HOME), written('https://registry.npmjs.org\\u000a@files.example/a.tgz'))).toBe(true);
+    expect(isMarked('package-lock.json', npm(HOME), written('https://registry.npmjs.org\\u0022@files.example/a.tgz'))).toBe(true);
     expect(isMarked('package-lock.json', npm(HOME), written('https:\\/\\/registry.npmjs.org\\/a.tgz'))).toBe(false);
   });
 
