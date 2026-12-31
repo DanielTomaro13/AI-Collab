@@ -65,7 +65,12 @@ export function usePanelHistory(panels: Record<string, Panel>): void {
     const onPopState = () => {
       const closed = settle() ? [] : stack.current.slice(panelsHere());
       if (closed.length === 0) sync();
-      for (const name of closed.reverse()) latest.current[name]?.close();
+      const drawn = latest.current;
+      const closing = closed.reverse().filter((name) => drawn[name]);
+      // Closed from here on, not only once that is drawn: an effect of what was drawn before can still come, and would
+      // bring their entries back.
+      latest.current = { ...drawn, ...Object.fromEntries(closing.map((name) => [name, { ...drawn[name]!, open: false }])) };
+      for (const name of closing) drawn[name]!.close();
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
