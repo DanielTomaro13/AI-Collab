@@ -10,6 +10,7 @@ import type { AccessOverview } from '../src/shared/access.js';
 import { PROVIDER_IDS, type ProviderHealth, type ProviderId, type RunRecord } from '../src/shared/types.js';
 import { AiWorkspace } from '../src/web/components/machines/AiWorkspace.js';
 import { GivenFiles } from '../src/web/components/machines/GivenFiles.js';
+import { openMade } from '../src/web/lib/open-made.js';
 import { WorkspaceDone, WorkspaceEnded } from '../src/web/components/machines/WorkspaceAnswer.js';
 import { WorkspaceList } from '../src/web/components/machines/WorkspaceList.js';
 import { MessageCard } from '../src/web/components/MessageCard.js';
@@ -318,6 +319,16 @@ describe('below an answer', () => {
     expect(await rowFor('claude')).toContain('workspaces are switched off');
     machines.setup = null;
     expect(await rowFor('claude')).toBe('');
+  });
+});
+
+describe('a finished file', () => {
+  it('that is a web page is shown as text, and says how to see the page', async () => {
+    vi.spyOn(machinesApi, 'made').mockImplementation(async (_id, name) => new File(['<h1>Prices</h1>'], name));
+    expect(await openMade(fakeMade({ name: 'site/index.html' }), 'text')).toEqual({
+      kind: 'file', title: 'index.html', codeText: '<h1>Prices</h1>', note: 'This is a web page, shown as text. Save the file to see it as a page.',
+    });
+    expect(await openMade(fakeMade({ name: 'prices.csv' }), 'text')).not.toHaveProperty('note');
   });
 });
 

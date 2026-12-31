@@ -17,7 +17,10 @@ const addressOf = async (picture: File): Promise<string> => `data:${picture.type
 export async function openMade(file: MadeFile, way: NonNullable<ReturnType<typeof waysToOpen>>): Promise<FullscreenContent> {
   const title = fileNameOf(file.name);
   const found = await machinesApi.made(file.id, title);
-  if (way === 'text') return { kind: 'file', title, codeText: plainOutput(await found.text()) };
+  if (way === 'text') {
+    const note = /\.html?$/i.test(title) ? { note: 'This is a web page, shown as text. Save the file to see it as a page.' } : {};
+    return { kind: 'file', title, codeText: plainOutput(await found.text()), ...note };
+  }
   if (way === 'picture') return { kind: 'image', title, imageUrl: await addressOf(found) };
   const { drawPages } = await loadPdfReader();
   let pages: File[];
