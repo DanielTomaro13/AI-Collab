@@ -30,6 +30,19 @@ const FORMS: [name: string, text: string][] = [
   ['with the tag and no fence', `${PROSE}\n\nai-collab-remember\n${BODY}`],
   ['right behind the last sentence', `${PROSE}\nThat is all. ${BLOCK}`],
 ];
+/** Not as it was asked for. The Mac takes these out as well, as long as nothing stands behind them. */
+const ODD_FORMS: [name: string, text: string][] = [
+  ['in a comment', `${PROSE}\n\n<!-- ai-collab-remember ${BODY} -->`],
+  ['in a comment of some lines', `${PROSE}\n\n<!-- ai-collab-remember\n${BODY}\n-->`],
+  ['as an element', `${PROSE}\n\n<ai-collab-remember>\n${BODY}\n</ai-collab-remember>`],
+  ['as an element in a block', `${PROSE}\n\n\`\`\`xml\n<ai-collab-remember>${BODY}</ai-collab-remember>\n\`\`\``],
+  ['with the tag in braces', `${PROSE}\n\n${BLOCK.replace('ai-collab-remember', '{ai-collab-remember}')}`],
+  ['with the tag as a key', `${PROSE}\n\n{"ai-collab-remember": ${BODY}}`],
+  ['with the tag as a key in a block', `${PROSE}\n\n\`\`\`json\n{"ai-collab-remember": ${BODY}}\n\`\`\``],
+  ['with other hyphens', `${PROSE}\n\n${BLOCK.replace('ai-collab-remember', 'ai\u2011collab\u2011remember')}`],
+  ['with a sign before the tag that nobody sees', `${PROSE}\n\n${BLOCK.replace('ai-', '\u200bai-')}`],
+  ['below a line across the page', `${PROSE}\n\n---\n\n${BLOCK}`],
+];
 /** Without its tag nobody but the Mac, which knows the question, can tell it from the work itself. */
 const UNTAGGED: [name: string, text: string][] = [
   ['in a json block', `${PROSE}\n\n\`\`\`json\n${BODY}\n\`\`\``],
@@ -44,7 +57,7 @@ const NOT_USABLE: [name: string, body: string][] = [
 ];
 
 describe('the block of an answer', () => {
-  it.each([...FORMS, ...UNTAGGED])('is found and taken out %s', (name, text) => {
+  it.each([...FORMS, ...ODD_FORMS, ...UNTAGGED])('is found and taken out %s', (name, text) => {
     const { cleanText, words } = extract(text);
     expect(words).toBe(WORDS);
     expect(cleanText.replaceAll('\r', '')).toBe(name.startsWith('right') ? `${PROSE}\nThat is all.` : PROSE);
@@ -88,6 +101,10 @@ describe('the block of an answer', () => {
       `\`\`\`json\n${BODY}\n\`\`\`\n\nThat is the JSON.`,
       // All there is of an answer is the answer.
       `\`\`\`json\n${BODY}\n\`\`\``,
+      `<ai-collab-remember>${BODY}</ai-collab-remember>\n\nis how it would look as an element.`,
+      'The tag of it is ai-collab-remember, and in it stands {"words": "hello there"}',
+      `{"ai-collab-remember": {"words": "${WORDS}", "count": 5}}`,
+      'One part.\n\n---',
       '```ai-collab-plan\n{"goal": "An example of a plan"}\n```',
       '```abap\nWRITE 1.\n```',
       '',
@@ -104,19 +121,33 @@ describe('the block of an answer', () => {
 });
 
 describe('an answer on the screen', () => {
-  it.each(FORMS)('never shows the block %s, not even while it comes in', (_, text) => {
+  it.each(FORMS)('does not show the block %s while it comes in, and then it is gone', (_, text) => {
     const filter = new TrailerFilter();
     let live = '';
     for (const letter of text) {
       live += filter.push(letter);
       expect(shown(live, 'streaming')).not.toMatch(/ai-collab-remember|"words"|From now on/i);
     }
-    expect(shown(text)).not.toMatch(/ai-collab|words|From now on/i);
-    expect(shown(text)).toContain('{"price": 12}');
+    const { cleanText } = extract(text);
+    expect(shown(cleanText)).toBe(cleanText);
+    expect(cleanText).not.toMatch(/ai-collab|words|From now on/i);
+  });
+
+  it.each(ODD_FORMS)('does not show the words %s while they come in', (_, text) => {
+    const filter = new TrailerFilter();
+    let live = '';
+    for (const letter of text) {
+      live += filter.push(letter);
+      expect(shown(live, 'streaming')).not.toMatch(/collab.remember|"wor|From now on/i);
+    }
   });
 
   it('shows what was written behind the block while it still comes in', () => {
     expect(shown(`Before.\n\nai-collab-remember\n${BODY}\n\nBehind it.`, 'streaming')).toBe('Before.\n\nBehind it.');
+  });
+
+  it('hides nothing once it is finished: what the Mac left in it, the other AIs read as well', () => {
+    for (const [, text] of FORMS) expect(shown(text)).toBe(text);
   });
 
   it('is shown word for word when it has no such block, or is about one', () => {
@@ -134,5 +165,7 @@ describe('an answer on the screen', () => {
     ]) {
       expect(shown(text)).toBe(text);
     }
+    const about = 'It is called\n`ai-collab-remember`, and "words" stands in it.';
+    expect(shown(about, 'streaming')).toBe(about);
   });
 });

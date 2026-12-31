@@ -1865,12 +1865,19 @@ export class Repository {
     return row ? mapMessage(row) : undefined;
   }
 
-  /** The questions of a conversation, and which of them the owner typed. */
-  listQuestions(threadId: string): { content: string; typed: boolean }[] {
+  /**
+   * The questions of a conversation that can have the same words as this one, and which of them the owner typed. Other
+   * blanks and capitals change the size of a text by far less than this, and a long conversation need not be read whole.
+   */
+  listQuestionsLike(threadId: string, question: string): { content: string; typed: boolean }[] {
+    const bytes = Buffer.byteLength(question);
     return this.db
       .all<{ content: string; typed: number }>(
-        `SELECT content, typed FROM messages WHERE thread_id = ? AND role = 'user' AND kind = 'prompt'`,
+        `SELECT content, typed FROM messages WHERE thread_id = ? AND role = 'user' AND kind = 'prompt'
+           AND octet_length(content) BETWEEN ? AND ?`,
         threadId,
+        Math.floor(bytes / 3) - 100,
+        bytes * 3 + 100,
       )
       .map(({ content, typed }) => ({ content, typed: typed === 1 }));
   }

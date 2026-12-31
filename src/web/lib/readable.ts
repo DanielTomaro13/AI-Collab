@@ -89,17 +89,20 @@ export function splitTrailers(text: string, streaming: boolean): { visible: stri
   return { visible: kept.join('\n').replace(/\n{3,}/g, '\n\n').trim(), blocks };
 }
 
-const REMEMBER = `${TAG}remember`;
 /** The tag on a line of its own, or right in front of its object. A sentence about the tag is neither. */
 const REMEMBER_LINE = /^[\s>#*_`]*ai-collab-remember[\s*_`:]*(?:\{|$)/i;
 const REMEMBER_FENCE = /^(?:json\s+)?ai-collab-remember\b/i;
 
+/** The same in another dress, as a comment or a key for example. */
+const REMEMBER_ODD =
+  /(?:^|\n)(?:[ \t]*(?:`{3,}|~{3,})[ \t]*(?:json|xml|html)[ \t]*\n)?[^\p{L}\p{N}\n]*ai[-_\u2010-\u2015]collab[-_\u2010-\u2015]remember[^\p{L}\p{N}]*(?:wo?r?d?|words[^]*)?$/iu;
+
 /**
- * An answer without the block that points at something to remember. All other JSON in an answer is for people. Where text
- * follows on the block of a finished answer, the answer is about such blocks and stays as it is.
+ * An answer that still comes in, without the block that points at something to remember. All other JSON is for people. The
+ * Mac takes the block out of a finished answer. What is left there the other AIs read too, so it is shown as it is.
  */
-function withoutRemember(text: string, streaming: boolean): string {
-  if (!text.toLowerCase().includes(REMEMBER)) return text;
+function withoutRemember(text: string): string {
+  if (!/collab.remember/i.test(text)) return text;
   const lines = text.replace(/([^\n`])(`{3,}\s*(?:json\s+)?ai-collab-remember)/gi, '$1\n$2').split('\n');
   let i = 0;
   while (i < lines.length) {
@@ -110,24 +113,23 @@ function withoutRemember(text: string, streaming: boolean): string {
     const isBlock = own
       ? REMEMBER_FENCE.test(own[2]!) || REMEMBER_LINE.test(inside)
       : REMEMBER_LINE.test(lines[i]!) &&
-        (lines[i]!.includes('{') || /^\s*(?:\{|`{3}|~{3})/.test(inside) || (streaming && next === lines.length));
+        (lines[i]!.includes('{') || /^\s*(?:\{|`{3}|~{3})/.test(inside) || next === lines.length);
     // The tag can also stand above a fence.
     const fence = own ?? (isBlock ? FENCE.exec(inside) : null);
     const end = fence ? endOfFence(lines, own ? i : next, fence[1]!) : isBlock ? endOfObject(lines, i) : i + 1;
     if (isBlock) {
       const before = lines.slice(0, i).join('\n').trimEnd();
       const behind = lines.slice(end).join('\n').trim();
-      if (!behind) return before;
-      return streaming ? [before, withoutRemember(behind, true)].filter(Boolean).join('\n\n') : text;
+      return behind ? [before, withoutRemember(behind)].filter(Boolean).join('\n\n') : before;
     }
     i = end;
   }
-  return text;
+  return text.replace(REMEMBER_ODD, '');
 }
 
 /** What a message says to people, without the JSON some kinds end with. */
 export function visibleText(message: Pick<MessageRecord, 'kind' | 'content' | 'status'>): string {
-  if (message.kind === 'reply') return withoutRemember(message.content, message.status === 'streaming');
+  if (message.kind === 'reply') return message.status === 'streaming' ? withoutRemember(message.content) : message.content;
   if (!KINDS_WITH_TRAILER.has(message.kind)) return message.content;
   return splitTrailers(message.content, message.status === 'streaming').visible;
 }
