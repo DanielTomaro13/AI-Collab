@@ -17,6 +17,9 @@ const ASK_AGAIN_MS = 150;
 const UNDO_MS = 8_000;
 
 const NEEDS_MAC = 'Your Mac is needed for that, and it cannot be reached. Try again later.';
+const ANSWERED = 'You answered this on another device already.';
+/** Below the changed words of a suggestion that does not wait any more. The next attempt is a line of its own. */
+const KEEP_WORDS = 'Tap Remember again to keep these words as well.';
 const STOPPED =
   'You said no three times, so the app stops suggesting. You can switch it on again under Your AIs.';
 
@@ -253,24 +256,33 @@ export function useMemory(opts: {
         show((prev) => (now.line ? withLine(withoutWaiting(prev, id), now.line) : withoutWaiting(prev, id)));
         // The switch and the number of noes may have changed as well.
         void refresh();
+        const { line } = now;
+        // Another device may have answered first, with other words or for somebody else.
+        const isMine =
+          now.state === given.act &&
+          (given.act === 'no' ||
+            ((given.text === undefined || given.text === line?.text) && (given.agent === undefined || given.agent === line?.agent)));
+        if (!isMine && given.act === 'yes' && given.text !== undefined) return `${ANSWERED} ${KEEP_WORDS}`;
         const takeBack = async () => {
           await memoryApi.answer(id, { act: 'back' });
           await refresh();
         };
         const said =
-          now.state !== given.act
-            ? 'You answered this on another device already.'
+          !isMine
+            ? ANSWERED
             : now.stopped
               ? STOPPED
               : now.state === 'yes'
                 ? 'Remembered.'
                 : 'It will not ask for this again.';
-        onToast(said, now.state === given.act ? undo(() => void attempt(takeBack)) : {});
+        onToast(said, isMine ? undo(() => void attempt(takeBack)) : {});
         return null;
       } catch (err) {
         if (!(err instanceof ApiClientError) || err.status !== 404) return describe(err);
-        onToast(describe(err));
+        show((prev) => withoutWaiting(prev, id));
         void refresh();
+        if (given.act === 'yes' && given.text !== undefined) return `${describe(err)} ${KEEP_WORDS}`;
+        onToast(describe(err));
         return null;
       }
     };

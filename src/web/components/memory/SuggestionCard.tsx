@@ -2,8 +2,9 @@ import { useContext, useId, useRef, useState } from 'react';
 import type { MemorySuggestion } from '../../../shared/memory.js';
 import type { ProviderHealth, ProviderId } from '../../../shared/types.js';
 import { MemoryHere } from '../../lib/ais-context.js';
+import { generateIdempotencyKey } from '../../lib/api.js';
 import { choicesFor, forWhom, sayWhoGetsIt } from '../../lib/memory.js';
-import { LineEditor } from './LineEditor.js';
+import { LineEditor, type LineWords } from './LineEditor.js';
 import type { OpenThread } from './LineList.js';
 
 interface SuggestionCardProps {
@@ -19,11 +20,25 @@ interface SuggestionCardProps {
 
 /** A sentence of the owner that waits for a yes or a no. */
 export function SuggestionCard({ suggestion, providers, isOpen, onOpen, onClose, onOpenThread }: SuggestionCardProps) {
-  const { online, answer } = useContext(MemoryHere);
+  const { view, online, answer, save } = useContext(MemoryHere);
   const id = useId();
   const [agent, setAgent] = useState(suggestion.agent);
   const busy = useRef(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [ownId] = useState(generateIdempotencyKey);
+
+  /** The owner's own words. Once the suggestion is answered on another device, they become a line of their own. */
+  const keepWords = async (line: LineWords): Promise<string | null> => {
+    if (view.waiting.some(({ id }) => id === suggestion.id)) {
+      const refused = await answer(suggestion.id, { act: 'yes', ...line });
+      if (refused !== null) return refused;
+    } else {
+      const saved = await save(ownId, { ...line, basedOn: null });
+      if (!saved.ok) return saved.message;
+    }
+    onClose();
+    return null;
+  };
 
   const say = async (given: { act: 'yes'; agent: ProviderId | null } | { act: 'no' }) => {
     if (busy.current) return;
@@ -59,11 +74,7 @@ export function SuggestionCard({ suggestion, providers, isOpen, onOpen, onClose,
           agent={agent}
           providers={providers}
           saveWord="Remember"
-          onSave={async (line) => {
-            const refused = await answer(suggestion.id, { act: 'yes', ...line });
-            if (refused === null) onClose();
-            return refused;
-          }}
+          onSave={keepWords}
           onCancel={onClose}
         />
       ) : (

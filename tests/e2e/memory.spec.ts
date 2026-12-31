@@ -181,6 +181,9 @@ test.describe('The line below an answer', () => {
       await memory.tell(page);
       await expect.poll(() => memory.looked).toBeGreaterThan(looked);
       await expect(field(card(page))).toHaveValue('Prices in euros, please.');
+      await press(card(page), 'Remember').click();
+      await expect(card(page)).toHaveCount(0);
+      expect(said(memory)).toEqual(['Prices in euros, please.']);
     } finally {
       await other.close();
     }

@@ -244,6 +244,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const unmount = () => act(() => root.unmount());
 const openPage = (providers = THREE) => draw(createElement(MemoryPage, { providers, onOpenThread }));
 
 describe('the page "Remembered"', () => {
@@ -579,6 +580,53 @@ describe('the line below an answer', () => {
     await press('Remember');
     expect(store.lines().map(({ text }) => text)).toEqual(['Prices in euros.', 'Use euros with two digits.']);
     expect(text()).toBe('');
+  });
+
+  it('never says that changed words are kept when another device answered first, and does not lose them', async () => {
+    for (const act of ['yes', 'no'] as const) {
+      const { run } = suggest(act === 'yes' ? 'From now on use euros.' : 'Always write the date in full.');
+      const waits = store.view().waiting[0]!;
+      await openLine(run.id);
+      await press('Change');
+      await type(`In my own words, after a ${act}.`);
+      await pick('Only Grok');
+      store.answer(waits.id, { act });
+      await press('Remember');
+      expect(toasts).toEqual([]);
+      expect(place.querySelector('[role="alert"]')!.textContent).toBe(
+        'You answered this on another device already. Tap Remember again to keep these words as well.',
+      );
+      expect(field().value).toBe(`In my own words, after a ${act}.`);
+      const before = store.lines().length;
+      await press('Remember');
+      expect(store.lines()).toHaveLength(before + 1);
+      expect(store.lines().at(-1)).toMatchObject({ text: `In my own words, after a ${act}.`, agent: 'grok', cameFrom: 'written' });
+      expect(text()).toBe('');
+      expect(toasts.pop()).toMatchObject({ message: 'Remembered.', opts: { actionLabel: 'Undo' } });
+      unmount();
+    }
+  });
+
+  it('does not lose changed words when everything was forgotten elsewhere', async () => {
+    const { run } = suggest('From now on use euros.');
+    await openLine(run.id);
+    await press('Change');
+    await type('Prices in euros, please.');
+    store.clear();
+    await press('Remember');
+    expect(place.querySelector('[role="alert"]')!.textContent).toBe('This is no longer there. Tap Remember again to keep these words as well.');
+    await press('Remember');
+    expect(store.lines()).toMatchObject([{ text: 'Prices in euros, please.' }]);
+    expect(text()).toBe('');
+  });
+
+  it('says so when another device chose somebody else for it', async () => {
+    const { run } = suggest('From now on use euros.');
+    await openLine(run.id);
+    store.answer(store.view().waiting[0]!.id, { act: 'yes', agent: 'grok' });
+    await press('Remember');
+    expect(store.lines()).toMatchObject([{ agent: 'grok' }]);
+    expect(toasts).toMatchObject([{ message: 'You answered this on another device already.', opts: {} }]);
   });
 
   it('says it in its place when there is no room for it', async () => {
