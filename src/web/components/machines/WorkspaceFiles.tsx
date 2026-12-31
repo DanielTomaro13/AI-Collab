@@ -31,6 +31,9 @@ export function WorkspaceFiles({ id, path, overview, online, act, onOpenFiles, o
   const [isLoading, setIsLoading] = useState(false);
   const { busy, run } = useAct(act, onToast);
   const newest = useRef(0);
+  /** The page that is on screen. Null: only why it cannot be seen. */
+  const readPage = useRef<string | null>(null);
+  const page = `${id} ${path}`;
 
   const look = useCallback(async (from = 0) => {
     const asked = (newest.current += 1);
@@ -43,18 +46,21 @@ export function WorkspaceFiles({ id, path, overview, online, act, onOpenFiles, o
     });
     if (newest.current !== asked) return;
     setIsLoading(false);
+    readPage.current = next.kind === 'asleep' || next.kind === 'failed' ? null : page;
     setSeen((now) => (from > 0 && now ? joined(now, next) : next));
-  }, [id, path]);
+  }, [id, path, page]);
 
   const row = overview?.machines.find((one) => one.id === id);
-  const isAwake = row !== undefined && isOn(row.state) && row.state !== 'waking';
+  const state = row?.state === 'waking' ? 'waking' : row && isOn(row.state) ? 'awake' : 'asleep';
   useEffect(() => {
-    if (online) void look();
+    // Before a question it goes off and on again for a moment. What somebody reads stays there meanwhile.
+    if (readPage.current === page && state !== 'asleep') setIsLoading(false);
+    else if (online) void look();
     return () => {
       newest.current += 1;
     };
     // Awake again, it is looked at again.
-  }, [look, online, isAwake]);
+  }, [look, online, page, state]);
 
   const wake = () => void run('wake', () => machinesApi.wake(id)).then((worked) => (worked ? look() : undefined));
 
