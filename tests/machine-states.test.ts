@@ -407,8 +407,12 @@ describe('tidying up', { timeout: 60_000 }, () => {
     const one = await asleep(at, 'first');
     await save(at, one.id);
     at.db.run('DELETE FROM machine_states');
+    at.instead.save = async () => Promise.reject(new Error('it broke'));
+    at.store.touched(one.id);
+    expect(await save(at, one.id)).toBe('failed');
     lowerSetup(at.db, { isOn: false });
     await at.states.tidy();
+    await at.states.clean();
     expect(await at.place.states!.list()).toHaveLength(1);
   });
 

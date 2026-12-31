@@ -223,14 +223,22 @@ describe('it is refused, and nothing changes', { timeout: 60_000 }, () => {
     expect(at.holder.stateOf(elsewhere.machineId)).toBe('working');
     await elsewhere.release();
     const here = await at.take(one.threadId);
+    // The owner hears that at once, also while something else takes its time.
+    const takesTime = (): (() => void) => {
+      let end: () => void = () => {};
+      const isOver = new Promise<void>((resolve) => (end = resolve));
+      void at.holder.inRow(() => isOver);
+      return end;
+    };
+    const first = takesTime();
     await expect(at.holder.goBack(one.id, { to: one.messages[1]! })).rejects.toThrow(NOT_BACK.answers);
+    first();
     await here.release();
     // One that comes between the tap and its turn counts too.
-    let go: () => void = () => {};
-    void at.holder.inRow(() => new Promise<void>((resolve) => (go = resolve)));
+    const second = takesTime();
     const going = expect(at.holder.goBack(one.id, { to: one.messages[1]! })).rejects.toThrow(NOT_BACK.answers);
     const hold = await at.take(one.threadId);
-    go();
+    second();
     await going;
     await hold.release();
     expect(allOf(at, one).answers).toEqual(before.answers);
@@ -296,6 +304,19 @@ describe('it is refused, and nothing changes', { timeout: 60_000 }, () => {
 });
 
 describe('the machine changes only when all is well', { timeout: 60_000 }, () => {
+  it('and not while the old one is still on, because nobody could switch it off', async () => {
+    const at = moments();
+    const one = await shop(at);
+    await save(at, one.id);
+    await at.ask({ threadId: one.threadId });
+    const { ref } = at.store.get(one.id)!;
+    at.place.stuck.add(ref!);
+    later(() => at.place.stuck.clear());
+    await expect(at.holder.goBack(one.id, { to: one.messages[1]! })).rejects.toThrow(NOT_BACK.failed);
+    expect(countOf(at, 'back')).toBe(0);
+    expect((await at.place.list()).map((there) => there.ref)).toEqual([ref]);
+  });
+
   it('and the new one goes when anything about it is wrong', async () => {
     const at = moments();
     const one = await shop(at);
@@ -436,6 +457,13 @@ describe('when the app ends in the middle of it', { timeout: 120_000 }, () => {
     };
   }
 
+  /** The second one was kept so long ago that it goes too, at the end. */
+  async function shopWithOld(at: Moments): Promise<Shop> {
+    const one = await shop(at);
+    at.db.run('UPDATE machine_states SET saved_at = 1, bytes = 1 WHERE id = ?', one.states[1]!);
+    at.db.run('UPDATE machine_answers SET started_at = 1 WHERE before_state = ?', one.states[1]!);
+    return one;
+  }
   type Go = (at: Moments, one: Shop) => Promise<unknown>;
   const GOING: [string, Go, string | null][] = [
     ['going back', (at, one) => at.holder.goBack(one.id, { to: one.messages[1]! }), 'first'],
@@ -445,7 +473,8 @@ describe('when the app ends in the middle of it', { timeout: 120_000 }, () => {
     // What it takes when nothing ends it.
     const whole = moments();
     const counting = endsAt(whole, Infinity, false);
-    await go(whole, await shop(whole).then((one) => (whole.db.run('UPDATE machine_states SET bytes = 1'), one)));
+    await go(whole, await shopWithOld(whole));
+    expect(whole.place.asked).toContain('drop');
     const commands = counting.count();
     counting.startAgain();
     expect(commands).toBeGreaterThan(8);
@@ -454,7 +483,7 @@ describe('when the app ends in the middle of it', { timeout: 120_000 }, () => {
     for (let nr = 1; nr <= commands; nr += 1) {
       for (const isDone of [false, true]) {
         const at = moments();
-        const one = await shop(at);
+        const one = await shopWithOld(at);
         const end = endsAt(at, nr, isDone);
         // The counting begins with the way back here, so the last numbers are never reached.
         const isThrough = await Promise.race([go(at, one).then(() => true), end.isOver.then(() => false)]);
