@@ -49,11 +49,12 @@ const card = (page: Page, hasText: string | RegExp) => page.locator('.changes-ca
 const changes = (page: Page) => page.locator('dialog.changes-dialog');
 const onMac = (name: string) => fs.readFileSync(path.join(folder, name), 'utf8');
 
-/** The copies of a file of the project that are in a workspace. */
+/** The copies of a file of the project that are in a workspace. Those in the moments to go back to are none of them. */
 const inside = (name: string): string[] => {
   const places = path.join(mac.server.dir, 'data', 'pretend-workspaces');
   if (!fs.existsSync(places)) return [];
-  return fs.readdirSync(places, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith(path.join('shop', name))).map((file) => path.join(places, file));
+  return fs.readdirSync(places, { recursive: true, encoding: 'utf8' })
+    .filter((file) => file.endsWith(path.join('shop', name)) && !file.startsWith(`states${path.sep}`)).map((file) => path.join(places, file));
 };
 
 /** Asks, and comes back when the answer is finished. */
@@ -129,7 +130,9 @@ test('it goes in with a yes, comes back onto the card, and out again', async () 
   await page.locator('.access-chip').click();
   await expect(at).toContainText('· 4 files.');
   await button(at, 'Take it out').click();
-  await button(at.getByRole('group', { name: 'Take “shop” out?' }), 'Yes, take it out').click();
+  const takesOut = at.getByRole('group', { name: 'Take “shop” out?' });
+  await expect(takesOut).toContainText('The moments you can go back to still hold the copy. Start fresh deletes them too.');
+  await button(takesOut, 'Yes, take it out').click();
   await expect(at.getByText('“shop” is out. What was said here stays.')).toBeVisible();
   // Its copy goes before anybody works there again.
   await button(access(page), 'Done').click();
