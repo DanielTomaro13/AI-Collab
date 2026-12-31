@@ -2,16 +2,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import {
-  WALL_WAYS, type MachineCode, type MachineNews, type MachineStep, type MachinesOverview, type MachineView, type MachineWait, type WallCheck,
+  WALL_WAYS, type MachineCode, type MachineNews, type MachineStep, type MachinesOverview, type MachineView, type MachineWait, type ProjectFound,
+  type ProjectHere, type WallCheck,
 } from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
+import type { ChangeResult } from '../changes/types.js';
 import type { Clock } from '../clock.js';
 import type { AppConfig } from '../config.js';
 import { GatewayServer } from '../connections/gateway.js';
 import type { DbClient } from '../db/client.js';
 import type { Logger } from '../logger.js';
 import { assertNothingElseUsed, needsMac } from './apart.js';
-import { MachineEnded, WithoutMachine } from './ended.js';
+import { MachineEnded, takenOut, WithoutMachine } from './ended.js';
 import { dropGiven, dropOldGiven, giveAgain, keepGiven, sendGiven } from './given.js';
 import { Holder, type Hold, type HolderDeps, type Woken } from './holder.js';
 import { putIn } from './into.js';
@@ -21,12 +23,14 @@ import { fetchMade } from './made.js';
 import { placeFor } from './places/index.js';
 import { PlaceTrouble, type Place } from './places/types.js';
 import { NO_PROJECTS } from './project/none.js';
+import type { CreateProject, Project, ProjectDeps, ProjectDoors, ToldProject } from './project/types.js';
 import { isElsewhere, lowerSetup, readSetup, shownSetup, writeWall, type SetupRecord } from './setup.js';
 import { stateOf } from './state.js';
 import { MachineStore, shownMade, type MachineRecord } from './store.js';
 import { machineParagraph } from './texts.js';
 import { MachineTurn, type TurnDeps } from './turn.js';
 import type { Machines, MachineTurnOpen } from './types.js';
+import { tellingWrites } from './writes.js';
 
 export { NO_MACHINES, type Machines, type MachineTurnOpen } from './types.js';
 
@@ -37,6 +41,8 @@ export interface MachinesDeps {
   logger: Logger;
   /** Tells the open screens of a conversation. */
   publish(event: { threadId: string; type: 'machine.updated'; payload: MachineNews } | { threadId: string; type: 'machine_step.updated'; payload: { step: MachineStep } }): void;
+  /** What a copy of a project in a workspace needs. Without it no conversation can have one. */
+  project?: Pick<ProjectDeps, 'repo' | 'changes' | 'triedOf'> & { create: CreateProject };
   /** Another one than the set-up says, for tests. */
   place?: Place;
   /** On the disk where the machines are. */
@@ -52,6 +58,8 @@ const STEPS_SHOWN = 100;
 const LINES_MS = 2_000;
 /** So many of the newest commands the next AI is told of. */
 const COMMANDS_TOLD = 5;
+/** Stands in the place of a run while the app itself looks what has changed in a project. */
+const LOOKING = 'look';
 
 const refuse = (message: string, problem?: MachineCode, status = 409): AppError =>
   new AppError({ code: status === 404 ? ERROR_CODES.NOT_FOUND : ERROR_CODES.VALIDATION_ERROR, message, status, problem });
@@ -122,16 +130,46 @@ export function createMachines(deps: MachinesDeps): Machines {
     if (!db.isClosed) publish({ threadId, type: 'machine.updated', payload: newsOf(threadId) });
   };
 
+  /** Null: no conversation can have one. */
+  const project: Project | null = deps.project?.create({
+    repo: deps.project.repo, changes: deps.project.changes, triedOf: deps.project.triedOf,
+    store, config, clock, logger, basesDir: config.paths.basesDir, agents: () => setup()?.agents ?? [], changed: tell,
+  }) ?? null;
+  const projectIn = (threadId: string): { project?: ProjectHere } => {
+    const it = project?.of(threadId);
+    return it ? { project: it } : {};
+  };
+  /** Whoever is at work now in a conversation with a project, each until it is done there. */
+  const inProject = new Set<{ threadId: string }>();
+  /** So long nothing is applied in this conversation. Ends with a call of what it gives, which may come twice. */
+  function workIn(threadId: string): () => void {
+    if (!project?.of(threadId)) return () => {};
+    const one = { threadId };
+    inProject.add(one);
+    const letGo = deps.project!.changes.hold(threadId);
+    return () => {
+      inProject.delete(one);
+      letGo();
+    };
+  }
+  /** What works in a project that is not there any more ends, and with it what it did there since. */
+  async function endWorkIn(threadId: string, name: string): Promise<void> {
+    const record = [...inProject].some((one) => one.threadId === threadId) ? store.ofThread(threadId) : null;
+    if (record) await known?.holder.stop(record.id, takenOut(name));
+  }
+
   function viewOf(record: MachineRecord & { threadId: string }): MachineView {
     const { id, threadId, title, bytes, madeAt, usedAt } = record;
     const now = known?.holder;
     const using = now?.using();
+    // A look by the app is the work of no AI.
+    const isWork = using?.machineId === id && using.runId !== LOOKING;
     const state = now?.stateOf(id) ?? 'asleep';
     const isOff = !setup()?.isOn || store.switchOf(threadId)?.isOn !== true;
     return {
       id, threadId, title, bytes, madeAt, usedAt,
       state: state === 'asleep' && isOff ? 'off' : state,
-      ...(using?.machineId === id ? { work: { agent: using.agent, since: using.since, why: using.why } } : {}),
+      ...(isWork ? { work: { agent: using.agent, since: using.since, why: using.why } } : {}),
       offersDelete: offersDelete(record, clock.now()),
     };
   }
@@ -152,6 +190,7 @@ export function createMachines(deps: MachinesDeps): Machines {
     return {
       machine: record ? viewOf({ ...record, threadId }) : null,
       wait: waits().find((wait) => wait.threadId === threadId) ?? null,
+      ...projectIn(threadId),
     };
   }
 
@@ -183,7 +222,8 @@ export function createMachines(deps: MachinesDeps): Machines {
 
   /** What the owner has sent goes in, and the AI is told what is there. */
   async function furnish(
-    { line, found }: Woken, hold: Hold, { threadId, runId, signal }: { threadId: string; runId: string; signal: AbortSignal },
+    { line, folders, found }: Woken, hold: Hold,
+    { threadId, runId, told, signal }: { threadId: string; runId: string; told: ToldProject | undefined; signal: AbortSignal },
   ): Promise<{ state: string; notices: string[] }> {
     const { machineId } = hold;
     const put = await putIn({ store, attachmentsDir, madeDir }, { machineId, threadId, line, signal, begins: () => hold.doing('Putting in what you sent') });
@@ -194,12 +234,26 @@ export function createMachines(deps: MachinesDeps): Machines {
       sentNow: store.sentIn(threadId).filter(({ messageId }) => messageId === question),
       // Those of an earlier one say nothing about this one.
       steps: store.lastCommands(machineId, madeAt, COMMANDS_TOLD),
+      ...(told ? { project: { told, folders } } : {}),
     });
     return { state, notices: put.leftOut.map(({ file, why }) => `“${file.name}” did not go into the workspace. ${why}`) };
   }
 
+  /** The same workspace for what the app does in it itself: from the first thing that it writes there, it is like none of its states. */
+  const forApp = (woken: Woken, machineId: string): Woken => ({ ...woken, line: tellingWrites(woken.line, () => store.touched(machineId)) });
+
+  /** Why somebody could not go on in a workspace, for whoever asked. One that does not answer goes off. */
+  async function whyNot(error: unknown, { machineId, signal: ended }: Hold, over: AbortSignal): Promise<unknown> {
+    if (over.aborted) return over.reason;
+    if (!(error instanceof LineEnded)) return error;
+    const away = new MachineEnded('away');
+    await known?.holder.stop(machineId, away);
+    // The holder may know better why it is gone.
+    return ended.aborted ? ended.reason : away;
+  }
+
   async function openTurn(o: Parameters<Machines['openTurn']>[0]): Promise<MachineTurnOpen | null> {
-    const { threadId, runId, messageId, agent, signal } = o;
+    const { threadId, runId, messageId, agent, signal, withoutProject } = o;
     const now = here();
     if (!now) throw new MachineEnded('taken');
     let hold = holds.get(runId);
@@ -216,49 +270,86 @@ export function createMachines(deps: MachinesDeps): Machines {
     const { machineId, signal: ended } = hold;
     const over = AbortSignal.any([ended, signal]);
     const woken = await whileWanted(hold.wake(), over);
-    let furnished: Awaited<ReturnType<typeof furnish>>;
-    try {
-      furnished = await furnish(woken, hold, { threadId, runId, signal: over });
-    } catch (error) {
-      if (over.aborted) throw over.reason;
-      if (!(error instanceof LineEnded)) throw error;
-      const away = new MachineEnded('away');
-      await now.holder.stop(machineId, away);
-      // The holder may know better why it is gone.
-      throw ended.aborted ? ended.reason : away;
-    }
+    const app = forApp(woken, machineId);
     const of = { threadId, runId, messageId, agent };
-    store.answerBegins({ ...of, machineId }, clock.now());
+    const letGo = workIn(threadId);
+    /** What of the project is in there. Null: none. */
+    let inside: Awaited<ReturnType<Project['begin']>> = null;
+    let furnished: Awaited<ReturnType<typeof furnish>>;
+    const writeDown = (): void => store.answerBegins({ ...of, machineId, project: inside?.here }, clock.now());
+    // This can take a while before there is any step, so the screens are told of it.
+    const doing = (words: string): void => {
+      hold.doing(words);
+      tell(threadId);
+    };
+    try {
+      if (project) {
+        // It may have been chosen while this one waited for its turn.
+        if (!project.mayWorkThere(threadId, agent)) throw new MachineEnded('taken');
+        let said = false;
+        inside = await project.begin({ ...of, machineId, woken: app, withoutProject, signal: over, doing: (words) => (said = true, doing(words)) });
+        if (said) doing('');
+      }
+      if (!inside) letGo();
+      furnished = await furnish(app, hold, { threadId, runId, told: inside?.told, signal: over });
+    } catch (error) {
+      letGo();
+      const why = await whyNot(error, hold, over);
+      if (inside && inside.here.notes.length > 0) {
+        // It went in all the same, and what stayed out is said only once.
+        writeDown();
+        store.answerEnds(messageId, { by: why instanceof MachineEnded ? why.why : null }, clock.now());
+      }
+      throw why;
+    }
+    writeDown();
+    const toldProject = inside ? { project: inside.told } : {};
+    let hadSteps = false;
     const turn = new MachineTurn(
       {
-        store, now: () => clock.now(), stepChanged, answerMs: deps.answerMs, tools: deps.tools,
+        store, now: () => clock.now(), answerMs: deps.answerMs, tools: deps.tools,
+        stepChanged: (id, step) => {
+          hadSteps = true;
+          stepChanged(id, step);
+        },
         stop: (id, why) => void now.holder.stop(id, why),
+        ...toldProject,
       },
       of, hold, woken,
     );
-    const way = await gateway.open(turn);
-    let closing: Promise<void> | null = null;
+    const way = await gateway.open(turn).catch((error: unknown) => {
+      letGo();
+      throw error;
+    });
+    let closing: Promise<ChangeResult | null> | null = null;
     let stopping: Promise<void> | null = null;
-    const end = async (isStopped: boolean): Promise<void> => {
+    const end = async (isStopped: boolean): Promise<ChangeResult | null> => {
       way.close();
+      let found: ChangeResult | null = null;
       try {
         await turn.close(isStopped);
-        const more = isStopped || woken.line.ended ? 0 : await fetchMade(
+        const canLook = !isStopped && !woken.line.ended;
+        const looking = canLook && inside && project ? project.end({ ...of, machineId, woken: app, hadSteps }) : null;
+        const more = await (canLook ? fetchMade(
           { store, madeDir, now: () => clock.now(), failed: (error) => logger.warn('workspace_result_not_fetched', { runId, error: String(error) }) },
           { machineId, ...of }, woken.line,
-        );
+        ) : 0);
+        found = await looking;
         await stopping;
         store.answerEnds(messageId, { by: ended.aborted ? (ended.reason as MachineEnded).why : null, more }, clock.now());
       } catch (error) {
         logger.warn('workspace_answer_not_closed', { runId, error: String(error) });
+      } finally {
+        letGo();
       }
+      return found;
     };
     const close: MachineTurnOpen['close'] = async ({ isStopped = false } = {}) => {
       // Also in the middle of a quiet end. Whatever is still being fetched ends with it.
       if (isStopped) stopping ??= endRun(runId, { isStopped });
       closing ??= end(isStopped);
       await Promise.allSettled([closing, stopping]);
-      return null;
+      return closing;
     };
     // Whoever begins to listen now would never hear of an end that has been there already.
     if (over.aborted) {
@@ -266,7 +357,10 @@ export function createMachines(deps: MachinesDeps): Machines {
       throw over.reason as Error;
     }
     const { state, notices } = furnished;
-    return { gateway: way, paragraph: machineParagraph({ folders: woken.folders, state }), notices, signal: ended, close };
+    return {
+      gateway: way, paragraph: machineParagraph({ folders: woken.folders, state, ...toldProject }), signal: ended, close,
+      notices: [...(inside?.here.notes ?? []), ...notices],
+    };
   }
 
   async function endRun(runId: string, { isStopped = false }: { isStopped?: boolean } = {}): Promise<void> {
@@ -281,8 +375,63 @@ export function createMachines(deps: MachinesDeps): Machines {
     const known = here();
     // Of a set-up that is not here nothing can be deleted. Whoever has it does that.
     if (known) await known.holder.remove(record.id);
-    if (record.threadId) tell(record.threadId);
+    if (record.threadId === null) return;
+    // Not before: as long as a copy of the project is in there, the app has to know it.
+    if (known) project?.gone(record.threadId);
+    tell(record.threadId);
   }
+
+  /** "Look for changes now". The owner waits for it, so it does not stand in the row behind others. */
+  async function lookNow(threadId: string): Promise<ProjectFound> {
+    assertOnIn(threadId);
+    const record = store.ofThread(threadId);
+    if (!project || !record?.ref) throw gone();
+    const now = holder();
+    const using = now.using();
+    if (using?.threadId === threadId) throw refuse('The workspace is in use. Try again when it is done.', 'machine_in_use');
+    if (using || now.waits().length > 0) throw refuse('Another workspace is in use. One is awake at a time.', 'machine_in_use');
+    const agent = store.lastSteps(record.id, 1)[0]?.agent ?? 'claude';
+    // Nobody can get in between, because it is free.
+    const hold = await now.take({ threadId, runId: LOOKING, messageId: '', agent }, new AbortController().signal);
+    const letGo = workIn(threadId);
+    try {
+      const woken = await whileWanted(hold.wake(), hold.signal);
+      return await project.lookNow({ threadId, machineId: hold.machineId, woken: forApp(woken, hold.machineId), signal: hold.signal });
+    } catch (error) {
+      throw await whyNot(error, hold, hold.signal);
+    } finally {
+      letGo();
+      await hold.release();
+    }
+  }
+
+  function assertOnIn(threadId: string): void {
+    if (!setup()?.isOn) throw needsMac();
+    if (!store.switchOf(threadId)?.isOn) throw refuse('Switch the workspace on first.');
+  }
+
+  /** For the engine and the routes. Whatever takes the project out from under an answer ends that answer. */
+  const doors: ProjectDoors = !project ? NO_PROJECTS : {
+    async offer(o) {
+      if (!setup()?.isOn) throw needsMac();
+      return project.offer(o);
+    },
+    async choose(threadId, choice) {
+      assertOnIn(threadId);
+      const before = project.of(threadId);
+      await project.choose(threadId, choice);
+      if (before && project.of(threadId)?.state !== 'in') await endWorkIn(threadId, before.name);
+    },
+    change: (threadId, o) => project.change(threadId, o),
+    async takeOut(threadId) {
+      const before = project.of(threadId);
+      await project.takeOut(threadId);
+      if (before) await endWorkIn(threadId, before.name);
+    },
+    lookNow,
+    of: (threadId) => project.of(threadId),
+    mayWorkThere: (threadId, agent) => project.mayWorkThere(threadId, agent),
+  };
 
   return {
     agentsFor(threadId) {
@@ -300,6 +449,7 @@ export function createMachines(deps: MachinesDeps): Machines {
     endRun,
     sendGiven: (threadId, messageId, ids) => sendGiven(store, threadId, messageId, ids),
     async removeLeft(threadId) {
+      project?.gone(threadId);
       await fs.promises.rm(madeDirOf(madeDir, threadId), { recursive: true, force: true });
       // Its row has lost the conversation, so whatever has none is meant.
       for (const record of store.list()) if (record.threadId === null) await remove(record);
@@ -321,15 +471,18 @@ export function createMachines(deps: MachinesDeps): Machines {
       // The look may have taken a moment.
       const now = recordOf(id);
       if (now.threadId === null) throw gone();
-      return { ...viewOf({ ...now, threadId: now.threadId }), size: now.size, sentBytes: now.sentBytes, lines, steps };
+      return { ...viewOf({ ...now, threadId: now.threadId }), size: now.size, sentBytes: now.sentBytes, lines, steps, ...projectIn(now.threadId) };
     },
     async stop(id) {
       if (id !== null) recordOf(id);
       await known?.holder.stop(id);
     },
     async fresh(id) {
-      recordOf(id);
+      const { threadId } = recordOf(id);
       await holder().remove(id, { isFresh: true });
+      if (!project || threadId === null) return;
+      project.fresh(threadId);
+      tell(threadId);
     },
     async remove(id) {
       const record = recordOf(id);
@@ -433,10 +586,10 @@ export function createMachines(deps: MachinesDeps): Machines {
     answerOf(messageId) {
       const answer = store.answer(messageId);
       if (!answer) return null;
-      const { sentBytes, endedBy, moreMade } = answer;
+      const { sentBytes, endedBy, moreMade, project: went } = answer;
       return {
         steps: store.stepsOf(messageId), made: store.madeIn(messageId).map(shownMade), sentBytes,
-        ...(endedBy ? { endedBy } : {}), ...(moreMade > 0 ? { moreMade } : {}),
+        ...(endedBy ? { endedBy } : {}), ...(moreMade > 0 ? { moreMade } : {}), ...(went ? { project: went } : {}),
       };
     },
     countMade: (runId) => store.countMade(runId),
@@ -444,13 +597,14 @@ export function createMachines(deps: MachinesDeps): Machines {
       const file = store.oneMade(id);
       return file && { file: shownMade(file), path: file.stored === null ? null : path.join(madeDirOf(madeDir, file.threadId), file.stored) };
     },
-    project: NO_PROJECTS,
+    project: doors,
 
     recover() {
       // Nobody saw the end of what was running when the app went away.
       store.leaveSteps(null, 'unknown', clock.now());
       // Like machines that nobody remembers: after a restore they can still be wanted.
       if (setup()?.isOn) tidyMade(db, madeDir);
+      project?.tidy();
       here();
     },
     tidy() {
