@@ -309,6 +309,45 @@ describe('while it is used', { timeout: 120_000 }, () => {
   });
 });
 
+describe('one folder in two conversations', { timeout: 120_000 }, () => {
+  it('has a copy, a yes and a card in each, and what is applied in one is news from the Mac in the other', async () => {
+    const app = await ShopApp.start(SHOP);
+    const first = app.threadId;
+    const second = await app.t.withMachine('The other one');
+    await app.choose();
+    await app.ask(change('src/price.js', 'two'));
+    app.threadId = second;
+    expect(app.here()).toBeUndefined();
+    expect((await app.ask(run('ls -A'))).content).not.toContain('shop');
+    await app.choose();
+    await app.ask(change('src/cart.js', 'by the second'));
+    expect(await app.waiting()).toEqual(['src/cart.js']);
+
+    app.threadId = first;
+    expect(await app.waiting()).toEqual(['src/price.js']);
+    expect((await app.apply()).status).toBe(200);
+    app.threadId = second;
+    expect(app.copy()['src/price.js']).toBe(SHOP['src/price.js']);
+    await app.ask(run('ls'));
+    expect(app.told().project?.onMac).toEqual({ changed: 1, both: [] });
+    await app.change({ bring: true });
+    await app.ask(run('ls'));
+    expect(app.copy()['src/price.js']).toBe('two\n');
+    expect(await app.waiting()).toEqual(['src/cart.js']);
+    await app.apply();
+    expect(app.onMac()).toEqual({ ...SHOP, 'src/price.js': 'two\n', 'src/cart.js': 'by the second\n' });
+
+    // The one goes out, and the other one stays.
+    app.threadId = first;
+    await app.takeOut();
+    await app.ask(run('ls'));
+    expect(app.names()).not.toContain('shop');
+    app.threadId = second;
+    expect(app.here()?.state).toBe('in');
+    expect(app.copy()).toEqual(app.onMac());
+  });
+});
+
 describe('who works with it', { timeout: 120_000 }, () => {
   it('is nobody who may not read files, until the workspace is a new one', async () => {
     const app = await ShopApp.start(SHOP);
