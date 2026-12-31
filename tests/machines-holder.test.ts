@@ -125,6 +125,27 @@ describe('one is awake and used at a time', { timeout: 60_000 }, () => {
     await first.release();
   });
 
+  it('keeps nothing and goes back nowhere where nobody has brought what keeps states', async () => {
+    const at = held();
+    const thread = at.thread('A');
+    const first = await at.take(thread);
+    await first.wake();
+    at.store.touched(first.machineId);
+    await first.release();
+    const second = await at.take(thread);
+    // It stays awake, and nothing is said about how it was.
+    const woken = await second.wake();
+    expect(Object.keys(woken).sort()).toEqual(['folders', 'found', 'line']);
+    expect(woken.found).toBe('awake');
+    await second.release();
+    await at.pass(6 * MINUTE);
+    expect(at.place.asked).toEqual(['make', 'wake', 'line', 'off']);
+    expect(await at.place.states!.list()).toEqual([]);
+    const { ref } = at.store.get(first.machineId)!;
+    await expect(at.holder.goBack(first.machineId, { undo: true })).rejects.toThrow('Going back did not work. Nothing was changed.');
+    expect(await at.place.list()).toEqual([{ ref, isOn: false }]);
+  });
+
   it('makes an empty one when the one it knew is gone', async () => {
     const at = held();
     const thread = at.thread('A');
