@@ -316,7 +316,7 @@ describe('what is tidied up at the start of the app', () => {
     async function* pieces() {
       yield Buffer.from('one');
     }
-    const [unsent, sent] = [await machines.give(threadId, 'a.txt', pieces()), await machines.give(threadId, 'b.txt', pieces())];
+    const [{ file: unsent }, { file: sent }] = [await machines.give(threadId, 'a.txt', pieces()), await machines.give(threadId, 'b.txt', pieces())];
     const message = g.repo.createMessage({ threadId, role: 'user', kind: 'prompt', content: 'Look' });
     machines.sendGiven(threadId, message.id, [sent.id]);
     fs.mkdirSync(madeDirOf(madeDir, 'gone'), { recursive: true });

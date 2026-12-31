@@ -368,14 +368,14 @@ describe('what a page knows', () => {
     const { id: threadId } = t.thread({ title: 'Price list' });
     expect((await machinesApi.switchOn(threadId)).machine).toEqual({ isOn: true, knowsYou: false });
     expect((await machinesApi.switchOn(threadId, true)).machine).toEqual({ isOn: true, knowsYou: true });
-    const file = await machinesApi.give(threadId, new File(['PK'], 'Preise für März.xlsx'));
+    const { file } = await machinesApi.give(threadId, new File(['PK'], 'Preise für März.xlsx'));
     expect(file).toMatchObject({ name: 'Preise für März.xlsx', bytes: 2, messageId: null });
     await machinesApi.takeBack(threadId, file.id);
 
     const asked = await t.start(threadId, 'parallel', { selectedAgents: ['claude'], content: run('echo one > a.txt') });
     await t.finish(asked.id);
     // One file waits together with its message, until the answer before it is done.
-    const { id: later } = await machinesApi.give(threadId, new File(['PK'], 'plan.docx'));
+    const { file: { id: later } } = await machinesApi.give(threadId, new File(['PK'], 'plan.docx'));
     await api.leaveForLater(threadId, {
       content: 'What is this?', mode: 'parallel', routing: 'manual', selectedAgents: ['claude'], quality: 'fast', givenFiles: [later], waitsFor: 'answer', agents: [], id: 'later-1',
     });

@@ -2622,9 +2622,14 @@ export function App() {
         continue;
       }
       const before = givenRef.current.get(file);
-      const now = before?.threadId === threadId ? before.file : await machinesApi.give(threadId, file);
-      givenRef.current.set(file, { threadId, file: now });
-      given.push(now);
+      if (before?.threadId === threadId) {
+        given.push(before.file);
+        continue;
+      }
+      const now = await machinesApi.give(threadId, file);
+      givenRef.current.set(file, { threadId, file: now.file });
+      given.push(now.file);
+      if (now.notice) pushToast(now.notice, { durationMs: 6000 });
     }
     return given;
   };

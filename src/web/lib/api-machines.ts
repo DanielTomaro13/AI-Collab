@@ -50,13 +50,13 @@ export const machinesApi = {
   switchOff: async (threadId: string): Promise<ThreadRecord> =>
     (await apiFetch<{ thread: ThreadRecord }>(inThread(threadId), { method: 'DELETE', timeoutMs: SLOW_MS })).thread,
 
-  give: async (threadId: string, file: File): Promise<GivenFile> =>
-    (await apiFetch<{ file: GivenFile }>(`${inThread(threadId)}/files`, {
+  give: (threadId: string, file: File): Promise<{ file: GivenFile; notice?: string }> =>
+    apiFetch(`${inThread(threadId)}/files`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name.replace(/\p{Cs}/gu, '_')) },
       body: file,
       timeoutMs: FILE_MS,
-    })).file,
+    }),
   /** Only before its message was sent. */
   takeBack: (threadId: string, fileId: string): Promise<unknown> =>
     apiFetch(`${inThread(threadId)}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' }),

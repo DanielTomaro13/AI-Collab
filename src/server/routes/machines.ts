@@ -123,7 +123,7 @@ export function registerMachineRoutes(app: Hono<AppEnv>, authed: MiddlewareHandl
     } catch {
       // Whatever cannot be read has no name.
     }
-    return c.json({ file: await machines.give(id, name, Readable.fromWeb(body as Parameters<typeof Readable.fromWeb>[0])) }, 201);
+    return c.json(await machines.give(id, name, Readable.fromWeb(body as Parameters<typeof Readable.fromWeb>[0])), 201);
   });
 
   app.delete('/api/threads/:id/machine/files/:file', authed, async (c) => {

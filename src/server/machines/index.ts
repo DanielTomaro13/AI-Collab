@@ -421,7 +421,7 @@ export function createMachines(deps: MachinesDeps): Machines {
       }),
     async give(threadId, name, pieces) {
       if (!store.switchOf(threadId)?.isOn) throw refuse('Switch the workspace on first. Then it can take any file.');
-      return keepGiven({ store, madeDir, now: () => clock.now() }, threadId, name, pieces);
+      return keepGiven({ store, madeDir, secretGuardMode: config.secretGuardMode, now: () => clock.now() }, threadId, name, pieces);
     },
     giveAgain: (threadId, messageId) => giveAgain({ store, madeDir, now: () => clock.now() }, threadId, messageId),
     takeBack: (threadId, id) => dropGiven({ store, madeDir }, { threadId, id }),
