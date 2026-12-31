@@ -154,9 +154,10 @@ export interface ToldProject {
 
 /**
  * tried.ts. What was tried last in this machine, as far as it is still in it. `changedAt`: when the youngest file on the card
- * was written there, by the clock of the app. Null: no file on it was written, only deleted.
+ * was written there, by the clock of the app. Null: no file on it was written, only deleted. `hasDeleted`: a file on it was
+ * deleted. Nobody knows when, so any command after the test that can have done it makes the test an older one. Absent: it may be so.
  */
-export type TriedOf = (db: DbClient, o: { machineId: string; changedAt: number | null; others: number }) => Tried | null;
+export type TriedOf = (db: DbClient, o: { machineId: string; changedAt: number | null; others: number; hasDeleted?: boolean }) => Tried | null;
 
 // ---------------------------------------------------------------------------
 // The line to the workspace
