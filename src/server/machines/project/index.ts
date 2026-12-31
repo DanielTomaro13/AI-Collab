@@ -7,6 +7,7 @@ import type { ProviderId } from '../../../shared/types.js';
 import { assertMayChangeFiles, assertProjectExists, projectPathProblem } from '../../access.js';
 import { shortList } from '../../changes/copy.js';
 import { NO_CHANGES } from '../../changes/none.js';
+import { nameProblem } from '../../changes/rules.js';
 import type { ChangeResult } from '../../changes/types.js';
 import type { ProjectRecord } from '../../db/repo.js';
 import { LineEnded } from '../line.js';
@@ -301,7 +302,11 @@ export const createProject: CreateProject = (deps) => {
         else if (row.state === 'in' && (bring || over)) {
           rows.set(threadId, { wish: { bring: bring ?? row.wish?.bring ?? false, over: over ?? row.wish?.over ?? [] } });
         }
-        if (part) rows.set(threadId, { part: part.length > 0 ? part : null });
+        if (part) {
+          // Another name is no folder of the project, and nobody looks there.
+          const folders = part.filter((one) => one === '' || nameProblem(one.replace(/\/$/, ''), 'folder') === null);
+          rows.set(threadId, { part: folders.length > 0 ? folders : null });
+        }
         if (again) rows.offerAgain(threadId);
         if (putAgain && row.state === 'in') {
           rows.set(threadId, { ...NOT_IN, put: row.put, state: 'wanted', leaves: isLost ? [] : once([...row.leaves, row.inside]) });

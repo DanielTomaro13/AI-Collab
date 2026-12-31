@@ -190,7 +190,7 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
   const result = await changes.bringBack({
     threadId, runId: o.runId, project, files, same: same.filter((path) => waiting.has(path)), inside: folder, notCopied: row.put!.leftOut,
     tried: deps.triedOf(repo.db, {
-      machineId, changedAt: youngest > 0 ? youngest + behindMs : null,
+      machineId, changedAt: youngest > 0 ? youngest + behindMs : null, hasDeleted: files.some(({ after }) => after === null),
       others: stays.length + held.length + notTaken.length + rest.length,
     }),
     signal,

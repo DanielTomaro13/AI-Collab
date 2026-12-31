@@ -178,6 +178,11 @@ describe('the list of a workspace against it', () => {
       .toEqual(['data.csv too_big', 'logo.png not_text', 'data.csv/x too_big']);
   });
 
+  it('takes no name that is the same one on a Mac', () => {
+    expect(short(against([file('src/a')], [entry('src/a'), entry('SRC/a'), entry('new'), entry('New')])))
+      .toEqual({ found: ['+new'], stays: ['SRC/a same_name', 'New same_name'], same: ['src/a'], isMostGone: false });
+  });
+
   it('calls most of it gone only when it is more than twenty and more than half', () => {
     const base = (n: number) => Array.from({ length: n }, (_, i) => file(`f${i}`));
     const left = (n: number, there: number) => against(base(n), base(there).map(({ path: name }) => entry(name))).isMostGone;

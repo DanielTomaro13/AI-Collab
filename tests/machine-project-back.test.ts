@@ -98,7 +98,7 @@ describe('what an answer has changed', () => {
     const result = await t.answer((folder) => {
       write(folder, {
         '.github/workflows/ci.yml': 'on: push\n', '.env': 'A=1\n', 'logo.png': 'a picture', 'data.bin': Buffer.from([0, 1, 2]),
-        'src/config.ts': `const key = '${KEY}';\n`, 'large.txt': 'x'.repeat(CHANGE_LIMITS.fileBytes + 1), 'README.MD.txt': 'fine\n', 'SRC/cart.ts': 'other\n',
+        'src/config.ts': `const key = '${KEY}';\n`, 'large.txt': 'x'.repeat(CHANGE_LIMITS.fileBytes + 1), 'README.MD.txt': 'fine\n',
         'node_modules/x/index.js': 'x', 'names.md': `Look into ${folder}/src\n`,
       });
       fs.rmSync(path.join(folder, 'data.txt'));
@@ -108,7 +108,7 @@ describe('what an answer has changed', () => {
     expect(result?.changed).toEqual(['README.MD.txt']);
     expect(stays(t)).toEqual({
       '.github/workflows/ci.yml': 'protected', '.env': 'secret_name', 'logo.png': 'not_text', 'data.bin': 'not_text', 'src/config.ts': 'secret_text',
-      'large.txt': 'too_big', 'SRC/cart.ts': 'same_name', 'data.txt': 'link', elsewhere: 'link', 'names.md': 'names_copy',
+      'large.txt': 'too_big', 'data.txt': 'link', elsewhere: 'link', 'names.md': 'names_copy',
     });
     // Nothing of it is fetched a second time as long as it is the same.
     const fetched: string[] = [];
@@ -399,10 +399,33 @@ describe('more than one look can hold', () => {
     const { tooMany } = t.project.of(t.threadId)!.look!;
     expect(tooMany!.files).toBe(MACHINE_LIMITS.walkedNames);
     expect(tooMany!.groups).toContainEqual({ folder: 'zoo', files: 0 });
+    await t.project.change(t.threadId, { part: ['../from-you', 'zoo/../..', '/etc'] });
+    expect(t.rows.get(t.threadId)?.part).toBeNull();
     await t.project.change(t.threadId, { part: ['zoo'] });
     await t.find();
     expect(t.names()).toEqual(['zoo/a.ts', 'zoo/b.ts']);
   }, 60_000);
+});
+
+it('finds out what was tried by the time of the youngest file, and tells how many are not on the card', async () => {
+  const t = shopGround(SHOP);
+  type Asked = Parameters<typeof t.tried>[1];
+  const asked: Asked[] = [];
+  const tried = { command: 'npm test', end: 'well' as const, code: null, at: t.clock.now(), isAfter: true, others: 1 };
+  t.tried = (_, o) => (asked.push(o), tried);
+  const at = Math.floor(Date.now() / 1_000) - 500;
+  await t.answer((folder) => {
+    write(folder, { 'src/cart.ts': 'two\n', 'new.ts': 'new\n', 'data.bin': Buffer.from([0, 1]) });
+    fs.utimesSync(path.join(folder, 'src/cart.ts'), at, at);
+    fs.utimesSync(path.join(folder, 'new.ts'), at - 100, at - 100);
+  });
+  expect(t.card()!.workspace).toEqual({ tried });
+  expect(asked[0]).toMatchObject({ hasDeleted: false, others: 1 });
+  // The clock of the app is another one than that of the workspace.
+  const behind = t.clock.now() - Date.now();
+  expect(Math.abs(asked[0]!.changedAt! - behind - at * 1_000)).toBeLessThan(120_000);
+  await t.answer((folder) => fs.rmSync(path.join(folder, 'old.ts')));
+  expect(asked[1]).toMatchObject({ hasDeleted: true, others: 1 });
 });
 
 it('lets Git in the workspace do what it wants, and looks only at files', async () => {
