@@ -129,7 +129,7 @@ async function open(news: Partial<AisSheetProps> & { memory?: Partial<MemoryView
     sheet: () => sheet,
     text: () => seen().textContent!.replaceAll('\u00a0', ' '),
     card: (label: string) => seen().querySelector<HTMLElement>(`section[aria-label="${label}"]`),
-    rows: () => [...seen().querySelectorAll('section[aria-label="Your AIs"] li > button')].map((one) => one.getAttribute('aria-label')),
+    rows: () => [...seen().querySelectorAll('section[aria-label="Your AIs"] li > .ai-row')].map((one) => one.getAttribute('aria-label')),
     button: (name: string) => buttons().find((one) => nameOf(one) === name) as HTMLButtonElement,
     tap: (name: string) => act(async () => buttons().find((one) => nameOf(one) === name)!.click()),
   };
@@ -191,7 +191,18 @@ describe('the list of all AIs', () => {
     expect(list.seen().querySelector<HTMLDetailsElement>('.add-an-ai')!.open).toBe(false);
   });
 
-  it('keeps a linked AI that is switched off, whose switch is on its page, and what a removed one has cost', async () => {
+  it('switches a linked AI on again right there', async () => {
+    const [study, garage] = linkedViewsOf();
+    const off = { ...garage!, state: 'off', isOn: false } as LinkedView;
+    const list = await open({ providers: mac(THE_FOUR, [study!, off]) });
+    expect([...list.seen().querySelectorAll('li > .pill-btn')].map((one) => one.getAttribute('aria-label'))).toEqual(['Switch on Garage']);
+    await list.tap('Switch on Garage');
+    expect(list.app.onSwitchLinked).toHaveBeenCalledExactlyOnceWith(GARAGE.id, true);
+    await list.draw({ online: false });
+    expect(list.button('Switch on Garage')).toBeUndefined();
+  });
+
+  it('keeps a linked AI that is switched off, and what a removed one has cost', async () => {
     const [study, garage] = linkedViewsOf({ state: 'off', isOn: false });
     const list = await open({ providers: mac([health('claude')], [study!, garage!]), usage: { providers: [used(CLOUD_ID, [], { messages: 3, costUsd: 0.03 }), used('grok', [], { messages: 9 })] } });
     expect(list.rows()).toEqual([

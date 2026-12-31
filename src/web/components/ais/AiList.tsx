@@ -1,5 +1,5 @@
-import { useContext, type ReactNode } from 'react';
-import type { ProviderId } from '../../../shared/types.js';
+import { useContext, useState, type ReactNode } from 'react';
+import type { LinkedId, ProviderId } from '../../../shared/types.js';
 import { countThings } from '../../../shared/memory.js';
 import { agentName } from '../../../shared/wording.js';
 import { aiLine, aiState, atWorkOn, fullestLimit, limitWords, listAis } from '../../lib/ais.js';
@@ -27,6 +27,7 @@ export function AiList({ week, onShowAi, onShowMemory, ...app }: AiListProps) {
   const { providers, usage, online } = app;
   const ids = listAis(providers, usage);
   const noneYet = providers.length > 0 && ids.length === 0;
+  const isOff = (id: ProviderId): id is LinkedId => providers.find(({ provider }) => provider === id)?.linked?.state === 'off';
   return (
     <>
       {!online && (
@@ -50,6 +51,7 @@ export function AiList({ week, onShowAi, onShowMemory, ...app }: AiListProps) {
               ) : (
                 <AiRow agent={id} state={null} limit={null} line={null} onOpen={onShowAi} />
               )}
+              {online && isOff(id) && <SwitchOn agent={id} onSwitch={app.onSwitchLinked} />}
             </li>
           ))}
         </ul>
@@ -64,6 +66,25 @@ export function AiList({ week, onShowAi, onShowMemory, ...app }: AiListProps) {
       {online && <ProjectFolders access={app.access} failed={app.accessFailed} onRetry={app.onReloadAccess} />}
       {online && !noneYet && <AddAnAi providers={providers} isFirst={false} />}
     </>
+  );
+}
+
+/** Beside one that the owner switched off, so that it is back without going to its page first. */
+function SwitchOn({ agent, onSwitch }: { agent: LinkedId; onSwitch: AiListProps['onSwitchLinked'] }) {
+  const [saving, setSaving] = useState(false);
+  return (
+    <button
+      type="button"
+      className="pill-btn"
+      aria-label={`Switch on ${agentName(agent)}`}
+      disabled={saving}
+      onClick={() => {
+        setSaving(true);
+        void onSwitch(agent, true).finally(() => setSaving(false));
+      }}
+    >
+      Switch on
+    </button>
   );
 }
 
