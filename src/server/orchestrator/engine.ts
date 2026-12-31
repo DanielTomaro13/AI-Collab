@@ -69,11 +69,12 @@ import {
   type TokenUsage,
   type WorkItemRecord,
 } from '../../shared/types.js';
+import { projectMissingWords } from '../../shared/machines.js';
 import { describeFirstBack, describeNotReady, whyNotReady } from '../../shared/readiness.js';
 import { coverMissingSteps, type ThreadTeam } from '../../shared/saved-teams.js';
 import { agentName, nameAgents, promptName } from '../../shared/wording.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
-import { accessInRun, lookAtFolder, resolveTurnAccess, snapshotRunAccess, type MachineHere } from '../access.js';
+import { accessInRun, lookAtFolder, resolveTurnAccess, snapshotRunAccess, type MachineHere, type MachineProject } from '../access.js';
 import { NO_CHANGES } from '../changes/none.js';
 import { plainName } from '../connections/results.js';
 import { NO_CONNECTIONS, type Connections, type TurnGateway } from '../connections/types.js';
@@ -1133,6 +1134,7 @@ export class OrchestrationEngine {
     // Workflows and whatever starts by itself go without a workspace.
     const mayHaveMachine = !isPart && !extras?.unattended && (!opts.access || opts.access.machine === true);
     const oneOf = mayHaveMachine ? this.whoMayUseMachine(thread.id) : [];
+    const project = mayHaveMachine && !opts.access?.withoutProject ? this.projectIn(thread.id) : undefined;
     const wantsRelay = routingPolicy === 'manual' && (opts.mode ?? thread.defaultMode) === 'relay';
     const { mentionedAgents, hadAll } = parsedMentions;
     const chosenAgents = opts.selectedAgents?.length ? opts.selectedAgents : thread.defaultAgents;
@@ -1163,7 +1165,7 @@ export class OrchestrationEngine {
         mode: routingPolicy === 'manual' ? (opts.mode ?? thread.defaultMode) : opts.mode,
         selectedAgents: routingPolicy === 'manual' ? chosenAgents : opts.selectedAgents,
         hasAttachments,
-        prefer: PROVIDER_IDS.filter((id) => access?.agents[id]?.changes),
+        prefer: PROVIDER_IDS.filter((id) => access?.agents[id]?.changes || (oneOf.includes(id) && this.maySuggest(id, project))),
         ...(oneOf.length > 0 ? { oneOf } : {}),
         shownCompanies: opts.shownCompanies,
       },
@@ -1324,9 +1326,12 @@ export class OrchestrationEngine {
         status: 422,
       });
     }
-    const [without] = selectedAgents;
-    if (mayHaveMachine && thread.machine?.isOn && mode === 'parallel' && selectedAgents.length === 1 && !inMachine && without) {
-      notices.push(`${agentName(without)} answers without the workspace. ${this.whyNoMachine(thread.id, without)}`);
+    if (mayHaveMachine && thread.machine?.isOn && worksAlone) {
+      for (const agent of selectedAgents.filter((id) => !oneOf.includes(id))) {
+        // In a Relay the others have it, so only what the owner may not expect is said there.
+        const why = mode === 'relay' ? this.whyNotWithProject(thread.id, agent) : this.whyNoMachine(thread.id, agent);
+        if (why) notices.push(this.withoutMachineWords(agent, why));
+      }
     }
 
     this.assertThreadOpen(opts.threadId);
@@ -1888,6 +1893,7 @@ export class OrchestrationEngine {
       const { fit } = rebuilt;
 
       this.assertThreadOpen(thread.id);
+      this.takeProjectOfNow(run);
 
       const newMsg = this.repo.createMessage({
         threadId: thread.id,
@@ -2447,9 +2453,9 @@ export class OrchestrationEngine {
   /**
    * Resumes a Relay run in `paused_on_error` state by either retrying the failed step
    * or skipping it (noting the skipped step in subsequent handoff prompts). A Relay that ended
-   * early goes on after its last finished step.
+   * early goes on after its last finished step. `withoutProject`: from here on the project of the conversation does not go in.
    */
-  async resumeRelay(runId: string, action: 'retry' | 'skip'): Promise<RunRecord> {
+  async resumeRelay(runId: string, action: 'retry' | 'skip', { withoutProject }: Pick<AccessChoice, 'withoutProject'> = {}): Promise<RunRecord> {
     const run = this.repo.getRun(runId);
     if (!run) {
       throw new AppError({
@@ -2488,6 +2494,7 @@ export class OrchestrationEngine {
 
     const pausedState = this.relayStateOf(run);
 
+    this.takeProjectOfNow(run, { withoutProject });
     const updated = this.repo.updateRunStatus(run.id, 'running', {
       finishedAt: null,
       errorCode: null,
@@ -3017,7 +3024,7 @@ export class OrchestrationEngine {
       hasAttachments: Boolean(handle.attachments?.length) && !access?.machine,
       hasSameAccess: (id) => canDoWorkOf(mayUse(id), mayUse(agentId)),
       onlySame: access?.machine !== undefined,
-      prefer: this.adapters.ids().filter((id) => mayUse(id).changes),
+      prefer: this.adapters.ids().filter((id) => mayUse(id).changes || (mayUse(id).machine && this.maySuggest(id, access?.machine?.project))),
     });
     const run = this.repo.getRun(handle.runId);
     if (!standIn || !run || handle.abortController.signal.aborted) return null;
@@ -6315,6 +6322,9 @@ export class OrchestrationEngine {
     let machine: MachineTurnOpen | null = null;
     /** Why the workspace ended before the answer did. */
     let machineEnded: MachineEnded | null = null;
+    /** What came back from the project in it. */
+    const broughtBack: ToolActivity[] = [];
+    let isToldWithout = false;
     // A program may go on for some seconds after it was stopped, but nothing of it goes out any more.
     msgController.signal.addEventListener('abort', () => {
       gateway?.close();
@@ -6379,6 +6389,7 @@ export class OrchestrationEngine {
               // Before the place for the program, so that whoever waits for a workspace holds none of those.
               machine = await this.machines.openTurn({
                 threadId: opts.threadId, runId: opts.runId, messageId: opts.message.id, agent: opts.agentId, signal: msgController.signal,
+                ...(this.isWithoutProject(opts.runId) ? { withoutProject: true } : {}),
               });
               if (!machine) this.leaveOutMachine(opts.runId);
               for (const notice of machine?.notices ?? []) this.publishNotice(opts, notice);
@@ -6392,8 +6403,13 @@ export class OrchestrationEngine {
               continue;
             }
             if (machine && !access?.machine) {
-              await machine.close();
+              broughtBack.push(...((await machine.close())?.activity ?? []));
               machine = null;
+            }
+            if (!access?.machine && !overApi && !isToldWithout) {
+              isToldWithout = true;
+              const why = this.whyNotLetIn(opts.runId, opts.agentId);
+              if (why) this.publishNotice(opts, this.withoutMachineWords(opts.agentId, why));
             }
             const changes = opts.mayChange === true && access?.changes === true;
             const sentTexts = access?.text === true;
@@ -6738,7 +6754,8 @@ export class OrchestrationEngine {
       this.stages.delete(opts.message.id);
       gateway?.close();
       // What is finished there belongs to the answer, so it is fetched before the answer counts as over.
-      await machine?.close({ isStopped: msgController.signal.aborted });
+      broughtBack.push(...((await machine?.close({ isStopped: msgController.signal.aborted }))?.activity ?? []));
+      if (broughtBack.length > 0) recorder?.addChanges(broughtBack);
       opts.signal.removeEventListener('abort', onParentAbort);
       opts.handle?.messageAbortControllers.delete(opts.message.id);
     }
@@ -7029,6 +7046,7 @@ export class OrchestrationEngine {
   ): RunAccessSnapshot | undefined {
     const thread = this.repo.getThread(threadId);
     const machine = inMachine ? this.machineHere(threadId) : undefined;
+    if (choice?.withoutProject) delete machine?.project;
     return (
       thread &&
       snapshotRunAccess({
@@ -7054,18 +7072,96 @@ export class OrchestrationEngine {
   machineHere(threadId: string): MachineHere | undefined {
     const agents = this.whoMayUseMachine(threadId);
     const thread = agents.length > 0 ? this.repo.getThread(threadId) : undefined;
-    return thread?.machine && { knowsYou: thread.machine.knowsYou, agents };
+    if (!thread?.machine) return undefined;
+    const project = this.projectIn(threadId);
+    return { knowsYou: thread.machine.knowsYou, agents, ...(project ? { project } : {}) };
+  }
+
+  /** The project whose copy is in the workspace of a conversation, or goes in with the next question. */
+  private projectIn(threadId: string): MachineProject | undefined {
+    const here = this.machines.project.of(threadId);
+    if (!here || here.state === 'out') return undefined;
+    return { id: here.project, name: here.name, suggests: here.suggests && this.repo.getProject(here.project)?.changes === true };
+  }
+
+  /** A copy is in there of a folder that the owner has taken off the list on the Mac since. */
+  private isWithdrawn(threadId: string): boolean {
+    const here = this.machines.project.of(threadId);
+    return here?.state === 'in' && !this.repo.getProject(here.project);
+  }
+
+  /** Whom the owner lets into the workspace of a conversation now. Whoever may not read files gets into none with files of the owner. */
+  private agentsIn(threadId: string): ProviderId[] {
+    const agents = this.machines.agentsFor(threadId);
+    if (agents.length === 0 || this.isWithdrawn(threadId)) return [];
+    return agents.filter((id) => this.machines.project.mayWorkThere(threadId, id));
+  }
+
+  /** Its program is one that can, and does not cost anything there. */
+  private canUseMachine(agent: ProviderId): boolean {
+    return this.adapters.getCapabilities(agent).machine === 'yes' && !this.adapters.costsMoney(agent);
   }
 
   private whoMayUseMachine(threadId: string): ProviderId[] {
-    return this.machines.agentsFor(threadId)
-      .filter((id) => this.adapters.getCapabilities(id).machine === 'yes' && !this.adapters.costsMoney(id));
+    return this.agentsIn(threadId).filter((id) => this.canUseMachine(id));
   }
 
   private whyNoMachine(threadId: string, agent: ProviderId): string {
     if (!isBuiltIn(agent)) return 'A linked AI cannot use one.';
     if (!this.machines.agentsFor(threadId).includes(agent)) return 'You have not let it use one.';
-    return this.adapters.costsMoney(agent) ? 'The paid API cannot use one.' : 'It has to be updated first.';
+    if (this.adapters.costsMoney(agent)) return 'The paid API cannot use one.';
+    return this.whyNotWithProject(threadId, agent) ?? 'It has to be updated first.';
+  }
+
+  /** Null: this agent is let in, or something else keeps it out. */
+  private whyNotWithProject(threadId: string, agent: ProviderId): string | null {
+    const here = this.machines.project.of(threadId);
+    const isKeptOut = this.canUseMachine(agent) && this.machines.agentsFor(threadId).includes(agent) && !this.agentsIn(threadId).includes(agent);
+    if (!here || !isKeptOut) return null;
+    if (this.isWithdrawn(threadId)) return `“${here.name}” is in it, and that folder is not on the list on your Mac any more. Take it out to use the workspace again.`;
+    const unread = `and you have not let ${agentName(agent)} read files.`;
+    return here.state === 'out' ? `“${here.name}” was in it, ${unread} Start fresh lets it in.` : `“${here.name}” is in it, ${unread}`;
+  }
+
+  private withoutMachineWords = (agent: ProviderId, why: string): string => `${agentName(agent)} answers without the workspace. ${why}`;
+
+  /** What this agent changes in the project is shown to the owner. */
+  private maySuggest(agent: ProviderId, project: MachineProject | undefined): boolean {
+    const { files, changes } = this.repo.getAccessLimit(agent);
+    return project?.suggests === true && files && changes;
+  }
+
+  /** Another project was chosen since this was asked, or it was asked without one. That goes in with the next question. */
+  private isWithoutProject(runId: string): boolean {
+    const run = this.repo.getRun(runId);
+    const here = run && this.projectIn(run.threadId);
+    return here !== undefined && accessOf(run)?.machine?.project?.id !== here.id;
+  }
+
+  /** Whoever tries a run again means the project of now, as with every new question. */
+  private takeProjectOfNow(run: RunRecord, { withoutProject }: Pick<AccessChoice, 'withoutProject'> = {}): void {
+    const access = accessOf(run);
+    if (!access?.machine) return;
+    const { project: before, ...machine } = access.machine;
+    const project = withoutProject ? undefined : this.projectIn(run.threadId);
+    if (JSON.stringify(before) === JSON.stringify(project)) return;
+    const now = { ...access, machine: { ...machine, ...(project ? { project } : {}) } };
+    this.repo.updateRunAgents(run.id, run.selectedAgents, { ...run.configSnapshot, access: now });
+  }
+
+  /**
+   * For an agent that was to have the workspace of its run and is not let in any more. Throws when only a project is missing that
+   * has not gone in yet, because the question was meant for that. Null: there is nothing to say about it.
+   */
+  private whyNotLetIn(runId: string, agent: ProviderId): string | null {
+    const run = this.repo.getRun(runId);
+    const { machine, agents } = accessOf(run) ?? {};
+    if (!run || !machine || !agents?.[agent]?.machine) return null;
+    const { project } = machine;
+    if (project && !this.repo.getProject(project.id) && this.agentsIn(run.threadId).includes(agent)) {
+      throw new MachineEnded('project', projectMissingWords(project.name, 'gone'));
+    }
+    return this.whyNotWithProject(run.threadId, agent);
   }
 
   /** What was started in the workspace ends, and the next one who waits gets it. After a stop it goes off at once. */
@@ -7353,7 +7449,7 @@ export class OrchestrationEngine {
 
   /** Who may use the workspace of a run now. Nobody is looked up for a run without one. */
   private machineAgentsOf(run: RunRecord | undefined): readonly ProviderId[] {
-    return run && accessOf(run)?.machine ? this.machines.agentsFor(run.threadId) : [];
+    return run && accessOf(run)?.machine ? this.agentsIn(run.threadId) : [];
   }
 
   /** In a relay of a saved team others of it do the steps of an agent that is not ready. */

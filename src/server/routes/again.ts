@@ -7,7 +7,6 @@ import type { ThreadTeam } from '../../shared/saved-teams.js';
 import {
   ProviderIdSchema,
   type CouncilConfig,
-  type ProviderId,
   type RelayStepConfig,
   type RunRecord,
 } from '../../shared/types.js';
@@ -18,7 +17,12 @@ import type { Machines } from '../machines/types.js';
 import type { OrchestrationEngine, StartRunOptions } from '../orchestrator/engine.js';
 import { extrasToRepeat } from '../orchestrator/run-extras.js';
 
-const AskAgainSchema = z.object({ agentId: ProviderIdSchema.optional() });
+const AskAgainSchema = z.object({
+  agentId: ProviderIdSchema.optional(),
+  /** In the workspace, but the project of the conversation does not go in for this. */
+  withoutProject: z.literal(true).optional(),
+});
+type AskAgain = z.infer<typeof AskAgainSchema>;
 
 interface AgainDeps {
   config: AppConfig;
@@ -52,7 +56,7 @@ function sameChoices(run: RunRecord): Partial<StartRunOptions> {
 }
 
 /** Asks the question of `run` once more, of the same agents or only of `agentId`. */
-async function askAgain(deps: AgainDeps, run: RunRecord, agentId?: ProviderId): Promise<RunRecord> {
+async function askAgain(deps: AgainDeps, run: RunRecord, { agentId, withoutProject }: AskAgain): Promise<RunRecord> {
   const { config, repo, engine, machines } = deps;
   const question = run.triggerMsgId ? repo.getMessage(run.triggerMsgId) : undefined;
   if (!question) throw refuse('The question was not saved. Write it again.');
@@ -72,7 +76,7 @@ async function askAgain(deps: AgainDeps, run: RunRecord, agentId?: ProviderId): 
       routing: 'manual',
       fixedAgents: true,
       ...(agentId ? { mode: 'parallel', selectedAgents: [agentId], team: null } : sameChoices(run)),
-      ...(access ? { access: choiceOf(access) } : {}),
+      ...(access ? { access: { ...choiceOf(access), withoutProject } } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(givenFiles.length > 0 ? { givenFiles } : {}),
       extras: extrasToRepeat(run, agentId),
@@ -87,7 +91,8 @@ async function askAgain(deps: AgainDeps, run: RunRecord, agentId?: ProviderId): 
 
 /**
  * `POST /api/runs/:id/again`: tries a run again that ended early, or asks its question of another
- * agent (`agentId`). A Relay with finished steps goes on after the last one.
+ * agent (`agentId`). A Relay with finished steps goes on after the last one. `withoutProject`: this time the project of the
+ * conversation does not go into its workspace.
  */
 export function registerAgainRoutes<E extends Env>(
   app: Hono<E>,
@@ -101,15 +106,17 @@ export function registerAgainRoutes<E extends Env>(
     }
     const body = AskAgainSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) throw refuse('Unknown agent.', 400);
-    const { agentId } = body.data;
-    if (!agentId && !endedEarly(run.status)) {
+    const { agentId, withoutProject } = body.data;
+    // A Relay waits after a step that failed because the project did not go in.
+    const isWaiting = withoutProject === true && run.mode === 'relay' && run.status === 'paused_on_error';
+    if (!agentId && !endedEarly(run.status) && !isWaiting) {
       throw refuse('Only something that was stopped or failed can be tried again.');
     }
 
-    const goOn = !agentId && deps.engine.canGoOn(run);
+    const goOn = !agentId && (isWaiting || deps.engine.canGoOn(run));
     const next = goOn
-      ? await deps.engine.resumeRelay(run.id, 'retry')
-      : await askAgain(deps, run, agentId);
+      ? await deps.engine.resumeRelay(run.id, 'retry', { withoutProject })
+      : await askAgain(deps, run, body.data);
     return c.json({ run: next }, 202);
   });
 }

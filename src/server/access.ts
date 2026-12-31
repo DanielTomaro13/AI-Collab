@@ -141,8 +141,9 @@ export function assertProjectExists(repo: Repository, projectId: string | null |
   }
 }
 
-function closedForChanges({ name }: ProjectRecord): AppError {
-  return new AppError({
+export function assertOpenForChanges({ name, changes }: Pick<ProjectRecord, 'name' | 'changes'>): void {
+  if (changes) return;
+  throw new AppError({
     code: ERROR_CODES.CHANGES_CLOSED,
     message: `“${name}” is closed for changes. Allow it on the Mac.`,
     status: 409,
@@ -171,7 +172,7 @@ export function assertMayChangeFiles(
       status: 400,
     });
   }
-  if (!project.changes) throw closedForChanges(project);
+  assertOpenForChanges(project);
   if (thread) changes.assertMayUse(thread.id, project);
 }
 
@@ -214,11 +215,13 @@ function connectionsFor(agent: ProviderId, usable: Usable, adapters: CapabilityS
   return own.length > 0 && adapters.getCapabilities(agent).connections === 'yes' ? { connections: own } : {};
 }
 
-/** The workspace of a conversation, and who may use it there now. */
+/** The workspace of a conversation, and who may use it there now. `project`: a copy of it is in there, or goes in with the next question. */
 export interface MachineHere {
   knowsYou: boolean;
   agents: readonly ProviderId[];
+  project?: MachineProject;
 }
+export type MachineProject = NonNullable<NonNullable<RunAccessSnapshot['machine']>['project']>;
 
 const machineFor = (agent: ProviderId, agents: readonly ProviderId[], adapters: CapabilitySource): { machine?: true } =>
   agents.includes(agent) && adapters.getCapabilities(agent).machine === 'yes' ? { machine: true } : {};
@@ -261,7 +264,7 @@ export function snapshotRunAccess(deps: {
     changes,
     agents,
     ...(connections.length > 0 ? { connections: connections.map(({ id, name }) => ({ id, name })) } : {}),
-    ...(machine ? { machine: { knowsYou: machine.knowsYou } } : {}),
+    ...(machine ? { machine: { knowsYou: machine.knowsYou, ...(machine.project ? { project: machine.project } : {}) } } : {}),
     ...(ceiling ? { ceiling } : {}),
   };
 }
@@ -294,6 +297,7 @@ export function accessInRun(deps: {
 /**
  * What one agent may use on one turn. A run never gains access after it started, and it loses
  * access at once when the owner lowers a limit, removes the folder, closes it for changes or takes the workspace away.
+ * A folder that is removed takes the workspace along in which a copy of it is.
  */
 export function resolveTurnAccess(deps: {
   repo: Repository;
@@ -339,7 +343,10 @@ export function resolveTurnAccess(deps: {
   const changes = granted.changes === true && now.changes;
   const text = granted.text === true && now.text === true;
   const connections = inBoth(now.connections, chosen);
-  const hasMachine = Boolean(snapshot.machine && granted.machine && machineFor(agent, deps.machineAgents ?? [], deps.adapters).machine);
+  const copied = snapshot.machine?.project;
+  const hasMachine = Boolean(
+    snapshot.machine && granted.machine && (!copied || repo.getProject(copied.id)) && machineFor(agent, deps.machineAgents ?? [], deps.adapters).machine,
+  );
   if (!web && !files && !changes && !text && connections.length === 0 && !hasMachine) return undefined;
   return {
     web,

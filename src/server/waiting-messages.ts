@@ -15,7 +15,7 @@ import {
   type WaitsFor,
 } from '../shared/waiting.js';
 import { agentName } from '../shared/wording.js';
-import { snapshotRunAccess, type MachineHere } from './access.js';
+import { snapshotRunAccess, type MachineHere, type MachineProject } from './access.js';
 import type { AdapterRegistryLike } from './adapters/types.js';
 import { removeAttachmentFiles, saveAttachments } from './attachments.js';
 import type { AppConfig } from './config.js';
@@ -100,6 +100,10 @@ function mayDoLess(before: Partial<RunAgentAccess>, now: Partial<RunAgentAccess>
   const isLess = Object.entries(before).some(([what, allowed]) => allowed === true && after[what] !== true);
   return isLess || (before.connections ?? []).some((id) => !now.connections?.includes(id));
 }
+
+/** Another folder, or none, or another answer to whether changes come back from it. */
+const isSameProject = (before: MachineProject | undefined, now: MachineProject | undefined): boolean =>
+  before?.id === now?.id && before?.suggests === now?.suggests;
 
 const hasPictures = ({ attachments }: MessageForLater): boolean =>
   attachments?.some((file) => !isTextFile(file)) ?? false;
@@ -376,6 +380,7 @@ export class WaitingMessages {
     if (then.changes && !thread.changeFiles) return 'File changes were switched off for this conversation.';
     const machine = then.machine && this.deps.engine.machineHere(thread.id);
     if (then.machine && !machine) return 'The workspace was switched off.';
+    if (then.machine && machine && !isSameProject(then.machine.project, machine.project)) return 'The project in the workspace was changed.';
     const now = this.accessNow(
       { webAccess: then.web, workspaceId: then.projectId, changeFiles: then.changes === true, connections: thread.connections },
       machine,
