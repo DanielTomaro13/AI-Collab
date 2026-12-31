@@ -87,6 +87,34 @@ describe('going back', () => {
     expect(t.file('src/cart.ts')?.by.map(({ agent }) => agent)).toEqual(['grok']);
   });
 
+  it('knows which files were on their way from the Mac then', async () => {
+    const t = shopGround(SHOP);
+    await t.answer(() => {});
+    write(t.mac, { 'src/price.ts': 'dear\n' });
+    await t.project.change(t.threadId, { bring: true });
+    const stop = new AbortController();
+    t.lies.fill = (line) => async (...asked) => {
+      await line.fill(...asked);
+      stop.abort(new Error('Stopped by the owner'));
+      throw stop.signal.reason;
+    };
+    await expect(t.begin('claude', { signal: stop.signal })).rejects.toThrow('Stopped by the owner');
+    t.lies = {};
+    // It is there, and nobody has found that out yet.
+    const before = save(t);
+    expect(before.mark).toMatchObject({ onTheWay: [{ path: 'src/price.ts', bytes: 5 }] });
+    await t.project.change(t.threadId, { bring: false });
+    await t.answer(() => {});
+    expect(t.project.mark(t.threadId)).not.toHaveProperty('onTheWay');
+
+    await goBack(t, before);
+    write(t.mac, { 'src/price.ts': 'cheap again\n' });
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+    // No AI has written that one, so it is no change of an AI.
+    expect(t.names()).toEqual(['src/cart.ts']);
+    expect(read(t.inside())['src/price.ts']).toBe('dear\n');
+  });
+
   it('deletes the project of then when another one is chosen now, and that one goes in', async () => {
     const t = shopGround(SHOP);
     await t.begin();

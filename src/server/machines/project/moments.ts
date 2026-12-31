@@ -3,17 +3,18 @@ import type { BackTo } from '../../../shared/machines.js';
 import { shortList } from '../../changes/copy.js';
 import type { WorkspaceChanges } from '../../changes/types.js';
 import type { BaseFile, ProjectRow, ProjectRows } from './rows.js';
-import type { ProjectMark } from './types.js';
+import type { OnTheWay, ProjectMark } from './types.js';
 
 /** What of the project belongs to a saved state of the workspace, and how it stands after going back to one. */
 
 /** Null only when nothing of a project was ever in the machine that is there now. */
-export function markOf(row: ProjectRow | null, machineMadeAt: number | null): ProjectMark | null {
+export function markOf(row: ProjectRow | null, machineMadeAt: number | null, onTheWay: readonly OnTheWay[]): ProjectMark | null {
   if (!row || machineMadeAt === null || row.madeAt !== machineMadeAt) return null;
   const isIn = row.state === 'in';
   return {
     project: row.project, name: row.name, path: row.path, nr: isIn ? row.nr : null, inside: isIn ? row.inside : null,
     putAt: isIn ? (row.put?.at ?? null) : null, unseen: isIn ? row.unseen : [], leaves: row.leaves,
+    ...(isIn && onTheWay.length > 0 ? { onTheWay: [...onTheWay] } : {}),
   };
 }
 
@@ -57,6 +58,9 @@ export function goBackTo(
     if (mark && then && then.size > 0) {
       rows.startBase(threadId, then.values());
       rows.doubtVersions(threadId);
+      // Those of now are not on the way to the workspace of then, and those of then have not been looked for there.
+      rows.areThrough(threadId);
+      rows.onTheWay(threadId, mark.onTheWay ?? []);
       const { files, bytes } = rows.countBase(threadId);
       rows.set(threadId, {
         state: 'in', inside: mark.inside, madeAt, unseen: mark.unseen, leaves: mark.leaves, look: null, part: null, wish: null,

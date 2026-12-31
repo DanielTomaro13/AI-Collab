@@ -126,6 +126,15 @@ export interface ProjectMark {
   unseen: UnseenAnswer[];
   /** Folders there that the app still had to delete. */
   leaves: string[];
+  /** Files from the Mac of which nobody knew whether they went in. Absent: none. */
+  onTheWay?: OnTheWay[];
+}
+
+/** A version of a file on the Mac. An empty `digest`: it is not there any more. */
+export interface OnTheWay {
+  path: string;
+  digest: string;
+  bytes: number;
 }
 
 // ---------------------------------------------------------------------------

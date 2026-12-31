@@ -353,7 +353,7 @@ export const createProject: CreateProject = (deps) => {
     end,
     lookNow,
 
-    mark: (threadId) => markOf(rows.get(threadId), machineOf(threadId)),
+    mark: (threadId) => markOf(rows.get(threadId), machineOf(threadId), rows.wereOnTheWay(threadId)),
     backTo(threadId, mark, madeAt) {
       goBackTo({ rows, changes }, threadId, mark, madeAt);
       onMac.forget(threadId);

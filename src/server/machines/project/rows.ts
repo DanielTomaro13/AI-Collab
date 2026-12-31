@@ -3,7 +3,7 @@ import type { ProjectLook } from '../../../shared/machines.js';
 import type { ProviderId } from '../../../shared/types.js';
 import type { DbClient } from '../../db/client.js';
 import type { ProjectRecord } from '../../db/repo.js';
-import type { UnseenAnswer } from './types.js';
+import type { OnTheWay, UnseenAnswer } from './types.js';
 
 /** What went in, and what did not. */
 export interface PutRecord {
@@ -378,7 +378,7 @@ export class ProjectRows {
    * Written down before they are sent, because the app can end before it says that they went in. They have no names, and nobody
    * can say that an AI has made them. A version that an AI has made as well stays its own.
    */
-  onTheWay(threadId: string, files: Iterable<Pick<Version, 'path' | 'digest' | 'bytes'>>): void {
+  onTheWay(threadId: string, files: Iterable<OnTheWay>): void {
     this.db.transaction(() => {
       for (const { path, digest, bytes } of files) {
         this.db.run(
@@ -390,8 +390,8 @@ export class ProjectRows {
   }
 
   /** Those of which nobody knows whether they went in. */
-  wereOnTheWay(threadId: string): Pick<Version, 'path' | 'digest'>[] {
-    return this.db.all(`SELECT path, digest FROM machine_project_versions WHERE thread_id = ? AND ${ON_THE_WAY} ORDER BY path`, threadId);
+  wereOnTheWay(threadId: string): OnTheWay[] {
+    return this.db.all(`SELECT path, digest, bytes FROM machine_project_versions WHERE thread_id = ? AND ${ON_THE_WAY} ORDER BY path`, threadId);
   }
 
   /** Without `paths` all of them. */
