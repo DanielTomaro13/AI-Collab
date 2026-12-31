@@ -793,7 +793,7 @@ async function noneAvailableError(
 }
 
 const LINKED_HINTS: Partial<Record<LeftOut['why'], (agent: ProviderId) => string>> = {
-  off: () => 'Switch it on in Settings.',
+  off: () => 'Switch it on under Your AIs.',
   gone: () => LINK_AGAIN,
   not_here: (agent) => getActionHint(ERROR_CODES.AI_NOT_LINKED, agent),
   login: (agent) => getActionHint(ERROR_CODES.API_AUTH_INVALID, agent),

@@ -167,7 +167,7 @@ describe('an AI that is not linked any more', () => {
     const asked = t.calls.length;
     expect((await t.retry(answer!.id)).error).toBe('Study is switched off. Nobody was asked.');
     const added = await t.api<ApiErrorEnvelope>(`/api/runs/${run.id}/add-agent`, 'POST', { agentId: STUDY_ID });
-    expect(added).toMatchObject({ status: 422, body: { error: { actionHint: 'Switch it on in Settings.' } } });
+    expect(added).toMatchObject({ status: 422, body: { error: { actionHint: 'Switch it on under Your AIs.' } } });
     expect(t.calls).toHaveLength(asked);
   });
 });

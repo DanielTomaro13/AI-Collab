@@ -128,6 +128,6 @@ export function describeNoneReady(providers: readonly ProviderHealth[], now?: nu
   const there = providers.filter(isSetUp).map((p) => p.provider);
   if (there.length > 0) return `Check ${nameAgents(there, 'or')} on your Mac, then try again.`;
   const off = named('off', false);
-  if (off.length > 0) return `Switch on ${nameAgents(off, 'or')} in Settings, then try again.`;
+  if (off.length > 0) return `Switch on ${nameAgents(off, 'or')} under Your AIs, then try again.`;
   return 'On your Mac, sign in to Claude, Antigravity, Grok or ChatGPT, or link another AI with `npm run ais`.';
 }

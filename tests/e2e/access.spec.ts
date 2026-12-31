@@ -164,7 +164,7 @@ test.describe('What agents may use', () => {
     const of = (name: string) => states.getByRole('listitem').filter({ hasText: name });
     await expect(of('Claude')).toContainText('Web search: yes');
     await expect(of('Claude')).toContainText('Files: yes');
-    await expect(of('Grok')).toContainText('Web search: Off in Settings');
+    await expect(of('Grok')).toContainText('Web search: Off under Your AIs');
     await expect(of('ChatGPT')).toContainText('Files: Not possible with this connection');
   });
 
@@ -196,7 +196,7 @@ test.describe('What agents may use', () => {
       await expect(settings).toBeHidden();
       sheet = await openAccess(page);
       await expect(sheet.getByRole('listitem').filter({ hasText: 'Grok' })).toContainText(
-        'Web search: Off in Settings',
+        'Web search: Off under Your AIs',
       );
     } finally {
       await page.request.put('/api/access/grok', {

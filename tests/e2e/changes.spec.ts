@@ -582,7 +582,7 @@ test.describe('Allowing changes', () => {
     const states = access(page).getByRole('region', { name: 'What each agent gets' });
     const of = (name: string) => states.getByRole('listitem').filter({ hasText: name });
     await expect(of('Claude')).toContainText('Changes: yes');
-    await expect(of('Grok')).toContainText('Changes: Off in Settings');
+    await expect(of('Grok')).toContainText('Changes: Off under Your AIs');
     await expect(of('ChatGPT')).toContainText('Files: as text');
 
     await access(page).getByRole('radio', { name: 'my notes' }).check();

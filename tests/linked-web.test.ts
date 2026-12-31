@@ -649,7 +649,7 @@ describe('an answer', () => {
     expect(offline(alone('no_credit'))).toBe('No agent is ready. Cloud Example: top up your account there.Try again');
     expect(offline(alone('key'))).toBe('No agent is ready. Cloud Example: enter a new key with npm run ais on your Mac.Try again');
     // Whatever has no line of its own is said as before.
-    expect(offline(alone('off'))).toBe('No agent is ready. Switch on Cloud Example in Settings, then try again. ');
+    expect(offline(alone('off'))).toBe('No agent is ready. Switch on Cloud Example under Your AIs, then try again. ');
     const both = mac([...viewsWith(CLOUD, { state: 'no_credit' }), ...viewsWith(STUDY, { state: 'off' })], NOBODY);
     expect(sayNobodyReady(both)).toBe('No agent is ready.');
     expect(sayNobodyReady(NOBODY)).toBe(`No agent is ready. ${describeNoneReady(NOBODY)}`);

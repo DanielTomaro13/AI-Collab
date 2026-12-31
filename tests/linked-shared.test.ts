@@ -113,7 +113,7 @@ describe('a linked AI among the four', () => {
     expect(describeNoneReady([missing, healthOf(cloud, 'no_credit')])).toMatch(/Top up your account with Cloud Example/);
     // An empty account does not fill itself, whenever the app tries it again.
     expect(describeNoneReady([missing, { ...healthOf(cloud, 'no_credit'), linked: { ...healthOf(cloud, 'no_credit').linked!, untilMs: Date.now() + 900_000 } }])).toMatch(/^Top up/);
-    expect(describeNoneReady([missing, healthOf(study, 'off')])).toMatch(/Switch on Study in Settings/);
+    expect(describeNoneReady([missing, healthOf(study, 'off')])).toMatch(/Switch on Study under Your AIs/);
   });
 
   it('gets hints that name neither a program nor a setting of the four', () => {
