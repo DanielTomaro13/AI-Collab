@@ -4,7 +4,7 @@ import type { Repository } from '../db/repo.js';
 import { readExtras } from '../orchestrator/run-extras.js';
 import { describeJobs } from '../orchestrator/saved-team.js';
 import { composeInstructions } from '../orchestrator/turn-instructions.js';
-import { knownGoesAlong } from './block.js';
+import { REMEMBER_PARAGRAPH, knownGoesAlong } from './block.js';
 
 /**
  * The texts that go along with a question, built in one place: for the prompt of a turn, and for the page that shows the
@@ -17,9 +17,16 @@ export interface TurnToTell {
   message: Pick<MessageRecord, 'kind'>;
   systemPrompt: string;
   adoptSources?: boolean;
+  /** The lines that this agent gets, as `Memory.blockFor` writes them. */
+  standing?: string;
+  /** It may point at a sentence of the question that is worth remembering, and is told so at the very end. */
+  mayPoint?: boolean;
 }
 
-/** Puts what the owner's saved team says about jobs, and what is chosen from the library, before the prompt of the turn. */
+/**
+ * Puts what is remembered, what the owner's saved team says about jobs, and what is chosen from the library before the
+ * prompt of the turn.
+ */
 export function instructionsFor(repo: Pick<Repository, 'getRun'>, turn: TurnToTell): string {
   const run = repo.getRun(turn.runId);
   const jobs = describeJobs(run?.configSnapshot.team as ThreadTeam | undefined, {
@@ -28,10 +35,12 @@ export function instructionsFor(repo: Pick<Repository, 'getRun'>, turn: TurnToTe
     mode: run?.mode ?? 'parallel',
     participants: run?.selectedAgents ?? [],
   });
-  return composeInstructions(jobs, turn.systemPrompt, readExtras(run)?.texts, {
+  const systemPrompt = turn.mayPoint ? `${turn.systemPrompt}\n\n${REMEMBER_PARAGRAPH}` : turn.systemPrompt;
+  return composeInstructions(jobs, systemPrompt, readExtras(run)?.texts, {
     kind: turn.message.kind,
     agent: turn.agentId,
     lastStep: turn.message.kind === 'relay_step' && turn.adoptSources === true,
+    standing: turn.standing,
   });
 }
 

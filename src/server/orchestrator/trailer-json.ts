@@ -204,7 +204,7 @@ const CLOSING_FENCE_WINDOW = 300;
 const MAX_BLOCK_PREFIX = 200;
 const LABEL_WINDOW = 40;
 
-const TRAILER_TAG = /ai-collab-(?:verdict|plan|review|notes)(?![A-Za-z0-9_-])/gi;
+const TRAILER_TAG = /ai-collab-(?:verdict|plan|review|notes|remember)(?![A-Za-z0-9_-])/gi;
 const LINE_START_TRAILER = /(?<![^\n])[ \t]*(?:```+|~~~+)[ \t]*(?:json[ \t]+)?ai-collab-/gi;
 /** A fence after nothing but quote and list markers: lead, fence run, rest of the line. */
 const LINE_START_FENCE = /(?<![^\n])([ \t>]*(?:(?:[-*+]|\d{1,3}[.)])[ \t]+)?)(```+|~~~+)([^\n]*)/g;
