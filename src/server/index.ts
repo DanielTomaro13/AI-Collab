@@ -357,7 +357,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       hooks,
       changes,
       connections,
-      memory: createMemory(new MemoryStore(db)),
+      memory: createMemory(new MemoryStore(db), adapters, logger),
       traceStore,
       logger,
       serverBootId: bootId,
@@ -474,6 +474,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
           });
         }
         new ConnectionStore(activeDb).forgetOldResults(Date.now());
+        new MemoryStore(activeDb).tidy();
       } catch (err) {
         logger.warn('periodic_run_event_prune_failed', {
           error: err instanceof Error ? err.message : String(err),

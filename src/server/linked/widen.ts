@@ -2,6 +2,7 @@ import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import { MAX_LINKED, type LinkedSpeed } from '../../shared/linked.js';
 import type { LinkedId } from '../../shared/types.js';
 import type { DbClient } from '../db/client.js';
+import { MemoryStore } from '../memory/store.js';
 import { cleanName, colourFor, lettersOf, nameProblem, newLinkedId, shortFor } from './names.js';
 import { LinkedStore } from './store.js';
 import { NEW_SETTINGS, type LinkedAi, type LinkedSettings } from './types.js';
@@ -121,7 +122,7 @@ export class LinkedWiden {
     });
   }
 
-  /** Its answers and names stay. One that never answered leaves nothing behind. */
+  /** Its answers and names stay, and what only it was told goes. One that never answered leaves nothing behind. */
   remove(id: LinkedId): boolean {
     return this.db.transaction(() => {
       const ai = this.known(id);
@@ -129,6 +130,7 @@ export class LinkedWiden {
       if (ai.settings.testedAt === null) this.db.run('DELETE FROM linked_ais WHERE id = ?', id);
       else this.db.run('UPDATE linked_ais SET removed_at = ?, updated_at = ?, address = NULL, is_on = 0, by_itself = 0 WHERE id = ?', this.now(), this.now(), id);
       this.db.run('DELETE FROM provider_circuit_state WHERE provider = ?', id);
+      new MemoryStore(this.db, this.now).removeOnlyFor(id);
       return true;
     });
   }

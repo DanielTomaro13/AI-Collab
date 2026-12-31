@@ -15,6 +15,7 @@ import { nextTimes, type ProblemFacts, type ScheduledTask } from '../src/shared/
 import { keepAisOff, readAis } from './restored-ais.js';
 import { keepConnectionsLow } from './restored-connections.js';
 import { keepLimitsLow, readLimits } from './restored-limits.js';
+import { keepMemory, readMemory } from './restored-memory.js';
 
 /** What was there before an older backup was restored. */
 const SAFETY_COPY = 'pre-restore-';
@@ -451,6 +452,7 @@ async function main(): Promise<void> {
       notes.push(...keepConnectionsLow(sourceClient, config, readConnectionsNow(dbPath, sourcePath), now));
       const [limitsNow, aisNow] = isTakenBack(sourcePath) ? [null, null] : [askCurrent(dbPath, readLimits), askCurrent(dbPath, readAis)];
       notes.push(...keepLimitsLow(sourceClient, limitsNow), ...keepAisOff(sourceClient, aisNow));
+      if (!isTakenBack(sourcePath)) notes.push(...keepMemory(sourceClient, askCurrent(dbPath, readMemory)));
       keepProjectFiles(sourceClient);
       backupDatabase(sourceClient.db, restoredTmp);
     } finally {

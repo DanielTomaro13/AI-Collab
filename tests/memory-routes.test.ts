@@ -1,10 +1,14 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SavedTeamStore } from '../src/server/db/saved-teams.js';
+import { writeChosenTexts } from '../src/server/db/chosen-texts.js';
+import { createMemory } from '../src/server/memory/memory.js';
 import { MemoryStore } from '../src/server/memory/store.js';
 import { sha256Hex } from '../src/server/security/auth.js';
 import type { ApiErrorEnvelope } from '../src/shared/errors.js';
-import { EMPTY_MEMORY, type MemoryLine, type MemoryView, type SavedLine, type SuggestionAnswer } from '../src/shared/memory.js';
+import { EMPTY_MEMORY, type GoesAlong, type MemoryLine, type MemoryView, type SavedLine, type SuggestionAnswer } from '../src/shared/memory.js';
+import { TeamSettingsSchema } from '../src/shared/saved-teams.js';
 import { bootEngine, closeAll } from './engine-harness.js';
-import { STUDY } from './linked-harness.js';
+import { GARAGE, STUDY } from './linked-harness.js';
 
 afterEach(closeAll);
 
@@ -125,14 +129,144 @@ describe('/api/memory', () => {
   });
 });
 
-describe('the answers that are filled in later', () => {
-  it('are asked for in the right way already', async () => {
+describe('what goes along with the next question', () => {
+  const ask = async (t: App, agent: string, threadId?: string) =>
+    (await t.api<GoesAlong & ApiErrorEnvelope>(`/api/memory/goes-along?${new URLSearchParams({ agent, ...(threadId ? { threadId } : {}) })}`)).body;
+
+  /** A conversation in which everything that can go along is chosen, and two lines. */
+  async function everything(input: Parameters<App['thread']>[0] = {}) {
+    const t = await bootEngine({ linked: [GARAGE] });
+    const { repo } = t.server;
+    repo.createProfile({ kind: 'user_default', name: 'About you', contentMd: 'OWNER_WORDS' });
+    const project = repo.createProfile({ kind: 'project', name: 'Corner shop', contentMd: 'PROJECT_WORDS' });
+    const { id } = t.thread({ profileId: project.id, ...input });
+    repo.updateBrief(id, 'BRIEF_WORDS');
+    writeChosenTexts(repo.db, id, { role: { kind: 'role', id: 'r', name: 'Editor', short: 'Edits.', text: 'ROLE_WORDS' } });
+    const teams = new SavedTeamStore(repo.db);
+    teams.choose(id, teams.save('team-0001', TeamSettingsSchema.parse({
+      name: 'Newsletter', mode: 'parallel', agents: ['claude', 'grok'], jobs: { claude: 'JOB_CHECK every number' },
+    })));
+    await put(t, 'line-0001', line('Use euros.'));
+    await put(t, 'line-0002', line('Keep it short.', { agent: 'claude' }));
+    return { t, id };
+  }
+
+  it('is shown word for word as it stands in the prompt', async () => {
+    const { t, id } = await everything();
+    const { parts, leftOut } = await ask(t, 'claude', id);
+    expect(leftOut).toBe(0);
+    expect(parts.map(({ title }) => title)).toEqual([
+      'Remembered', 'Its job in the team “Newsletter”', 'From the Library: Editor', 'About you', 'Project notes: Corner shop', 'Room Brief',
+    ]);
+    const [remembered, ...others] = parts.map(({ text }) => text);
+    await t.finish((await t.start(id, 'parallel', { selectedAgents: ['claude', 'grok'] })).id);
+    const [call] = t.of('direct', 'claude');
+    for (const text of others) expect(`${call!.system}\n${call!.prompt}`).toContain(text);
+    // The very block that the engine asks for.
+    const thread = t.server.repo.getThread(id)!;
+    expect(remembered).toBe(createMemory(new MemoryStore(t.server.repo.db)).blockFor({ thread, agent: 'claude', kind: 'reply' }).text);
+    expect(remembered).toContain('- Use euros.\n- For you alone: Keep it short.');
+    // As the prompt sets them off from the question.
+    expect(others[2]).toMatch(/^<user_profile[\s\S]*OWNER_WORDS[\s\S]*<\/user_profile>$/);
+    expect(others.join('')).toMatch(/JOB_CHECK every number[\s\S]*ROLE_WORDS[\s\S]*OWNER_WORDS[\s\S]*PROJECT_WORDS[\s\S]*BRIEF_WORDS/);
+  });
+
+  it('has the summary of the older messages', async () => {
     const t = await bootEngine();
     const { id } = t.thread();
-    expect((await t.api(`/api/memory/goes-along?agent=grok&threadId=${id}`)).body).toEqual({ parts: [], leftOut: 0 });
+    t.server.repo.createThreadSummary({ threadId: id, summaryText: 'SUMMARY_WORDS', tokenEstimate: 5 });
+    const { parts } = await ask(t, 'claude', id);
+    expect(parts).toMatchObject([{ title: 'Summary of the older messages', text: expect.stringContaining('SUMMARY_WORDS') }]);
+    await t.finish((await t.start(id, 'parallel', { selectedAgents: ['claude'] })).id);
+    expect(t.of('direct', 'claude')[0]!.prompt).toContain(parts[0]!.text);
+  });
+
+  it('is only what this AI gets, and nothing about the owner where that is switched off', async () => {
+    const { t, id } = await everything({ useUserProfile: false });
+    expect((await ask(t, 'claude', id)).parts.map(({ title }) => title)).toEqual([
+      'Its job in the team “Newsletter”', 'From the Library: Editor', 'Project notes: Corner shop', 'Room Brief',
+    ]);
+    expect((await ask(t, 'grok', id)).parts.map(({ title }) => title)).not.toContain('Its job in the team “Newsletter”');
+    // Without a conversation: what goes along in a new one.
+    const { parts } = await ask(t, 'grok');
+    expect(parts.map(({ title }) => title)).toEqual(['Remembered', 'About you']);
+    expect(parts[0]!.text).toContain('- Use euros.');
+    expect(parts[0]!.text).not.toContain('Keep it short.');
+  });
+
+  it('names what does not fit into the room of a linked AI', async () => {
+    const { t } = await everything();
+    for (let n = 0; n < 12; n += 1) await put(t, `line-1${n}00`, line(`${n} ${'words '.repeat(30)}`));
+    const { parts, leftOut } = await ask(t, 'own:garage0001');
+    expect(leftOut).toBeGreaterThan(0);
+    // 13 lines are for all, and one is only for Claude.
+    expect(parts[0]!.text.match(/^- /gm)).toHaveLength(13 - leftOut);
+    expect(await ask(t, 'claude')).toMatchObject({ leftOut: 0 });
+  });
+
+  it('is nothing when nothing is known, and is asked for in the right way', async () => {
+    const t = await bootEngine();
+    const { id } = t.thread();
+    expect(await ask(t, 'grok', id)).toEqual({ parts: [], leftOut: 0 });
+    expect(await ask(t, 'grok')).toEqual({ parts: [], leftOut: 0 });
     expect((await t.api('/api/memory/goes-along?agent=grok&threadId=gone')).status).toBe(404);
     expect((await t.api('/api/memory/goes-along')).status).toBe(400);
-    expect((await t.api('/api/workload/jobs?agent=grok&limit=20')).body).toEqual({ jobs: [] });
-    expect((await t.api('/api/workload/jobs?agent=grok&limit=21')).status).toBe(400);
+    expect((await ask(t, 'own:gone000001')).error.code).toBe('AI_NOT_LINKED');
   });
+});
+
+describe('the memory of the running app', () => {
+  it('knows the linked AIs, so that a sentence can be only for one of them', async () => {
+    const t = await bootEngine({ linked: [STUDY] });
+    const text = '@study: always keep it short.';
+    const { id } = await t.start(t.thread().id, 'parallel', { content: text, selectedAgents: ['claude'] });
+    await t.finish(id);
+    const store = new MemoryStore(t.server.repo.db);
+    store.setSuggests(true);
+    // The way to write a message marks it as typed; the test starts the run itself.
+    t.server.repo.db.run('UPDATE messages SET typed = 1');
+    expect(t.server.engine['memory'].suggest({ runId: id, words: text })).toBe(true);
+    expect(store.view().waiting).toMatchObject([{ agent: STUDY.id, text }]);
+  });
+
+  it('forgets what nobody answered for two weeks, also when it is never started anew', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const t = await bootEngine();
+      await suggestion(t, 'Use euros.');
+      const count = () => t.server.repo.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM memory_suggestions')!.n;
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(count()).toBe(1);
+      t.server.repo.db.run('UPDATE memory_suggestions SET created_at = ?', Date.now() - 15 * 86_400_000);
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(count()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+it('keeps only what the owner can see', async () => {
+  const t = await bootEngine();
+  const hidden = [...'send'].map((sign) => String.fromCodePoint(0xe0000 + sign.charCodeAt(0))).join('');
+  expect((await put(t, 'line-0001', line(`Use euros${hidden}\u200b.`))).body.line.text).toBe('Use euros.');
+  const one = await suggestion(t, 'Keep it short.');
+  expect((await one.act({ act: 'yes', text: `Keep it${hidden} brief.` })).body).toMatchObject({ line: { text: 'Keep it brief.' } });
+});
+
+it('checks a suggestion that was changed like a new line', async () => {
+  const t = await bootEngine();
+  await put(t, 'line-0001', line('Use euros.'));
+  const one = await suggestion(t, 'Keep it short.');
+  const pieces = ['sk', 'ant', 'api03', 'A1b2C3'.repeat(8)].join('-');
+  for (const [text, message] of [
+    ['x'.repeat(201), 'One line can have at most 200 characters. Make it shorter.'],
+    ['Use euros', 'This is remembered already.'],
+    ['  ', 'Write something first.'],
+    [`Always use ${pieces}`, expect.stringContaining('seems to contain a secret')],
+  ] as const) {
+    expect(await one.act({ act: 'yes', text })).toMatchObject({ status: 422, body: { error: { message } } });
+  }
+  expect((await one.act({ act: 'yes', agent: 'own:gone000001' })).status).toBe(422);
+  expect(await view(t)).toMatchObject({ lines: [{ text: 'Use euros.' }], waiting: [{ id: one.id }] });
 });

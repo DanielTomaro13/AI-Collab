@@ -27,6 +27,8 @@ const KIND_OF_MESSAGE: Partial<Record<MessageKind, WorkKind>> = {
   team_converge: 'merge',
 };
 
+export const WORK_MESSAGE_KINDS = Object.keys(KIND_OF_MESSAGE) as MessageKind[];
+
 /** Undefined for messages that are no agent's work, such as the owner's prompt. */
 export function workKindOf(kind: MessageKind): WorkKind | undefined {
   return KIND_OF_MESSAGE[kind];
