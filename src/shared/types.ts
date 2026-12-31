@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { AgentAccess, Citation, ToolActivity, TurnAccess } from './access.js';
 import type { TurnGateway } from './connections.js';
+import type { ThreadMachine } from './machines.js';
 import type { AnswerStage, LinkedView } from './linked.js';
 import type { ThreadTeam } from './saved-teams.js';
 import type { UsageWindow } from './usage.js';
@@ -264,6 +265,8 @@ export interface ThreadRecord {
   changeFiles: boolean;
   /** Ids of the connections that are on here. Absent: none. */
   connections?: string[];
+  /** Whether its AIs have a computer of their own here. Absent: that was never switched on. */
+  machine?: ThreadMachine;
   planCheck: PlanCheck;
   /** The saved team that was chosen here, as it was then. */
   team?: ThreadTeam | null;
@@ -554,6 +557,8 @@ export interface ProviderCapabilities {
   access?: AgentAccess;
   /** Whether it can use connections. Absent: this transport cannot. `too_old`: a newer version of the program could. */
   connections?: 'yes' | 'too_old';
+  /** The same for a workspace. */
+  machine?: 'yes' | 'too_old';
   models: {
     fast: string;
     deep: string;
@@ -626,7 +631,7 @@ export interface AdapterTurnRequest {
   changeRules?: string;
   /** Never moved to the paid API: when the plan cannot answer, the turn fails. */
   planOnly?: boolean;
-  /** The way to the connections of this turn. It holds a key, so it is never logged or stored. */
+  /** The way to the connections of this turn, or to its workspace. It holds a key, so it is never logged or stored. */
   gateway?: TurnGateway;
   /**
    * The same question in less room, counted like the room of the reader. Null when nothing is left that can go. Only a
@@ -700,6 +705,10 @@ export interface ThreadSSEEvent {
     | 'schedule.updated'
     /** Nothing in it: a suggestion to remember something came or was answered. The page then loads what is remembered. */
     | 'memory.updated'
+    /** `MachineNews`: how it stands with the workspace of the conversation. */
+    | 'machine.updated'
+    /** `{ step }`: a `MachineStep` that began or ended. */
+    | 'machine_step.updated'
     | 'sync_required';
   payload: Record<string, unknown>;
   createdAt: number;

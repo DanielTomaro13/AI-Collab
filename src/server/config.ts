@@ -39,6 +39,10 @@ export interface AppPaths {
   vapidPath: string;
   cliTokenPath: string;
   pidLockPath: string;
+  /** The workspaces of the agents, kept by the program that runs them. Its path has to be short, and it may never move. */
+  machinesDir: string;
+  /** Finished files that the app has copied out of workspaces. */
+  madeDir: string;
 }
 
 export interface AppConfig {
@@ -77,6 +81,11 @@ export interface AppConfig {
   planApprovalTimeoutMs: number;
   /** How long a step in a connection waits for the owner's yes before the agent goes on without it. */
   toolYesTimeoutMs: number;
+  /**
+   * Folders on this computer take the place of workspaces, without a wall around them. Only for tests and for
+   * `npm run dev:mock`, and refused as soon as one agent is not a made-up one.
+   */
+  pretendMachines: boolean;
 
   vapidSubject: string;
 
@@ -272,6 +281,8 @@ const EnvSchema = z.object({
   // Bounded on both sides: a plan nobody answers must not hold a conversation for ever.
   PLAN_APPROVAL_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(3_600_000).default(300_000),
   TOOL_YES_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(1_800_000).default(600_000),
+  AI_COLLAB_WORKSPACES_DIR: z.string().trim().min(1).default('~/.ai-collab-vm'),
+  AI_COLLAB_PRETEND_WORKSPACES: BooleanEnvSchema.default(false),
 
   VAPID_SUBJECT: z.string().trim().min(1).default('mailto:owner@example.invalid'),
 
@@ -353,6 +364,8 @@ export function loadConfig(
     'ROUTER_LLM_ENABLED',
     'PLAN_APPROVAL_TIMEOUT_MS',
     'TOOL_YES_TIMEOUT_MS',
+    'AI_COLLAB_WORKSPACES_DIR',
+    'AI_COLLAB_PRETEND_WORKSPACES',
     'VAPID_SUBJECT',
     'LOG_LEVEL',
     'TRACE_INCLUDE_CONTENT',
@@ -407,6 +420,10 @@ export function loadConfig(
     vapidPath: path.join(dataDir, 'vapid.json'),
     cliTokenPath: path.join(dataDir, 'cli-token'),
     pidLockPath: path.join(dataDir, 'server.pid'),
+    machinesDir: env.AI_COLLAB_PRETEND_WORKSPACES
+      ? path.join(dataDir, 'pretend-workspaces')
+      : expandHomeDir(env.AI_COLLAB_WORKSPACES_DIR, baseDir),
+    madeDir: path.join(dataDir, 'made'),
   };
 
   const defaultTransport = env.AI_COLLAB_DEFAULT_TRANSPORT;
@@ -459,6 +476,10 @@ export function loadConfig(
     },
   };
 
+  if (env.AI_COLLAB_PRETEND_WORKSPACES && Object.values(providers).some(({ transport }) => transport !== 'mock')) {
+    throw new Error('AI_COLLAB_PRETEND_WORKSPACES is only for made-up answers: set AI_COLLAB_DEFAULT_TRANSPORT=mock as well.');
+  }
+
   return {
     host: env.HOST,
     port: env.PORT,
@@ -491,6 +512,7 @@ export function loadConfig(
     routerLlmEnabled: env.ROUTER_LLM_ENABLED,
     planApprovalTimeoutMs: env.PLAN_APPROVAL_TIMEOUT_MS,
     toolYesTimeoutMs: env.TOOL_YES_TIMEOUT_MS,
+    pretendMachines: env.AI_COLLAB_PRETEND_WORKSPACES,
 
     vapidSubject: env.VAPID_SUBJECT,
 

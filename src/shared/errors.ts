@@ -1,6 +1,7 @@
 import type { FileProblem } from './changes.js';
 import type { ConnectionCode } from './connections.js';
 import type { LibraryCode } from './library-words.js';
+import type { MachineCode } from './machines.js';
 import type { MemoryLine } from './memory.js';
 import { isBuiltIn, type LinkedId, type ProviderId } from './types.js';
 import { agentName, formatMoment } from './wording.js';
@@ -26,6 +27,8 @@ export const ERROR_CODES = {
   AI_ASK_FIRST: 'AI_ASK_FIRST',
   /** The owner took away what the agent was using for this answer. */
   ACCESS_LOWERED: 'ACCESS_LOWERED',
+  /** The workspace could not start, or it ended before the answer did. The detail says why. */
+  MACHINE_ENDED: 'MACHINE_ENDED',
   SANDBOX_ERROR: 'SANDBOX_ERROR',
   API_KEY_MISSING: 'API_KEY_MISSING',
   API_AUTH_INVALID: 'API_AUTH_INVALID',
@@ -72,8 +75,8 @@ export interface ApiErrorEnvelope {
     /** The files that are in the way. */
     files?: FileProblem[];
     reason?: AccountProblem;
-    /** What is wrong with something from the library or with a connection. */
-    problem?: LibraryCode | ConnectionCode;
+    /** What is wrong with something from the library, with a connection or with a workspace. */
+    problem?: LibraryCode | ConnectionCode | MachineCode;
     /** Whom Auto would ask now for money. Nobody was asked yet: sent again with these in `shownCompanies` it goes on. */
     companies?: LinkedId[];
     /** The newest version of a remembered line that another device changed in the meantime. */
@@ -90,7 +93,7 @@ export class AppError extends Error {
   readonly resetsAtMs?: number;
   readonly files?: FileProblem[];
   readonly reason?: AccountProblem;
-  readonly problem?: LibraryCode | ConnectionCode;
+  readonly problem?: LibraryCode | ConnectionCode | MachineCode;
   readonly companies?: LinkedId[];
   readonly line?: MemoryLine;
 
@@ -104,7 +107,7 @@ export class AppError extends Error {
     resetsAtMs?: number;
     files?: FileProblem[];
     reason?: AccountProblem;
-    problem?: LibraryCode | ConnectionCode;
+    problem?: LibraryCode | ConnectionCode | MachineCode;
     companies?: LinkedId[];
     line?: MemoryLine;
   }) {
@@ -245,6 +248,8 @@ export function getActionHint(code: string, provider?: ProviderId, resetsAtMs?: 
       return `${name} stopped before writing an answer. Tap Retry or reword the message. If an API reply ran out of room, raise MAX_OUTPUT_TOKENS in .env, then restart AI-Collab.`;
     case ERROR_CODES.ACCESS_LOWERED:
       return `Tap Retry to ask again. ${name} then uses only what is still there.`;
+    case ERROR_CODES.MACHINE_ENDED:
+      return `Tap Retry, and ${name} goes on with the files that are in the workspace.`;
     case ERROR_CODES.CLI_TIMEOUT_STALL:
       return `${name} went quiet before it was finished. Tap Retry, or choose Fast.`;
     case ERROR_CODES.CLI_TIMEOUT_WALL:

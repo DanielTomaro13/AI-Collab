@@ -39,6 +39,7 @@ import {
   type ToolActivity,
 } from '../../shared/access.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
+import type { ThreadMachine } from '../../shared/machines.js';
 import type { ProviderUsage, UsageWindow } from '../../shared/usage.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
 import type { YesKey } from '../connections/types.js';
@@ -377,6 +378,7 @@ interface ThreadRow {
   web_access: number;
   change_files: number;
   connections_json: string | null;
+  machine_json: string | null;
   plan_check: string;
   team_json: string | null;
   created_at: number;
@@ -612,6 +614,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
   const councilRaw = safeJsonParse<unknown>(row.council_config, {});
   const councilParsed = CouncilConfigSchema.safeParse(councilRaw);
   const connections = Object.keys(safeJsonParse<object>(row.connections_json, {})).sort();
+  const machine = safeJsonParse<ThreadMachine | null>(row.machine_json, null);
   return {
     id: row.id,
     title: row.title,
@@ -631,6 +634,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
     webAccess: row.web_access === 1,
     changeFiles: row.change_files === 1,
     ...(connections.length > 0 ? { connections } : {}),
+    ...(machine ? { machine: { isOn: machine.isOn === true, knowsYou: machine.knowsYou === true } } : {}),
     planCheck: PlanCheckSchema.catch('deep').parse(row.plan_check),
     team: readThreadTeam(row.team_json),
     createdAt: row.created_at,
@@ -828,7 +832,7 @@ function mapPushSubscription(row: PushSubscriptionRow): PushSubscriptionRecord {
 /** Events that do not make a conversation unread. */
 const NOT_NEWS = `'message.delta', 'message.thinking', 'message.activity', 'message.place', 'message.stage',
   'thread.updated', 'waiting.updated', 'changes.updated', 'tools.updated', 'workflow.updated',
-  'schedule.updated', 'memory.updated'`;
+  'schedule.updated', 'memory.updated', 'machine.updated', 'machine_step.updated'`;
 
 // =============================================================================
 // Repository Implementation
