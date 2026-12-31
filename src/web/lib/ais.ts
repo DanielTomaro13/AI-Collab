@@ -100,10 +100,12 @@ export function weekWords(work: AgentWork | undefined): string {
 }
 
 /** `Answer, 2 min`, `By itself, 48 s` or `Check, did not finish` */
-export function jobWords({ kind, status, workingMs, byItself }: Pick<AgentJob, 'kind' | 'status' | 'workingMs' | 'byItself'>): string {
+export function jobWords({ kind, status, workingMs, machineMs, byItself }: Pick<AgentJob, 'kind' | 'status' | 'workingMs' | 'machineMs' | 'byItself'>): string {
   const what = byItself === null ? kindWords(kind).short : 'By itself';
   if (status === 'streaming') return `${what}, at work now`;
-  return status === 'completed' ? `${what}, ${keepUnits(formatSpan(workingMs))}` : `${what}, did not finish`;
+  if (status !== 'completed') return `${what}, did not finish`;
+  const inside = machineMs === undefined ? '' : `, ${formatSpan(machineMs)} of it in the workspace`;
+  return `${what}, ${keepUnits(formatSpan(workingMs) + inside)}`;
 }
 
 /** `today 10:12`, `yesterday` or `Dec 12` */
