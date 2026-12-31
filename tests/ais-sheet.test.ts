@@ -23,9 +23,9 @@ function openApp() {
   let sheet!: AisSheetState;
   const props: Omit<AisSheetProps, 'sheet'> = {
     providers: [agent('claude'), agent('grok')], usage: null, access: null, accessFailed: false, services: null, profiles: [],
-    threadId: null, online: true, onCheckAgain: async () => true, onReconnect: nothing, onSwitchLinked: nothing,
+    threadId: null, change: '', online: true, onCheckAgain: async () => true, onReconnect: nothing, onSwitchLinked: nothing,
     onRefreshUsage: nothing, onChangeLimit: nothing, onReloadAccess: nothing, onOpenAboutYou: nothing, onOpenConnections: nothing,
-    onOpenWork: nothing, onOpenThread: nothing, onToast: nothing,
+    onLowered: nothing, onOpenWork: nothing, onOpenThread: nothing, onToast: nothing,
   };
   const App = () => {
     sheet = useAisSheet();
@@ -41,7 +41,7 @@ function openApp() {
     title: () => place.querySelector('h2')!.textContent,
     tap: (words: string) => {
       const button = [...place.querySelectorAll<HTMLButtonElement>('button')]
-        .find((one) => !one.closest('[hidden]') && (one.getAttribute('aria-label') ?? one.textContent) === words);
+        .find((one) => !one.closest('[hidden]') && (one.getAttribute('aria-label') ?? one.textContent)!.startsWith(words));
       act(() => button!.click());
     },
     /** A swipe back, or the button of the browser. */

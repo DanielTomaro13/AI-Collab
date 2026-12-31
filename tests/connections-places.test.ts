@@ -76,7 +76,7 @@ describe('the screens', () => {
           hasChatGpt: false, answering, services: { on: [], overview: { connections } },
         } as unknown as ComponentProps<typeof AccessSheet>),
       );
-    expect(sheet([{ id: 'c' }])).toContain('Lower limits in Settings count at once. So does switching a connection off.');
+    expect(sheet([{ id: 'c' }])).toContain('Lower limits under Your AIs count at once. So does switching a connection off.');
     expect(sheet([{ id: 'c' }], false)).not.toContain('switching a connection off');
     expect(sheet([])).not.toContain('switching a connection off');
   });

@@ -9,7 +9,6 @@ import type { ScheduledTask, ScheduleView } from '../src/shared/schedules.js';
 import type { MessageRecord, RunRecord } from '../src/shared/types.js';
 import { Composer } from '../src/web/components/Composer.js';
 import { Feed } from '../src/web/components/Feed.js';
-import { SettingsSheet } from '../src/web/components/SettingsSheet.js';
 import { ThreadDrawer } from '../src/web/components/ThreadDrawer.js';
 import { api, ApiClientError } from '../src/web/lib/api.js';
 import { libraryApi } from '../src/web/lib/api-library.js';
@@ -170,14 +169,11 @@ describe('the screens', () => {
     expect(answered({ texts: [{ kind: 'skill', id: 'brief', name: 'Brief', short: '', text: 'x' }] })).toMatch(/agent-name-tag">Claude<\/span>/);
   });
 
-  it('have a way into the library, and to the connections, only when they are given one', () => {
+  it('have a way into the library only when they are given one', () => {
     const shown = <P,>(view: (props: P) => ReactNode, props: object) => renderToStaticMarkup(createElement(view as never, props));
     const list = { open: true, threads: [], activeThreadId: null, saved: null, profiles: [], providers: [], online: true, isDeleted: () => false };
     expect(shown(ThreadDrawer, list)).not.toContain('Library');
     expect(shown(ThreadDrawer, { ...list, onOpenLibrary: nothing })).toContain('>Library</button>');
-    const settings = { open: true, initialTab: 'general', activeThreadId: null, providers: [], themePref: 'system' };
-    expect(shown(SettingsSheet, settings)).not.toContain('Connections');
-    expect(shown(SettingsSheet, { ...settings, onOpenConnections: nothing })).toContain('Connections');
   });
 
   it('ask in the message box what the chosen thing asks', () => {
