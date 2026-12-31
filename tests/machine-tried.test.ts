@@ -189,6 +189,7 @@ describe('what was tried last', () => {
     step(3_100, 'results/what-i-did.md', { tool: 'workspace_write' });
     step(3_200, '/work/results/page.html', { tool: 'workspace_change' });
     step(3_300, 'shop/a.ts', { tool: 'workspace_change', state: 'failed', tail: REFUSAL_WORDS.old_missing });
+    step(3_350, 'shop/a.ts', { tool: 'workspace_write', state: 'failed', tail: 'This is too much at once.' });
     step(3_400, 'shop/a.ts', { tool: 'workspace_read' });
     expect(tried()).toMatchObject({ isAfter: true });
     for (const place of ['results/../shop/a.ts', 'resultsx/a.ts', 'shop/results/a.ts', 'results']) {
