@@ -282,6 +282,7 @@ Phone and Mac
 - A phone that was signed out shows the sign-in page, deletes its saved conversations, and gets no more notifications.
 - Signing out without a connection counts: the app tells the Mac the next time it is open and reaches it.
 - Safari: menus are as high as other controls, and the conversation list gives the focus back to its button.
+- Going back twice quickly closes two pages, not a third one as well.
 - Safari on the Mac itself stays signed in at the plain `http://127.0.0.1` address, as long as Tailscale sign-in names are not set.
 - Safari: **Retry** gets through again after the Mac was asleep.
 - Without the Mac and without saved conversations, the app says what is wrong and opens by itself once the Mac answers.
