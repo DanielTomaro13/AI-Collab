@@ -131,8 +131,9 @@ describe('a project and going back', { timeout: 240_000 }, () => {
       const anew = await app.ask(run('cat shop/README.md'));
       expect(anew.notices).toEqual(['In: 3 files of “shop”.']);
       expect(anew.content).toContain('A shop of mine.');
-      // What waits is in the copy from the beginning, on top of how it is on the Mac now.
-      expect(app.copy()).toEqual({ 'README.md': 'A shop of mine.\n', 'src/cart.js': 'full\n', 'src/price.js': 'four\n' });
+      // What waits is in the copy from the beginning, on top of how it is on the Mac now. Nobody has touched the cart since Undo, so what
+      // the answer before that made of it still waits.
+      expect(app.copy()).toEqual({ 'README.md': 'A shop of mine.\n', 'src/cart.js': 'half\n', 'src/price.js': 'four\n' });
       expect(await app.waiting()).toEqual(before);
       await next();
 
