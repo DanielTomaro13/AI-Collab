@@ -3947,7 +3947,8 @@ export function App() {
       <ProfileSheet
         open={profileSheetOpen}
         startWith={newNotesAbout}
-        profiles={profiles}
+        profiles={knownProfiles}
+        online={canUseLiveSession && online}
         activeThreadProfileId={activeThread?.profileId ?? null}
         activeThreadUseUserProfile={activeThread?.useUserProfile ?? true}
         hasConversation={activeThreadId !== null}

@@ -3750,6 +3750,10 @@ select.field-input {
   gap: 8px;
 }
 
+.settings-card[hidden] {
+  display: none;
+}
+
 .settings-row {
   display: flex;
   align-items: center;
