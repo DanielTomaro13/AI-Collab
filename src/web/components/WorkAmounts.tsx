@@ -10,6 +10,7 @@ import {
 } from '../lib/work.js';
 import { AgentMark } from './AgentMark.js';
 import { SegmentedChoice } from './Choices.js';
+import { AiDoor } from './ais/AiDoor.js';
 
 const MEASURE_OPTIONS: ReadonlyArray<{ value: Measure; label: string }> = [
   { value: 'time', label: 'Time' },
@@ -60,8 +61,10 @@ export function WorkAmounts<T extends AgentAmount>({
           return (
             <li key={amount.agentId} data-agent={agentKey(amount.agentId)}>
               <span className="work-amount-head">
-                <AgentMark agentId={amount.agentId} size={24} />
-                <span className="agent-name-tag">{agentName(amount.agentId)}</span>
+                <AiDoor agent={amount.agentId}>
+                  <AgentMark agentId={amount.agentId} size={24} />
+                  <span className="agent-name-tag">{agentName(amount.agentId)}</span>
+                </AiDoor>
                 <span className="work-amount-share">
                   {total > 0 ? `${Math.round((value / total) * 100)}%` : ''}
                 </span>

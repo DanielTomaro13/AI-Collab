@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { aisSheet, openAi } from './ais.js';
 import { startOwnServer, type OwnServer } from './servers.js';
 
 /*
@@ -41,27 +42,28 @@ async function send(page: Page, text: string): Promise<void> {
   await button(page, 'Send prompt').click();
 }
 
-/** Settings, the Mac and the conversation: suggesting changes has to be allowed in all three. */
+/** Your AIs, the Mac and the conversation: suggesting changes has to be allowed in all three. */
 async function switchOn(page: Page): Promise<void> {
   await page.goto(`${server.url}/`);
   const access = page.getByRole('dialog', { name: 'What agents can use here' });
   await page.locator('button.access-chip').click();
-  await button(access, 'Change limits in Settings').click();
-  const settings = page.locator('dialog[aria-labelledby="settings-sheet-title"]');
+  await button(access, 'Change this under Your AIs').click();
+  const ais = aisSheet(page);
+  await expect(ais.getByRole('region', { name: 'Project folders' })).toContainText('Agents can only read it');
   for (const agent of ['Claude', 'Grok', 'Antigravity']) {
-    const limits = settings.getByRole('region', { name: `${agent} access` });
+    await openAi(page, agent);
     // Antigravity may not open files until the owner allows it, and without them it changes nothing.
     for (const name of agent === 'Antigravity' ? ['Project files', 'Suggest file changes'] : ['Suggest file changes']) {
-      const limit = limits.getByRole('switch', { name });
+      const limit = ais.getByRole('switch', { name: `${agent}: ${name}` });
       await expect(limit).not.toBeChecked();
       await limit.click();
       await expect(limit).toBeChecked();
       await expect(limit).toBeEnabled();
     }
+    await button(ais, 'Back').click();
   }
-  await expect(settings.getByRole('region', { name: 'Project folders' })).toContainText('Agents can only read it');
-  await page.keyboard.press('Escape');
-  await expect(settings).toBeHidden();
+  await button(ais, 'Close').click();
+  await expect(ais).toBeHidden();
 
   await page.locator('button.access-chip').click();
   await access.getByRole('radio', { name: /shop/ }).check();

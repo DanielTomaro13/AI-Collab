@@ -266,7 +266,7 @@ test('with nothing connected nothing is asked for, and the empty tab says how to
   const settings = page.getByRole('dialog', { name: 'Settings' });
   await expect(settings.getByText('Notifications', { exact: true })).toBeVisible();
   await expect(settings.getByText('Connections', { exact: true })).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  await settings.getByRole('button', { name: 'Close' }).first().click();
 
   await page.getByRole('button', { name: 'Open conversations' }).click();
   await press(page, 'Library').click();

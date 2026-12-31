@@ -87,9 +87,9 @@ test('the list closes on its own, and choosing from it is one step', async ({ pa
 test('a panel that opens another one is one step, and forward does not get stuck', async ({ page }) => {
   const { second } = await openTwo(page);
   await page.locator('button.access-chip').click();
-  await panel(page).locator('.btn-secondary').click();
+  await button(page, 'Change this under Your AIs').click();
   await expect(panel(page)).toHaveCount(1);
-  await expect(panel(page).getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await expect(panel(page).getByRole('heading', { name: 'Your AIs', level: 2 })).toBeVisible();
   await page.goBack();
   await expect(panel(page)).toHaveCount(0);
   expect(page.url()).toBe(second);
@@ -108,11 +108,11 @@ test('each page of "Your AIs" is one step, and what opens on top of it is anothe
   const { second } = await openTwo(page);
   const title = panel(page).getByRole('heading', { level: 2 });
   await openAis(page);
-  await panel(page).getByRole('button', { name: 'Claude' }).click();
+  await panel(page).getByRole('button', { name: /^Claude/ }).click();
   await expect(title).toHaveText('Claude');
   await page.goBack();
   await expect(title).toHaveText('Your AIs');
-  await panel(page).getByRole('button', { name: 'Remembered' }).click();
+  await panel(page).getByRole('button', { name: /^Remembered/ }).click();
   await expect(title).toHaveText('Remembered');
   await panel(page).getByRole('button', { name: 'Back' }).click();
   await expect(title).toHaveText('Your AIs');

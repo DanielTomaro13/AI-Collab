@@ -1,43 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
-import type { ConnectionsOverview } from '../../shared/connections.js';
-import { getLoginCommand } from '../../shared/errors.js';
-import {
-  isBuiltIn,
-  type LinkedId,
-  type ProviderHealth,
-  type ProviderId,
-  type TransportMode,
-} from '../../shared/types.js';
-import type { UsageOverview } from '../../shared/usage.js';
-import { agentName } from '../../shared/wording.js';
 import {
   api,
   type PairingOfferResponse,
 } from '../lib/api.js';
-import {
-  agentMeta,
-  formatRelativeTime,
-  getProviderChipBadge,
-  isSetUp,
-  listAvailableAgents,
-} from '../lib/format.js';
+import { formatRelativeTime } from '../lib/format.js';
 import { useSheet } from '../lib/hooks.js';
 import { pushSupported as canUsePush, turnOnPush } from '../lib/push.js';
 import { formatCount } from '../lib/work.js';
-import { AccessSettings } from './AccessSettings.js';
-import { AgentMark } from './AgentMark.js';
 import { TabStrip } from './Choices.js';
 import { ConfirmButton } from './ConfirmButton.js';
-import { BrokenPanel, ErrorBoundary } from './ErrorBoundary.js';
 import { CloseIcon, CopyIcon, TrashIcon } from './Icons.js';
-import { LinkedAis } from './LinkedAis.js';
-import { ProviderReconnect } from './ProviderReconnect.js';
-import { UsageCard } from './UsageCard.js';
 
 export type ThemePref = 'system' | 'dark' | 'light';
-export type SettingsTab = 'general' | 'access' | 'devices' | 'tokens';
+export type SettingsTab = 'general' | 'devices' | 'tokens';
 
 const THEME_LABELS: Record<ThemePref, string> = {
   system: 'Same as device',
@@ -47,42 +23,20 @@ const THEME_LABELS: Record<ThemePref, string> = {
 
 const TABS: ReadonlyArray<{ value: SettingsTab; label: string }> = [
   { value: 'general', label: 'General' },
-  { value: 'access', label: 'Access' },
   { value: 'devices', label: 'Phone & Devices' },
   { value: 'tokens', label: 'Shortcuts' },
 ];
 
 const NOT_CHANGED = 'Could not save that. Nothing was changed.';
 
-const TRANSPORT_WORDS: Record<TransportMode, string> = {
-  'cli-oneshot': 'Your subscription',
-  'acp-stdio': 'Your subscription',
-  api: 'Paid API',
-  linked: 'Linked by you',
-  mock: 'Practice answers',
-};
-
 interface SettingsSheetProps {
   open: boolean;
   initialTab: SettingsTab;
   activeThreadId: string | null;
-  providers: ProviderHealth[];
-  access?: AccessOverview | null;
-  accessFailed?: boolean;
-  usage?: UsageOverview | null;
   themePref: ThemePref;
-  onChangeAccessLimit?: (provider: ProviderId, patch: AccessLimitPatch) => Promise<void>;
-  onReloadAccess?: () => void;
-  onRefreshUsage?: () => Promise<void>;
-  /** Absent while there is nothing to connect. */
-  onOpenConnections?: () => void;
-  /** What is connected, for the limits of each agent. */
-  connections?: ConnectionsOverview | null;
+  /** Opens "Your AIs", where everything about each of them is. */
+  onOpenAis: () => void;
   onChangeTheme: (pref: ThemePref) => void;
-  /** Resolves to whether the Mac answered. */
-  onRefreshHealth: () => Promise<boolean>;
-  onReconnectProvider: (provider: ProviderId) => Promise<void>;
-  onSwitchLinked?: (id: LinkedId, isOn: boolean) => Promise<void>;
   onSignOut: () => Promise<void>;
   onClose: () => void;
   onToast: (msg: string) => void;
@@ -130,20 +84,9 @@ export function SettingsSheet({
   open,
   initialTab,
   activeThreadId,
-  providers,
-  access = null,
-  accessFailed = false,
-  usage = null,
   themePref,
-  onChangeAccessLimit = async () => {},
-  onReloadAccess = () => {},
-  onRefreshUsage = async () => {},
-  onOpenConnections,
-  connections = null,
+  onOpenAis,
   onChangeTheme,
-  onRefreshHealth,
-  onReconnectProvider,
-  onSwitchLinked = async () => {},
   onSignOut,
   onClose,
   onToast,
@@ -253,12 +196,6 @@ export function SettingsSheet({
     }
   };
 
-  const available = listAvailableAgents(providers);
-  const four = providers.filter((h) => isBuiltIn(h.provider));
-  const setUp = four.filter(isSetUp);
-  const notSetUp = four.filter((h) => !isSetUp(h));
-  const hasLinked = four.length < providers.length;
-
   return (
     <dialog
       ref={dialogRef}
@@ -290,19 +227,6 @@ export function SettingsSheet({
           onChange={setTab}
         />
 
-        {tab === 'access' && (
-          <AccessSettings
-            overview={access}
-            loadFailed={accessFailed}
-            agents={available}
-            providers={providers}
-            connections={connections}
-            onOpenConnections={onOpenConnections}
-            onChangeLimit={onChangeAccessLimit}
-            onRetry={onReloadAccess}
-          />
-        )}
-
         {tab === 'general' && (
           <>
             {/* Theme Preference */}
@@ -323,19 +247,17 @@ export function SettingsSheet({
               </div>
             </div>
 
-            {onOpenConnections && (
-              <div className="settings-card">
-                <div className="settings-row">
-                  <div>
-                    <div className="option-card-title">Connections</div>
-                    <div className="option-card-desc">Services that your agents may use</div>
-                  </div>
-                  <button type="button" className="btn-secondary" onClick={onOpenConnections}>
-                    Open
-                  </button>
+            <div className="settings-card">
+              <div className="settings-row">
+                <div className="row-text">
+                  <div className="option-card-title">Your AIs</div>
+                  <div className="option-card-desc">What each may use, how full it is, what it remembers</div>
                 </div>
+                <button type="button" className="btn-secondary" aria-label="Open Your AIs" onClick={onOpenAis}>
+                  Open
+                </button>
               </div>
-            )}
+            </div>
 
             {/* Web Push */}
             <div className="settings-card">
@@ -377,68 +299,6 @@ export function SettingsSheet({
                 </div>
               )}
             </div>
-
-            {/* Agent Health */}
-            <div className="settings-card">
-              <div className="settings-row">
-                <span className="option-card-title">Your agents</span>
-                <button
-                  type="button"
-                  className="pill-btn"
-                  onClick={() =>
-                    void onRefreshHealth().then((done) =>
-                      onToast(done ? 'Checked again' : 'Could not reach your Mac, so nothing was checked.')
-                    )
-                  }
-                >
-                  Check again
-                </button>
-              </div>
-              {setUp.map((h) => {
-                const badge = getProviderChipBadge(h);
-                return (
-                  <div key={h.provider} className="settings-row">
-                    <span className="agent-status-name">
-                      <AgentMark agentId={h.provider} />
-                      <strong>{agentName(h.provider)}</strong>
-                      <span className="option-card-desc">{TRANSPORT_WORDS[h.transport]}</span>
-                    </span>
-                    <span className="role-pill">
-                      {badge.badgeText ?? (h.ready ? 'Ready' : 'Not ready')}
-                    </span>
-                    {h.detail && h.transport !== 'mock' && (
-                      <span className="option-card-desc">{h.detail}</span>
-                    )}
-                  </div>
-                );
-              })}
-              <ProviderReconnect providers={providers} onReconnect={onReconnectProvider} />
-
-              {notSetUp.length > 0 && (
-                <div className="not-set-up">
-                  <h4>Not set up</h4>
-                  {notSetUp.map((h) => (
-                    <div key={h.provider} className="not-set-up-row">
-                      <span>{agentName(h.provider)}</span>
-                      <span className="option-card-desc">
-                        To add it, install <code>{agentMeta(h.provider).cliName}</code> on the Mac
-                        and run <code>{getLoginCommand(h.provider)}</code>.
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {/* On the page only while somebody looks. */}
-              {open && !hasLinked && <LinkedAis providers={providers} onSwitch={onSwitchLinked} />}
-            </div>
-
-            {hasLinked && <LinkedAis providers={providers} onSwitch={onSwitchLinked} />}
-
-            {usage && (
-              <ErrorBoundary fallback={<BrokenPanel />} drawn={usage}>
-                <UsageCard usage={usage} agents={available} providers={providers} onRefresh={onRefreshUsage} />
-              </ErrorBoundary>
-            )}
 
             <div className="turn-followups">
               <ConfirmButton

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AccessOverview } from '../../../shared/access.js';
 import type { LibraryEntry } from '../../../shared/library.js';
 import type { ScheduledTask, ScheduleView } from '../../../shared/schedules.js';
-import type { ProviderHealth } from '../../../shared/types.js';
+import type { ProviderHealth, ProviderId } from '../../../shared/types.js';
 import { useSheet } from '../../lib/hooks.js';
 import { allowPush, mayAskForPush } from '../../lib/push-offer.js';
 import type { ConnectionsState } from '../../lib/use-connections.js';
@@ -35,7 +35,8 @@ interface ScheduleSheetProps extends EditedSchedule {
   services: ConnectionsState | null;
   /** Opens the conversation of the task. */
   onOpenThread: (threadId: string) => void;
-  onOpenSettings: () => void;
+  /** Opens the page of an AI, or the list of all of them. */
+  onOpenAis: (id?: ProviderId) => void;
   onSaved: () => void;
   onClose: () => void;
   /** Opens the sheet again with what was typed. */

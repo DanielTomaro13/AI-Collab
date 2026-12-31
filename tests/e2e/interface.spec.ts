@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { aisSheet, openAi, openAis } from './ais.js';
 import {
   THREAD_ID,
   emit,
@@ -228,9 +229,9 @@ test('a message about a failed change is readable while a sheet is open', async 
     route.fulfill({ status: 500, json: { error: { code: 'INTERNAL_ERROR', message: 'It was not saved.' } } }),
   );
   await page.goto('/');
-  await page.getByRole('button', { name: 'Open Settings' }).click();
-  await page.getByRole('tab', { name: 'Access' }).click();
-  await page.getByRole('dialog').getByRole('switch', { disabled: false }).first().click();
+  await openAis(page);
+  await openAi(page, 'Claude');
+  await aisSheet(page).getByRole('switch', { disabled: false }).first().click();
   const message = page.getByText('It was not saved.');
   await expect(message).toBeVisible();
   const onTop = await message.evaluate((el) => {
@@ -368,7 +369,7 @@ test.describe('On a small phone', () => {
     expect(await cut('.access-chip-label')).toBe(0);
 
     await page.getByRole('button', { name: 'Open Settings' }).click();
-    for (const name of ['General', 'Access', 'Phone & Devices', 'Shortcuts']) {
+    for (const name of ['General', 'Phone & Devices', 'Shortcuts']) {
       await expect(page.getByRole('tab', { name })).toBeInViewport({ ratio: 1 });
       await page.getByRole('tab', { name }).click();
       expect(await cut('.settings-tabs .segmented-btn, dialog[open] .sheet-body')).toBe(0);

@@ -6,7 +6,7 @@ import type { AccessOverview } from '../src/shared/access.js';
 import { sayProblem } from '../src/shared/library-words.js';
 import type { ScheduledTask, ScheduleNews, SchedulesOverview, ScheduleView } from '../src/shared/schedules.js';
 import type { LibraryEntry } from '../src/shared/library.js';
-import type { ProviderHealth } from '../src/shared/types.js';
+import type { ProviderHealth, ProviderId } from '../src/shared/types.js';
 import { ScheduleSheet, type EditedSchedule } from '../src/web/components/schedules/ScheduleSheet.js';
 import { SettingsSheet } from '../src/web/components/SettingsSheet.js';
 import { TaskList } from '../src/web/components/schedules/TaskList.js';
@@ -186,15 +186,15 @@ describe('the sheet of a task', () => {
   const toasts: Array<{ msg: string; again?: () => void }> = [];
   const edited: EditedSchedule[] = [];
   const opened: string[] = [];
-  let settings = 0;
+  const openedAis: (ProviderId | undefined)[] = [];
   beforeEach(() => {
-    toasts.length = edited.length = opened.length = settings = 0;
+    toasts.length = edited.length = opened.length = openedAis.length = 0;
   });
   type Props = ComponentProps<typeof ScheduleSheet>;
   const sheet = (more: Partial<Props> = {}) =>
     createElement(ScheduleSheet, {
       open: true, entries: [], access: access(), providers, onSaved: () => {}, onClose: () => {}, onOpenThread: (id: string) => void opened.push(id),
-      onOpenSettings: () => void (settings += 1), onEdit: (one: EditedSchedule) => void edited.push(one),
+      onOpenAis: (id?: ProviderId) => void openedAis.push(id), onEdit: (one: EditedSchedule) => void edited.push(one),
       onToast: (msg: string, opts?: { onAction?: () => void }) => void toasts.push({ msg, again: opts?.onAction }), ...more,
     } as Props);
   const question = () => host.querySelector<HTMLTextAreaElement>('textarea')!;
@@ -215,11 +215,11 @@ describe('the sheet of a task', () => {
     expect(host.textContent).toContain('Whoever has room');
   });
 
-  it('leads to the settings when nobody may search the web', async () => {
+  it('leads to the page of whoever could search the web, when nobody may', async () => {
     await draw(sheet({ task: view(), access: access(false) }));
     expect(host.textContent).toContain('No agent may search the web.');
-    await tap('Allow it in Settings');
-    expect(settings).toBe(1);
+    await tap('Allow it under Your AIs');
+    expect(openedAis).toEqual(['claude']);
   });
 
   it('waits for what the Mac allows before anything can be switched on', async () => {

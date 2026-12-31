@@ -10,6 +10,8 @@ export interface AisSheetState {
   open: boolean;
   /** The page on screen. The list while the sheet is closed. */
   page: AisPage;
+  /** The pages behind it and itself, from the one that lies on the list. Empty at the list. */
+  pages: readonly AisPage[];
   /** Opens the sheet at the list. */
   show: () => void;
   /** Goes to the page of one AI, from inside and from outside. Then the list lies behind it. */
@@ -53,6 +55,7 @@ export function useAisSheet(): AisSheetState {
       ...acts,
       open: pages.length > 0,
       page: pages.at(-1) ?? LIST,
+      pages: pages.slice(1),
       panels: Object.fromEntries([
         // Always there, so that the sheet has its place among the others.
         ['ais', { open: pages.length > 0, close: acts.close }],

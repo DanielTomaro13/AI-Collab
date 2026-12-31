@@ -21,6 +21,7 @@ import {
 import { hasNoPrice, hintFor, sayMissed, stageWords, whereItWas, type AnswerNotes } from '../lib/linked.js';
 import { visibleText } from '../lib/readable.js';
 import { AgentMark } from './AgentMark.js';
+import { AiDoor } from './ais/AiDoor.js';
 import { SourceList, UsedList } from './AnswerExtras.js';
 import { CopyIcon, ExpandIcon, RetryIcon, StarIcon, StopIcon } from './Icons.js';
 import { MarkdownView, type FullscreenContent } from './MarkdownView.js';
@@ -107,14 +108,16 @@ export function MessageCard({
     <article className={cardClasses} data-message-id={message.id}>
       <header className="message-card-header">
         <div className="message-card-identity">
-          {message.agentId && <AgentMark agentId={message.agentId} size={24} />}
-          <span className="agent-name-tag">
-            {title ??
-              (isSynthesis
-                ? 'Final answer'
-                : meta?.name ?? 'Assistant')}
-            {role && message.kind === 'reply' && !title && !isSynthesis && ` as ${role}`}
-          </span>
+          <AiDoor agent={message.agentId}>
+            {message.agentId && <AgentMark agentId={message.agentId} size={24} />}
+            <span className="agent-name-tag">
+              {title ??
+                (isSynthesis
+                  ? 'Final answer'
+                  : meta?.name ?? 'Assistant')}
+              {role && message.kind === 'reply' && !title && !isSynthesis && ` as ${role}`}
+            </span>
+          </AiDoor>
           {(roleOverride || message.stepRoleLabel) && (
             <span className="role-pill">{roleOverride || message.stepRoleLabel}</span>
           )}

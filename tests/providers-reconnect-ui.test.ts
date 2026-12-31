@@ -2,6 +2,7 @@
 import { JSDOM } from 'jsdom';
 import { act, createElement, type ReactElement } from 'react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { EMPTY_MEMORY } from '../src/shared/memory.js';
 import type { CircuitState, ProviderHealth, ProviderId } from '../src/shared/types.js';
 
 const LABEL = "I've logged in, try again";
@@ -61,31 +62,27 @@ describe('"I\'ve logged in, try again"', () => {
   const buttons = () =>
     [...container.querySelectorAll('button')].filter((b) => b.textContent === LABEL);
 
-  it('appears in Settings only for a provider whose login expired, with the command to run', async () => {
-    const { SettingsSheet } = await import('../src/web/components/SettingsSheet.js');
-    vi.stubGlobal('fetch', async () => new Response('{}', { status: 200 }));
-    const onReconnectProvider = vi.fn(async () => {});
-    await show(
-      createElement(SettingsSheet, {
-        open: true,
-        initialTab: 'general',
-        activeThreadId: null,
-        providers: [health('claude', 'open_auth'), health('grok'), health('antigravity', 'open_quota')],
-        themePref: 'system',
-        onChangeTheme: () => {},
-        onRefreshHealth: async () => true,
-        onReconnectProvider,
-        onSignOut: async () => {},
-        onClose: () => {},
-        onToast: () => {},
-      }),
-    );
+  it('appears on the page of an AI only when its login expired, with the command to run', async () => {
+    const { AiState } = await import('../src/web/components/ais/AiState.js');
+    const onReconnect = vi.fn(async () => {});
+    const providers = [health('claude', 'open_auth'), health('grok'), health('antigravity', 'open_quota')];
+    const page = (agent: ProviderId) =>
+      createElement(AiState, {
+        agent, providers, work: null, onReconnect, onCheckAgain: async () => true, onSwitchLinked: async () => {},
+        onOpenThread: () => {}, onToast: () => {},
+      });
+    await show(page('claude'));
     expect(buttons()).toHaveLength(1);
     expect(container.textContent).toContain('claude auth login');
     expect(container.textContent).not.toContain('grok:login');
 
     await act(async () => buttons()[0]!.click());
-    expect(onReconnectProvider).toHaveBeenCalledExactlyOnceWith('claude');
+    expect(onReconnect).toHaveBeenCalledExactlyOnceWith('claude');
+
+    for (const other of ['grok', 'antigravity'] as const) {
+      await act(async () => root!.render(page(other)));
+      expect(buttons()).toHaveLength(0);
+    }
   });
 
   it('is reachable from the composer while Send is disabled', async () => {
@@ -130,6 +127,7 @@ describe('"I\'ve logged in, try again"', () => {
         health('antigravity', 'open_quota'),
       ],
       'POST /api/providers/claude/reset': { ok: true, health: health('claude') },
+      'GET /api/memory': EMPTY_MEMORY,
     };
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       const call = `${init?.method ?? 'GET'} ${url}`;
@@ -141,10 +139,10 @@ describe('"I\'ve logged in, try again"', () => {
     });
     const { App } = await import('../src/web/App.js');
     await show(createElement(App));
-    // Settings and the composer both offer it.
+    // The page of the AI offers it as well, once it is open.
     await vi.waitFor(async () => {
       await act(async () => {});
-      expect(buttons()).toHaveLength(2);
+      expect(buttons()).toHaveLength(1);
     });
 
     await act(async () => buttons()[0]!.click());

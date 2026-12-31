@@ -241,7 +241,7 @@ test.describe('handing work over', () => {
       const sheet = await openWork(page);
       // Nothing is written yet, so there is nothing to ask.
       await sheet.getByRole('button', { name: 'Give to another agent: “Budget”' }).click();
-      await sheet.getByRole('button', { name: /^Antigravity/ }).click();
+      await sheet.locator('.work-helper', { hasText: 'Antigravity' }).click();
       await expect(page.getByText(words)).toBeVisible();
       await expect(sheet.getByRole('button', { name: 'Give to another agent: “Budget”' })).toBeVisible();
     });
@@ -449,7 +449,8 @@ test.describe('the work screen', () => {
     });
     const sheet = await openWork(page);
     await expect(sheet.getByText('Guides Auto and team plans. Agents you pick yourself always take part.')).toBeVisible();
-    await expect(sheet.getByRole('progressbar', { name: 'Claude, Week' })).toHaveAttribute('value', '91');
+    // How full each one is stands on its own page, which is one tap away.
+    await expect(sheet.getByRole('progressbar', { name: 'Claude, Week' })).toHaveCount(0);
     const grok = sheet.getByRole('radiogroup', { name: 'How much work Grok gets' });
     await expect(grok.getByRole('radio', { name: 'Normal' })).toBeChecked();
     await grok.getByRole('radio', { name: 'More' }).click();

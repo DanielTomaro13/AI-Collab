@@ -313,7 +313,7 @@ export function TeamEditor({
 
         <SwitchRow
           title="Web search"
-          hint="What each agent may use at most is set in Settings."
+          hint="What each agent may use at most is set under Your AIs."
           icon={<GlobeIcon size={20} />}
           checked={setup.webAccess}
           onChange={(webAccess) => change({ webAccess })}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { SearchHit } from '../../shared/search.js';
 import type {
   ProfileRecord,
@@ -14,6 +14,8 @@ import {
   listAvailableAgents,
 } from '../lib/format.js';
 import { pickerWords } from '../lib/linked.js';
+import { MemoryHere } from '../lib/ais-context.js';
+import { WaitingCount } from './ais/WaitingCount.js';
 import { TabStrip } from './Choices.js';
 import { SearchField, SearchResults } from './ConversationSearch.js';
 import { useArchivedThreads } from '../lib/archived.js';
@@ -87,6 +89,7 @@ export function ThreadDrawer({
   onOpenAis,
   onOpenLibrary,
 }: ThreadDrawerProps) {
+  const waiting = useContext(MemoryHere).view.waiting.length;
   const [filter, setFilter] = useState<'all' | 'active' | 'archived'>('all');
   const [query, setQuery] = useState('');
   const searching = online && query.trim() !== '';
@@ -457,6 +460,7 @@ export function ThreadDrawer({
             }}
           >
             Your AIs
+            <WaitingCount count={waiting} />
           </button>
 
           {showA2hs && (

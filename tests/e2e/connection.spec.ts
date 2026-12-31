@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import path from 'node:path';
+import { openAis } from './ais.js';
 import { emit, fakeMessage, fakeRun, openFake, teamConversation } from './fakes.js';
 import { onlyHere, openList, titleIn } from './list.js';
 import { expectSavedOnDevice } from './saved.js';
@@ -325,16 +326,22 @@ test.describe('Without the Mac', () => {
     await expect(composer(page)).toHaveValue('');
   });
 
-  test('settings do not call a list empty that could not be loaded', async ({ page }) => {
+  test('neither settings nor Your AIs take a failed look for an empty one', async ({ page }) => {
     await page.goto(proxy.url);
     await expect(composer(page)).toBeVisible();
     const sheet = page.locator('dialog[aria-labelledby="settings-sheet-title"]');
     const failed = sheet.getByText('Could not get this list from your Mac.');
+    const ais = await openAis(page);
+    await expect(ais.getByRole('button', { name: /^Claude\. Ready/ })).toBeVisible();
     proxy.instead = api('drop');
-    await page.getByRole('button', { name: 'Settings' }).click();
-    await sheet.getByRole('button', { name: 'Check again' }).click();
+    await ais.getByRole('button', { name: 'Check again' }).click();
     await expect(page.getByText('Could not reach your Mac, so nothing was checked.')).toBeVisible();
     await expect(page.getByText('Checked again')).toHaveCount(0);
+    // From then on nothing is said about them that may not be true any more.
+    await expect(ais.getByText('Your Mac cannot be reached. This is shown again when it is back.')).toBeVisible();
+    await expect(ais.getByRole('button', { name: 'Claude', exact: true })).toBeVisible();
+    await ais.getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: 'Settings' }).click();
     await sheet.getByRole('tab', { name: 'Phone & Devices' }).click();
     await expect(failed).toBeVisible();
     await expect(sheet.getByText('Connected devices', { exact: true })).toBeVisible();
@@ -349,8 +356,9 @@ test.describe('Without the Mac', () => {
     await expect(sheet.getByText('There are no keys yet.')).toBeVisible();
     await sheet.getByRole('tab', { name: 'Phone & Devices' }).click();
     await expect(sheet.getByText('Connected devices (0)')).toBeVisible();
-    await sheet.getByRole('tab', { name: 'General' }).click();
-    await sheet.getByRole('button', { name: 'Check again' }).click();
+    await sheet.getByRole('button', { name: 'Close settings' }).click();
+    await openAis(page);
+    await ais.getByRole('button', { name: 'Check again' }).click();
     await expect(page.getByText('Checked again')).toBeVisible();
   });
 

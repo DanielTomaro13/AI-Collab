@@ -7,6 +7,7 @@ import { CONNECT_COMMAND, describeNews, describeState, describeTools } from '../
 import { isUsable, type ConnectionsState } from '../../lib/use-connections.js';
 import { faceWords } from '../../lib/yes.js';
 import { AgentMark } from '../AgentMark.js';
+import { AiDoor } from '../ais/AiDoor.js';
 import { ConfirmButton } from '../ConfirmButton.js';
 import { CheckIcon, ChevronIcon, PlugIcon } from '../Icons.js';
 import { SecondTap } from '../SecondTap.js';
@@ -125,8 +126,10 @@ function Connection({ connection, tasksPause, isOpen, onToggle, onLower }: Conne
           <ul className="plain-list">
             {agents.map((agent) => (
               <li key={agent} className="connection-row">
-                <AgentMark agentId={agent} size={24} />
-                <span className="option-card-title">{agentName(agent)}</span>
+                <AiDoor agent={agent}>
+                  <AgentMark agentId={agent} size={24} />
+                  <span className="option-card-title">{agentName(agent)}</span>
+                </AiDoor>
                 <ConfirmButton
                   className="btn-ghost"
                   label="Take away"
