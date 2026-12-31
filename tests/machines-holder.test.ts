@@ -489,6 +489,20 @@ describe('what the owner does', { timeout: 60_000 }, () => {
       expect(await at.areOn()).toEqual([]);
     }
   });
+
+  it('does not go on in one that is awake when all of them were switched off during that look', async () => {
+    let look: () => Promise<string | null> = async () => null;
+    const at = held({ mayWake: () => look() });
+    const thread = at.thread('A');
+    const first = await at.take(thread);
+    await first.wake();
+    await first.release();
+    look = async () => (lowerSetup(at.db, { isOn: false }), null);
+    const second = await at.take(thread);
+    expect(await whyOf(second.wake())).toBe('taken');
+    expect(await at.areOn()).toEqual([]);
+    await second.release();
+  });
 });
 
 it('gives a disk only what there is room for', () => {

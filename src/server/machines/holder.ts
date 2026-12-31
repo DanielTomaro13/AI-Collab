@@ -375,7 +375,7 @@ export class Holder {
     });
     try {
       const words = await Promise.race([this.deps.mayWake?.(), givenUp]);
-      return !words && this.isClosedOff();
+      return !words && this.isClosedOff() && this.deps.setup()?.isOn === true;
     } catch {
       return false;
     } finally {
