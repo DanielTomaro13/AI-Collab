@@ -10,6 +10,7 @@ import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { refusal } from '../library/refuse.js';
 import { assertLinked } from '../linked/check.js';
 import { isFree } from '../linked/money.js';
+import { isWithMachine } from '../machines/apart.js';
 import { worksAlone } from '../workflows/linked-steps.js';
 import { linkedIn, whereOf, type Hold, type StartGate } from './gate.js';
 import type { ScheduleDeps } from './index.js';
@@ -363,9 +364,12 @@ export class OwnerActs {
     if (on && others >= SCHEDULE_LIMITS.on) throw refusal('too_many_tasks', 422);
   }
 
-  private hasConversation({ threadId }: StoredTask): boolean {
-    const thread = threadId ? this.deps.repo.getThread(threadId) : undefined;
-    return thread !== undefined && !thread.archived;
+  private hasConversation({ threadId, task }: StoredTask): boolean {
+    const { repo } = this.deps;
+    const thread = threadId ? repo.getThread(threadId) : undefined;
+    if (!thread || thread.archived) return false;
+    // Folders and connections never go together with a workspace.
+    return !(task.projectId || task.connections) || !isWithMachine(repo.db, thread);
   }
 
   /** The conversation the results come to. One that was put away is not taken again. */

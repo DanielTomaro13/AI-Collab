@@ -154,6 +154,13 @@ describe('the memory that the engine asks', () => {
     expect(knownGoesAlong({ useUserProfile: true, profileId: 'p' })).toEqual({ owner: true, project: true });
     expect(knownGoesAlong({ useUserProfile: false, profileId: null })).toEqual({ owner: false, project: false });
   });
+
+  it('lets nothing of it into a conversation with a workspace, until the owner does', () => {
+    const along = (machine: { isOn: boolean; knowsYou: boolean }) => knownGoesAlong({ useUserProfile: true, profileId: 'p', machine });
+    expect(along({ isOn: true, knowsYou: false })).toEqual({ owner: false, project: false });
+    expect(along({ isOn: true, knowsYou: true })).toEqual({ owner: true, project: true });
+    expect(along({ isOn: false, knowsYou: false })).toEqual({ owner: true, project: true });
+  });
 });
 
 it('asks for one whole sentence of the user, in a block of its own', () => {

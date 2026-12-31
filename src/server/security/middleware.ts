@@ -46,6 +46,9 @@ export function applySecurityHeaders(c: Context): void {
   }
 }
 
+/** For a file that an AI made: whatever it is, it runs nothing and loads nothing in the name of the app. */
+export const FILE_POLICY = "default-src 'none'; sandbox";
+
 /**
  * Security headers middleware applied globally to every response.
  */
@@ -53,7 +56,9 @@ export function securityHeadersMiddleware(): MiddlewareHandler {
   return async (c, next) => {
     applySecurityHeaders(c);
     await next();
+    const isFile = c.res.headers.get('content-security-policy') === FILE_POLICY;
     applySecurityHeaders(c);
+    if (isFile) c.header('Content-Security-Policy', FILE_POLICY);
   };
 }
 
@@ -229,6 +234,11 @@ function isBearerOrCliExemptPath(reqPath: string): boolean {
   );
 }
 
+/** The one route that takes a file as it is. */
+const FILE_UPLOAD_ROUTE_RE = /^\/api\/threads\/[^/]+\/machine\/files$/;
+/** No form and no beacon of another site can send this type without asking first, like JSON. */
+export const FILE_UPLOAD_TYPE = 'application/octet-stream';
+
 /**
  * CSRF, `Sec-Fetch-Site`, `Origin`, and JSON `Content-Type` middleware for mutating `/api/*` routes.
  * Exempts bearer-authenticated `/api/shortcuts/*` and `/api/cli/*` paths from browser CSRF checks
@@ -324,7 +334,8 @@ export function csrfAndOriginMiddleware(
       }
     } else {
       // POST / PATCH / PUT require application/json to neutralize form/sendBeacon CSRF
-      if (!isJsonContentType) {
+      const isUpload = method === 'POST' && contentType === FILE_UPLOAD_TYPE && FILE_UPLOAD_ROUTE_RE.test(reqPath);
+      if (!isJsonContentType && !isUpload) {
         return rejectCsrf('missing_or_non_json_content_type', 415);
       }
     }
@@ -341,6 +352,7 @@ const ATTACHMENT_UPLOAD_ROUTE_RE = /^\/api\/threads\/[^/]+\/(?:runs|waiting|work
  * - 256 KB default for all standard API endpoints
  * - 8 MB strictly where a message goes along with its pictures and files: sent, left for later or given to
  *   a workflow (`POST /api/threads/:id/runs`, `.../waiting`, `.../workflows`)
+ * - not for one file for a workspace (`.../machine/files`), which its route writes down piece by piece and counts itself
  */
 export function apiBodyLimitMiddleware(): MiddlewareHandler {
   const onBodyLimitError = (c: Context) => {
@@ -365,6 +377,7 @@ export function apiBodyLimitMiddleware(): MiddlewareHandler {
   });
 
   return async (c, next) => {
+    if (c.req.method.toUpperCase() === 'POST' && FILE_UPLOAD_ROUTE_RE.test(c.req.path)) return next();
     if (c.req.method.toUpperCase() === 'POST' && ATTACHMENT_UPLOAD_ROUTE_RE.test(c.req.path)) {
       return attachmentLimit(c, next);
     }
