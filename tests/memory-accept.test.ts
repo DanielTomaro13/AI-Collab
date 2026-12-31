@@ -56,6 +56,10 @@ describe('a sentence that an AI points at', () => {
       ['Use long tables.', 'What I never want to see:\nUse long tables.'],
       ['Use emojis.', 'What I never want to see:\nUse long tables.\nUse emojis.'],
       ['Use emojis.', 'What I never want to see:\n\nUse long tables.\n\nUse emojis.'],
+      // Many people write everything in small letters.
+      ['use emojis.', 'what i never want to see:\nuse long tables.\nuse emojis.'],
+      ['Use emojis.', '## What I hate\nuse long tables.\nUse emojis.'],
+      ['use long tables', 'What I never want to see:\n\nYou know them.\n\n- use long tables\n- use emojis'],
       ['Use long tables', '**What I never want:**\nUse long tables'],
       ['Use long tables.', '## What I hate\nUse long tables.'],
       ['use long tables', 'Things I hate.\n- use long tables\n- use emojis'],

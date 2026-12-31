@@ -173,6 +173,8 @@ export function addressedTo(
     namesOf(id)
       .map(comparable)
       .filter((name) => name !== '' && sentence.startsWith(name) && !/^[\p{L}\p{N}]/u.test(sentence.slice(name.length)))
+      // "qwen-2" also begins with "Qwen".
+      .sort((a, b) => b.length - a.length)
       .map((name) => sentence.slice(name.length))[0];
 
   const sentence = comparable(text);

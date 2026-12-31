@@ -801,7 +801,7 @@ export const api = {
 
   async updateProfile(
     profileId: string,
-    patch: { name?: string; contentMd?: string }
+    patch: { name?: string; contentMd?: string; basedOn?: number }
   ): Promise<ProfileRecord> {
     const res = await apiFetch<{ profile: ProfileRecord } | ProfileRecord>(
       `/api/profiles/${encodeURIComponent(profileId)}`,

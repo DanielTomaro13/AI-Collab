@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProfileRecord } from '../../shared/types.js';
-import { api } from '../lib/api.js';
+import { ApiClientError, api } from '../lib/api.js';
 import { useSheet } from '../lib/hooks.js';
 import { SwitchRow } from './Choices.js';
 import { MAC_IS_AWAY } from './ais/AiPage.js';
@@ -61,6 +61,9 @@ export function ProfileSheet({
   useEffect(() => {
     const now = editing && known?.find((one) => one.id === editing.id);
     if (now && now.updatedAt !== editing.updatedAt && !isChanged(editing)) startEdit(now);
+    // The form for the first notes about the owner stands open, and there are some by now.
+    const aboutYou = startWith === 'user_default' && kind === 'user_default' && known?.find(isAboutYou);
+    if (open && aboutYou && !editing && name === '' && contentMd === '') startEdit(aboutYou);
   }, [known]);
 
   const maxChars = kind === 'user_default' ? 2000 : 4000;
@@ -86,10 +89,11 @@ export function ProfileSheet({
     if (!name.trim() || !contentMd.trim()) return;
     setSaving(true);
     try {
-      if (editingId) {
-        await api.updateProfile(editingId, {
+      if (editing) {
+        await api.updateProfile(editing.id, {
           name: name.trim(),
           contentMd: contentMd.slice(0, maxChars),
+          basedOn: editing.updatedAt,
         });
         onToast('Saved');
       } else {
@@ -104,6 +108,11 @@ export function ProfileSheet({
       await onProfilesChanged();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not save that. Try again.');
+      if (editing && err instanceof ApiClientError && err.status === 409) {
+        // The words stay as they were typed here, and the owner says which ones count.
+        const now = (await api.listProfiles().catch(() => [])).find(({ id }) => id === editing.id);
+        if (now) setEditing(now);
+      }
     } finally {
       setSaving(false);
     }
