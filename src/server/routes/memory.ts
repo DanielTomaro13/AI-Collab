@@ -9,12 +9,14 @@ import {
   SaveLineSchema,
   SuggestsSchema,
   tidyLine,
-  type GoesAlong,
 } from '../../shared/memory.js';
 import { ProviderIdSchema } from '../../shared/types.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { assertLinked } from '../linked/check.js';
+import { withoutUnseen } from '../memory/accept.js';
 import { formatMemory } from '../memory/file.js';
+import { createMemory } from '../memory/memory.js';
+import { whatGoesAlong } from '../memory/shown.js';
 import type { AppEnv, PartDeps } from './parts.js';
 
 const GoesAlongQuerySchema = z.object({ agent: ProviderIdSchema, threadId: z.string().min(1).max(128).optional() });
@@ -42,10 +44,12 @@ export function registerMemoryRoutes(
   { config, repo, adapters, memory, publish }: PartDeps,
 ): void {
   /** Too long is said by the store. What stands in for a secret can be longer than the secret was. */
-  const guard = (text: string): string =>
-    tidyLine(text).length > MEMORY_LIMITS.line
+  const guard = (typed: string): string => {
+    const text = withoutUnseen(typed);
+    return tidyLine(text).length > MEMORY_LIMITS.line
       ? text
       : applySecretGuardToStoredText(text, config.secretGuardMode).text.slice(0, MEMORY_LIMITS.line);
+  };
 
   app.get('/api/memory', authed, (c) => c.json(memory.view()));
 
@@ -90,12 +94,15 @@ export function registerMemoryRoutes(
     return c.json(memory.view());
   });
 
+  /** The texts that one AI gets with the next question, in this conversation or in a new one. */
   app.get('/api/memory/goes-along', authed, (c) => {
-    const { threadId } = read(GoesAlongQuerySchema, c.req.query());
-    if (threadId && !repo.getThread(threadId)) {
+    const { agent, threadId } = read(GoesAlongQuerySchema, c.req.query());
+    assertLinked(adapters, [agent]);
+    const thread = threadId ? repo.getThread(threadId) : null;
+    if (thread === undefined) {
       throw new AppError({ code: ERROR_CODES.NOT_FOUND, message: 'This conversation is no longer there.', status: 404 });
     }
-    return c.json({ parts: [], leftOut: 0 } satisfies GoesAlong);
+    return c.json(whatGoesAlong({ repo, adapters, memory: createMemory(memory) }, { agent, thread }));
   });
 
   /** `?timeZone=Europe/Berlin` for the days. */
