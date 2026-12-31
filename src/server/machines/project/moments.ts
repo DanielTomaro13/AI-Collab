@@ -1,0 +1,56 @@
+import type { FileProblem } from '../../../shared/changes.js';
+import { shortList } from '../../changes/copy.js';
+import type { WorkspaceChanges } from '../../changes/types.js';
+import type { BaseFile, ProjectRow, ProjectRows } from './rows.js';
+import type { ProjectMark } from './types.js';
+
+/** What of the project belongs to a saved state of the workspace, and how it stands after going back to one. */
+
+/** Null only when nothing of a project was ever in the machine that is there now. */
+export function markOf(row: ProjectRow | null, machineMadeAt: number | null): ProjectMark | null {
+  if (!row || machineMadeAt === null || row.madeAt !== machineMadeAt) return null;
+  const isIn = row.state === 'in';
+  return {
+    project: row.project, name: row.name, path: row.path, nr: isIn ? row.nr : null, inside: isIn ? row.inside : null,
+    putAt: isIn ? (row.put?.at ?? null) : null, unseen: isIn ? row.unseen : [], leaves: row.leaves,
+  };
+}
+
+const outOf = (base: ReadonlyMap<string, BaseFile>): FileProblem[] => [...base.values()].flatMap(({ path, why }) => (why === null ? [] : [{ path, why }]));
+export const once = (names: readonly (string | null)[]): string[] => [...new Set(names.filter((name) => name !== null))];
+
+/**
+ * The workspace is as it was at the time of the mark. The base of then counts again, under a new number, when the project is still
+ * chosen and is the same. Otherwise its folder of then has to go, and the project goes in anew if the yes still counts.
+ */
+export function goBackTo(
+  { rows, changes }: { rows: ProjectRows; changes: Pick<WorkspaceChanges, 'areInside'> }, threadId: string, mark: ProjectMark | null, madeAt: number,
+): void {
+  rows.transaction(() => {
+    const row = rows.get(threadId);
+    // Whatever waits on the card stays there, but nobody knows whether it is in the workspace until somebody has looked.
+    changes.areInside(threadId, []);
+    if (!row) {
+      if (!mark) return;
+      // It has to be known that something of a project is in there, because not everybody may work with that.
+      rows.begin(threadId, { id: mark.project, path: mark.path, name: mark.name });
+      rows.set(threadId, { madeAt, leaves: once([...mark.leaves, mark.inside]) });
+      return;
+    }
+    const then = mark?.nr == null || row.yesAt === null || row.project !== mark.project || row.path !== mark.path ? null : rows.base(threadId, mark.nr);
+    if (mark && then && then.size > 0) {
+      rows.startBase(threadId, then.values());
+      rows.doubtVersions(threadId);
+      const { files, bytes } = rows.countBase(threadId);
+      rows.set(threadId, {
+        state: 'in', inside: mark.inside, madeAt, unseen: mark.unseen, leaves: mark.leaves, look: null, part: null, wish: null,
+        put: row.put && { ...row.put, at: mark.putAt ?? row.put.at, files, bytes, leftOut: shortList(outOf(then)) },
+      });
+      return;
+    }
+    rows.set(threadId, {
+      state: row.yesAt === null ? 'out' : 'wanted', inside: null, madeAt: mark ? madeAt : null, unseen: [], look: null, part: null, wish: null,
+      leaves: once([...(mark?.leaves ?? []), mark?.inside ?? null]),
+    });
+  });
+}
