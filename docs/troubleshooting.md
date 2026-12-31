@@ -670,9 +670,9 @@ Nothing starts while something can be reached from inside that should not be, or
 
 - **"A VPN is on. The workspace would be inside that network too."** Switch the VPN off and press **Check again**. Or press **Go on anyway**, if whatever is in that network may be reached from the workspace. That counts for this one VPN, and you can take it back on the same page.
 - **"Your router answers on your internet address."** Many routers show their settings page there. Switch that off in the router, or make sure that it has a good password, and then press **Go on anyway**.
-- **"It can reach your home network, so it stays closed."**, or the same with your Mac or your Tailscale devices. This should never happen, and there is no way to pass it over. Please [tell us](https://github.com/DanielTomaro13/AI-Collab/security).
+- **"The workspace can reach your home network, so it stays closed."**, or the same with your Mac or your Tailscale devices. This should never happen, and there is no way to pass it over. Please [tell us](https://github.com/DanielTomaro13/AI-Collab/security).
 - **"Your Mac does not reach the internet directly, so nothing was proven."** The Mac is offline, or only a proxy leads out. Workspaces do not work behind a proxy.
-- **"It finds no name server, so it does not reach the internet."** Some networks of companies, schools and hotels close this. Try another network.
+- **"The workspace finds no name server, so it does not reach the internet."** Some networks of companies, schools and hotels close this. Try another network.
 - **"This workspace was made with older rules, so it stays closed."** It is from before an update. **Start fresh** makes a new one. What is in the old one cannot be opened any more. Everything under **Made for you** is on your Mac and stays, and the files that you added go into the new one again.
 - **It may not be used any more:** a hole was found in the program that runs the workspaces. The newest AI-Collab brings a better one: [update](../README.md#update).
 
@@ -696,8 +696,9 @@ The app says why, below your question.
 The files in it are still there, and **Go on** continues with them.
 
 - **"Stopped after 60 minutes."** One answer may not take longer. **Go on** gives it another hour.
-- **"Your Mac is nearly full."** It needs 5 GB of free space. Deleting files inside a workspace does not give your Mac the space back; **Start fresh** or deleting one does.
-- **"Your workspaces take up all of the 40 GB they may."** Delete one under **Your AIs → Workspaces**. Those that you have not used for a month say so.
+- **"Your Mac is nearly full."** or **"Your Mac has … GB left."** It needs 5 GB of free space. Deleting files inside a workspace does not give your Mac the space back; **Start fresh** or deleting one does.
+- **"Your workspaces take up all of the 40 GB they may."**, or nearly all of them. Delete one under **Your AIs → Workspaces**. Those that you have not used for a month say so.
+- **"The workspace does not start."** Tap **Retry**. If it happens again, restart your Mac. If that does not help, run `npm run workspaces` on your Mac, open **A workspace does not start**, and press **Prepare it again**. What is in your workspaces stays.
 - **"The workspace does not answer."** Tap **Restart it**. If it happens again, **Start fresh** on its page.
 - **The Mac slept.** Then everything waits, the workspace too, and goes on when it wakes. If AI-Collab itself was started again meanwhile, the answer says that it was stopped: tap **Retry**.
 
