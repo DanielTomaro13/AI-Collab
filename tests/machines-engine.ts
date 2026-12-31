@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { MachineStore } from '../src/server/machines/store.js';
 import type { MachineNews, MachineStep, MadeFile } from '../src/shared/machines.js';
-import type { AttachmentRecord, ProviderId, ThreadRecord } from '../src/shared/types.js';
+import type { AttachmentRecord, ThreadRecord } from '../src/shared/types.js';
 import { bootEngine } from './engine-harness.js';
 
-/** The real server with mock agents, and with pretend workspaces that are set up. */
+/** The real server with mock agents or those in `agents`, and with pretend workspaces that are set up. */
 
 /** In a question it makes a stand-in run this command. */
 export const run = (command: string, why = 'Trying it out', wait?: number): string =>
@@ -13,7 +13,7 @@ export const run = (command: string, why = 'Trying it out', wait?: number): stri
 
 export type MachineEngine = Awaited<ReturnType<typeof bootMachines>>;
 
-export async function bootMachines({ env, ...opts }: Parameters<typeof bootEngine>[0] & { agents?: never; allowed?: ProviderId[] } = {}) {
+export async function bootMachines({ env, ...opts }: Parameters<typeof bootEngine>[0] = {}) {
   const t = await bootEngine({ ...opts, env: { ...env, AI_COLLAB_PRETEND_WORKSPACES: 'true' } });
   const { repo, config } = t.server;
   const store = new MachineStore(repo.db);

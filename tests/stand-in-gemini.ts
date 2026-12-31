@@ -31,12 +31,16 @@ interface GeminiRequest {
 /** What the "model" does when it sees the owner's prompt: call one tool, or just answer, with these words. */
 export type Script = (tools: DeclaredTool[], told: string) => { name: string; args: unknown } | string | null;
 
+/** The next call, each time that something came back, or null. `results`: everything that has come so far. */
+export type NextCall = (results: string[], tools: DeclaredTool[]) => { name: string; args: unknown } | null;
+
 /**
  * Speaks enough of the Gemini protocol to play the model for a real `agy`, on this computer only.
- * It asks for one tool call and keeps what the program sent back.
+ * It asks for one tool call, or for one after the other, and keeps what the program sent back.
  */
 export async function startStandInGemini(marker: string) {
   let script: Script = () => null;
+  let goesOn: NextCall | null = null;
   let says = (_told: string, _results: string[]): string => 'Finished.';
   let tools: DeclaredTool[] = [];
   let results: string[] = [];
@@ -54,8 +58,12 @@ export async function startStandInGemini(marker: string) {
         return { name: String(tool.name), parameters: (tool.parameters ?? tool.parametersJsonSchema ?? {}) as Schema };
       });
     }
+    if (responses.length > 0) results = responses.map((part) => JSON.stringify(part.functionResponse?.response ?? null));
+    if (goesOn) {
+      const next = goesOn(responses.length > 0 ? results : [], tools);
+      return [next ? { functionCall: { name: next.name, args: next.args } } : { text: says(told, results) }];
+    }
     if (responses.length > 0) {
-      results = responses.map((part) => JSON.stringify(part.functionResponse?.response ?? null));
       return [{ text: says(told, results) }];
     }
     const call = script(tools, told);
@@ -90,7 +98,14 @@ export async function startStandInGemini(marker: string) {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     paths,
     play(next: Script, answer: typeof says = () => 'Finished.') {
+      goesOn = null;
       script = next;
+      says = answer;
+      results = [];
+    },
+    /** One call after the other. The answer comes when there is none any more. */
+    playOn(next: NextCall, answer: typeof says = () => 'Finished.') {
+      goesOn = next;
       says = answer;
       results = [];
     },

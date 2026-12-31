@@ -191,6 +191,17 @@ An agent's program never reaches a service itself. For each turn with connection
 - **The paid API** gets no gateway. A turn that has already sent something to a service is never begun anew over the paid API, because the second try would not know of it (`mayBeginAnew` in `registry.ts`).
 - **Tested** in `tests/adapters-gateway.test.ts` with the command lines, and in `tests/real-gateway.test.ts` with the real programs against stand-ins for their models: each one sees exactly these tools, waits long enough for a call, and everything else stays closed. The mock calls the tools that a message names (`mock-tools.ts`).
 
+### A workspace (`AdapterTurnRequest.access.machine`)
+
+In a conversation with a workspace the same gateway offers five other tools in place of those of connections: `workspace_run`, `workspace_job`, `workspace_read`, `workspace_write` and `workspace_change` (`src/server/machines/tools.ts`). A turn has either these or connections, never both. The program itself still runs on this computer inside the same limits: it opens no file and starts no command here. Each call goes to the workspace through the app (`turn.ts`).
+
+- **From which version on** (`MACHINE_SINCE` in `turn-gateway.ts`). An older program answers without the workspace, and the answer says so.
+- **The sizes** are those of the program (`bytesInOneAnswer` in `connections/results.ts`), because what is longer a program cuts or hides from its model. A command gives its beginning and its end, a file comes in parts of whole lines.
+- **The clocks:** a call counts as waiting, so the limit on the whole answer covers only the time in which the program thinks. The time in the workspace has a limit of its own, 60 minutes, and one call waits 4 minutes at most.
+- **What the agent is told** is a paragraph in `machines/texts.ts` with a hash of its own (`MACHINE_PROMPT_HASH`), and after it, as marked data, what is in the workspace (`machines/state.ts`). ChatGPT also gets a third instruction text, because the others say that it cannot run commands (`WORKSPACE_INSTRUCTIONS` in `codex.ts`).
+- **Files and pictures** of a message go into the workspace and not into the question, so `attachments` stays empty. The paid API gets no workspace and never steps in for a program that has one.
+- **Tested** in `tests/machines-*.test.ts`, and in `tests/real-machine.test.ts` with the real programs in a pretend workspace: these five tools and no others, a long output, 200 calls in one answer, a wait of 4 minutes, and a stop in the middle. The mock works there with made-up answers (`mock-workspace.ts`).
+
 ### Why Claude Uses `stream-json` and NEVER `--bare` in Subscription Mode
 - **`--output-format stream-json --verbose --include-partial-messages`** emits true token-by-token `stream_event` deltas (both `text_delta` and `thinking_delta`), token usage, and structured `rate_limit_event` frames over NDJSON.
 - **Why `--bare` is intentionally NOT passed in OAuth/subscription mode:** In Claude Code CLI, `--bare` bypasses macOS Keychain / OAuth login loading and strictly requires `ANTHROPIC_API_KEY`. Instead, AI-Collab achieves zero-tool, zero-persistence isolation safely with `--no-session-persistence --no-chrome --disable-slash-commands --strict-mcp-config --setting-sources "" --tools ""`, preserving personal subscription OAuth while preventing any local project/MCP/session writes.
