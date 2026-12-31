@@ -180,8 +180,9 @@ describe.runIf(DIR)('a real workspace on this computer', { timeout: 10 * MINUTE 
       await promisify(execFile)(process.execPath, ['-e', KNOCKER, '', JSON.stringify({ doors: doors('mac'), ms: 3_000 * SLOWER })]);
       expect(arrived('mac')).toEqual(doors('mac').map(() => true));
       await line.write('/work/knock.js', KNOCKER);
-      const { head } = await line.run('knock', `node knock.js '${JSON.stringify({ doors: doors('machine'), ms: 3_000 * SLOWER })}'`, { waitMs: 50_000 });
-      expect(JSON.parse(head)).toEqual([...closed.map(() => false), ...reachable.map(() => true)]);
+      let said = await line.run('knock', `node knock.js '${JSON.stringify({ doors: doors('machine'), ms: 3_000 * SLOWER })}'`, { waitMs: 50_000 });
+      while (said.state === 'running') said = await line.look('knock', { waitMs: 50_000 });
+      expect(JSON.parse(said.head)).toEqual([...closed.map(() => false), ...reachable.map(() => true)]);
       expect(arrived('machine')).toEqual([...closed.map(() => false), ...reachable.map(() => true)]);
     } finally {
       own.close();
