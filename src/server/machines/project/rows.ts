@@ -1,9 +1,10 @@
 import type { FileReason, NotCopied } from '../../../shared/changes.js';
 import type { ProjectLook } from '../../../shared/machines.js';
 import type { ProviderId } from '../../../shared/types.js';
+import { appliedOf } from '../../changes/store.js';
 import type { DbClient } from '../../db/client.js';
 import type { ProjectRecord } from '../../db/repo.js';
-import type { OnTheWay, UnseenAnswer } from './types.js';
+import type { OnTheWay, UnseenAnswer, VersionThere } from './types.js';
 
 /** What went in, and what did not. */
 export interface PutRecord {
@@ -88,7 +89,10 @@ export interface Version {
   fate: Fate;
   bytes: number;
   at: number | null;
-  /** Of all versions of a path the last one seen is the one that is there. 0: nobody knows whether it is. */
+  /**
+   * Of all versions of a path the last one seen is the one that is there. 0: nobody knows whether it is. -1: another one took its
+   * place, and nothing that was said about it counts any more, unless the workspace goes back to it.
+   */
   seenAt: number;
 }
 
@@ -254,8 +258,13 @@ export class ProjectRows {
     });
   }
 
-  /** Rows of other times go. What an undo on the card goes back to stays as well. */
-  keepOnly(threadId: string, nrs: readonly number[]): void {
+  /** Rows of other times go. What an undo on the card goes back to stays as well. `there`: what the workspace can go back to. */
+  keepOnly(threadId: string, nrs: readonly number[], there: readonly VersionThere[]): void {
+    this.db.run(
+      `DELETE FROM machine_project_versions WHERE thread_id = ? AND seen_at < 0
+         AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value ->> 'path' = machine_project_versions.path AND value ->> 'digest' = machine_project_versions.digest)`,
+      threadId, JSON.stringify(there),
+    );
     this.db.run(
       `DELETE FROM machine_project_files WHERE thread_id = ? AND to_nr IS NOT NULL
          AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value >= from_nr AND value < to_nr)
@@ -299,11 +308,19 @@ export class ProjectRows {
     this.db.run('UPDATE machine_project_versions SET fate = ? WHERE thread_id = ? AND path = ? AND digest = ?', fate, threadId, path, digest);
   }
 
-  /** All of them, the last one seen of each path at the end. */
+  /** All that still count, the last one seen of each path at the end. */
   versions(threadId: string): Version[] {
     return this.db.all<VersionRow>(
-      `SELECT path, digest, by_json AS "by", fate, bytes, at, seen_at AS seenAt FROM machine_project_versions WHERE thread_id = ? ORDER BY seen_at, path`, threadId,
+      `SELECT path, digest, by_json AS "by", fate, bytes, at, seen_at AS seenAt FROM machine_project_versions
+         WHERE thread_id = ? AND seen_at >= 0 ORDER BY seen_at, path`, threadId,
     ).map(toVersion);
+  }
+
+  /** The workspace went back, and these are in there again as they were then: with those who made them, and with what was decided about them. */
+  areThere(threadId: string, files: readonly VersionThere[], seenAt: number): void {
+    for (const { path, digest } of files) {
+      this.db.run('UPDATE machine_project_versions SET seen_at = ? WHERE thread_id = ? AND path = ? AND digest = ?', seenAt, threadId, path, digest);
+    }
   }
 
   /** The version of each path that was there at the last look, where it is another one than in the base. */
@@ -326,20 +343,26 @@ export class ProjectRows {
 
   /** What else was once seen of this path is not there any more. One that is or was on the card is still needed for an undo. */
   onlyVersion(threadId: string, path: string, digest: string): void {
-    this.db.run("DELETE FROM machine_project_versions WHERE thread_id = ? AND path = ? AND digest <> ? AND fate <> 'offered'", threadId, path, digest);
+    this.over(threadId, 'path = ? AND digest <> ?', path, digest);
+  }
+
+  /** They count again only when the workspace goes back to them. What was on its way from the Mac is no version of anybody. */
+  private over(threadId: string, which: string, ...values: string[]): void {
+    this.db.run(`DELETE FROM machine_project_versions WHERE thread_id = ? AND ${which} AND ${ON_THE_WAY}`, threadId, ...values);
+    this.db.run(`UPDATE machine_project_versions SET seen_at = -1 WHERE thread_id = ? AND ${which} AND fate <> 'offered'`, threadId, ...values);
   }
 
   /** The path is like the base. The version that is the base now stays the last one seen, so that an undo on the card finds it. */
   sawBase(threadId: string, path: string, digest: string, seenAt: number): void {
     this.onlyVersion(threadId, path, digest);
     this.db.run(
-      'UPDATE machine_project_versions SET seen_at = CASE WHEN digest = ? THEN ? ELSE 0 END WHERE thread_id = ? AND path = ?', digest, seenAt, threadId, path,
+      'UPDATE machine_project_versions SET seen_at = CASE WHEN digest = ? THEN ? ELSE MIN(seen_at, 0) END WHERE thread_id = ? AND path = ?', digest, seenAt, threadId, path,
     );
   }
 
   /** Nothing of what was found before is in the new copy. What is or was on the card is still needed for an undo. */
   startVersions(threadId: string): void {
-    this.db.run("DELETE FROM machine_project_versions WHERE thread_id = ? AND fate <> 'offered'", threadId);
+    this.over(threadId, 'TRUE');
     this.doubtVersions(threadId);
   }
 
@@ -349,27 +372,23 @@ export class ProjectRows {
 
   /** Something that cannot come back is there now, and none of these. */
   doubtVersion(threadId: string, path: string): void {
-    this.db.run("DELETE FROM machine_project_versions WHERE thread_id = ? AND path = ? AND fate <> 'offered'", threadId, path);
-    this.db.run('UPDATE machine_project_versions SET seen_at = 0 WHERE thread_id = ? AND path = ?', threadId, path);
+    this.over(threadId, 'path = ?', path);
+    this.db.run('UPDATE machine_project_versions SET seen_at = 0 WHERE thread_id = ? AND path = ? AND seen_at > 0', threadId, path);
   }
 
   /** Whether any of them is still there has to be looked at anew. */
   doubtVersions(threadId: string): void {
-    this.db.run('UPDATE machine_project_versions SET seen_at = 0 WHERE thread_id = ?', threadId);
+    this.db.run('UPDATE machine_project_versions SET seen_at = 0 WHERE thread_id = ? AND seen_at > 0', threadId);
   }
 
   /** What the owner did not want is offered once more, still under the names of those who made it. */
   offerAgain(threadId: string): void {
-    this.db.run("UPDATE machine_project_versions SET fate = 'offered' WHERE thread_id = ? AND fate = 'no'", threadId);
+    this.db.run("UPDATE machine_project_versions SET fate = 'offered' WHERE thread_id = ? AND fate = 'no' AND seen_at >= 0", threadId);
   }
 
   /** Whether the owner has once applied exactly this change of a file. */
   wasApplied(threadId: string, path: string, baseDigest: string, insideDigest: string): boolean {
-    return this.db.get(
-      `SELECT 1 FROM changed_files f JOIN change_sets s ON s.id = f.set_id
-         WHERE s.thread_id = ? AND s.status = 'applied' AND f.path = ? AND f.base_digest = ? AND f.inside_digest = ?`,
-      threadId, path, baseDigest, insideDigest,
-    ) !== undefined;
+    return appliedOf(this.db, threadId, path).some(({ base, inside }) => base === baseDigest && inside === insideDigest);
   }
 
   // On the way from the Mac
@@ -383,7 +402,7 @@ export class ProjectRows {
       for (const { path, digest, bytes } of files) {
         this.db.run(
           `INSERT INTO machine_project_versions (thread_id, path, digest, by_json, fate, bytes, at, seen_at) VALUES (?, ?, ?, '[]', 'held', ?, NULL, 0)
-             ON CONFLICT DO NOTHING`, threadId, path, digest, bytes,
+             ON CONFLICT DO UPDATE SET by_json = '[]', fate = 'held', at = NULL, seen_at = 0 WHERE seen_at < 0`, threadId, path, digest, bytes,
         );
       }
     });

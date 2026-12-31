@@ -146,6 +146,18 @@ type Inside = { path: string; baseDigest: string; insideDigest: string };
 /** Such as `swap.ts` gives to a file that was not there. */
 const NEW_FILE_MODE = 0o644;
 
+/** SHA-256 of a file with this text. Empty: there is no such file. */
+const digestOfText = (text: string | null): string => (text === null ? '' : crypto.createHash('sha256').update(text).digest('hex'));
+
+/** Which version of a file the owner has applied, and on top of which one. A change that was in no workspace is told by its texts. */
+export function appliedOf(db: DbClient, threadId: string, path: string): Array<{ base: string; inside: string }> {
+  return db.all<{ base: string | null; inside: string | null; before: string | null; after: string | null }>(
+    `SELECT f.base_digest AS base, f.inside_digest AS inside, f.before_text AS before, f.after_text AS after
+       FROM changed_files f JOIN change_sets s ON s.id = f.set_id
+       WHERE s.thread_id = ? AND s.status = 'applied' AND f.path = ? AND (f.inside_digest IS NOT NULL OR s.texts_removed_at IS NULL)`, threadId, path,
+  ).map(({ base, inside, before, after }) => ({ base: base ?? digestOfText(before), inside: inside ?? digestOfText(after) }));
+}
+
 /** page-2 comes before page-10. */
 const byName = new Intl.Collator('en', { numeric: true });
 
@@ -290,11 +302,19 @@ export class ChangeStore {
     }
   }
 
+  /** The workspace is as it was once, with these files. A change on the card is in there only when it is the same as one of them. */
+  wentBack(setId: string, files: readonly Inside[]): void {
+    this.setInside(setId, files.filter(({ path, insideDigest }) => {
+      const file = this.file(setId, path);
+      return file !== null && (file.insideDigest ?? digestOfText(file.after)) === insideDigest;
+    }));
+  }
+
   /** Whether the owner did not want this version of a file in the workspace. */
   isUnwanted(threadId: string, path: string, insideDigest: string): boolean {
     return (
       this.db.get(
-        "SELECT 1 FROM machine_project_versions WHERE thread_id = ? AND path = ? AND digest = ? AND fate = 'no'",
+        "SELECT 1 FROM machine_project_versions WHERE thread_id = ? AND path = ? AND digest = ? AND fate = 'no' AND seen_at >= 0",
         threadId, path, insideDigest,
       ) !== undefined
     );
@@ -303,8 +323,8 @@ export class ChangeStore {
   /**
    * What the owner decided about a set counts for the project in the workspace as well, and belongs into the same transaction.
    * What was applied is from now on the version that both sides have in common, and what was undone is so no more. A version that
-   * was put back or thrown away does not come again by itself. When something there is not as it was when the change was found,
-   * nothing is written: the next look compares anew.
+   * was put back or thrown away does not come again by itself, and neither does one that another one was applied instead of. When
+   * something there is not as it was when the change was found, the base stays: the next look compares anew.
    */
   settle(set: Pick<StoredSet, 'id' | 'threadId' | 'folderPath'>, how: 'applied' | 'undone' | 'thrown_away'): void {
     if (set.threadId === null) return;
@@ -316,7 +336,12 @@ export class ChangeStore {
     const nr = Number(project.nr) + 1;
     let isMoved = false;
     for (const { path, mode, baseDigest, insideDigest } of this.infos(set.id)) {
-      if (baseDigest === null || insideDigest === null) continue;
+      if (how === 'applied') this.othersAreOver(set.threadId, path);
+      if (baseDigest === null || insideDigest === null) {
+        // It is not in there now, but it is again when the owner undoes going back.
+        if (how !== 'applied') this.unwanted(set.threadId, path, digestOfText(this.file(set.id, path)!.after));
+        continue;
+      }
       if (this.baseOf(set.threadId, path) !== (how === 'undone' ? insideDigest : baseDigest)) continue;
       if (how !== 'thrown_away') {
         const digest = how === 'undone' ? baseDigest : insideDigest;
@@ -334,14 +359,27 @@ export class ChangeStore {
         }
         isMoved = true;
       }
-      if (how !== 'applied') {
-        this.db.run(
-          "UPDATE machine_project_versions SET fate = 'no' WHERE thread_id = ? AND path = ? AND digest = ?",
-          set.threadId, path, insideDigest,
-        );
-      }
+      if (how !== 'applied') this.unwanted(set.threadId, path, insideDigest);
     }
     if (isMoved) this.db.run('UPDATE machine_projects SET nr = ? WHERE thread_id = ?', nr, set.threadId);
+  }
+
+  private unwanted(threadId: string, path: string, digest: string): void {
+    this.db.run("UPDATE machine_project_versions SET fate = 'no' WHERE thread_id = ? AND path = ? AND digest = ?", threadId, path, digest);
+  }
+
+  /**
+   * What else was suggested for this file, and never applied, is older than what the owner took. It counts only when it is there
+   * now or when the workspace goes back to it. When an AI writes the same once more, that is something new.
+   */
+  private othersAreOver(threadId: string, path: string): void {
+    this.db.run(
+      `UPDATE machine_project_versions SET fate = 'no', seen_at = CASE WHEN seen_at > 0 AND seen_at =
+           (SELECT MAX(seen_at) FROM machine_project_versions v WHERE v.thread_id = machine_project_versions.thread_id AND v.path = machine_project_versions.path)
+         THEN seen_at ELSE -1 END
+         WHERE thread_id = ? AND path = ? AND fate = 'offered' AND digest NOT IN (SELECT value FROM json_each(?))`,
+      threadId, path, JSON.stringify(appliedOf(this.db, threadId, path).map(({ inside }) => inside)),
+    );
   }
 
   /** Which version is in the base now. Empty: there is no such file. Null: it stayed out. */

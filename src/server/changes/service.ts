@@ -245,6 +245,11 @@ export class FileChanges implements ChangeService, WorkspaceChanges {
     if (set) this.deps.repo.db.transaction(() => this.store.setInside(set.id, files));
   }
 
+  wentBack(threadId: string, files: Parameters<WorkspaceChanges['wentBack']>[1]): void {
+    const set = this.store.openSet(threadId);
+    if (set) this.deps.repo.db.transaction(() => this.store.wentBack(set.id, files));
+  }
+
   async bringBack(o: Parameters<WorkspaceChanges['bringBack']>[0]): Promise<ChangeResult> {
     const { threadId, project, signal } = o;
     const problem = (): ChangeResult['problem'] => {

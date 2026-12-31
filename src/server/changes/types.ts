@@ -79,6 +79,8 @@ export interface BroughtFile {
   insideDigest: string;
   /** Everybody whose work can be in it. */
   by: Array<{ agent: ProviderId; messageId: string }>;
+  /** It was the same at the last look, or since the workspace went back. So nobody has changed it just now. */
+  wasThere?: true;
 }
 
 /** A change that waits for the owner, as it goes on top of a copy that was made just now. */
@@ -101,6 +103,11 @@ export interface WorkspaceChanges {
   waiting(o: { threadId: string; project: Pick<ProjectRecord, 'id' | 'path'>; copied: Pick<CopyResult, 'files' | 'notCopied'> }): Promise<WaitingFile[]>;
   /** These waiting changes are in the workspace, and no others. Belongs into the transaction in which that is written down. */
   areInside(threadId: string, files: readonly Pick<BroughtFile, 'path' | 'baseDigest' | 'insideDigest'>[]): void;
+  /**
+   * The workspace is as it was once, with these versions of files. Whatever waits stays on the card, but only what is the same as one
+   * of these is in the workspace. Belongs into the same transaction as well.
+   */
+  wentBack(threadId: string, files: readonly Pick<BroughtFile, 'path' | 'baseDigest' | 'insideDigest'>[]): void;
   /** Puts what was found onto the card. Never rejects because of a file: `failed` says which one cannot come, and why. */
   bringBack(o: {
     threadId: string;

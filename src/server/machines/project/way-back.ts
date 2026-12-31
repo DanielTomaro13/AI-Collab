@@ -187,7 +187,10 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
       version(file, 'offered', file.at);
       const { path, digest, by, text: after, isNew } = file;
       const old = base.get(path);
-      files.push({ path, before: text, after, mode: isNew ? null : old!.mode, baseDigest: old?.digest ?? '', insideDigest: digest, by });
+      files.push({
+        path, before: text, after, mode: isNew ? null : old!.mode, baseDigest: old?.digest ?? '', insideDigest: digest, by,
+        ...(now.get(path)?.digest === digest ? { wasThere: true as const } : {}),
+      });
     }
     for (const path of same) if (versioned.has(path)) rows.sawBase(threadId, path, base.get(path)?.digest ?? '', seenAt);
     for (const { path } of stays) if (versioned.has(path)) rows.doubtVersion(threadId, path);

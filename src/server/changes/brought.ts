@@ -119,10 +119,13 @@ export function putOnCard(
         if (known) save(path, null);
         continue;
       }
+      // Only what the workspace went back to. The one that waits stays, and is not in there.
+      const isElsewhere = known !== undefined && known.insideDigest === null;
+      if (isElsewhere && file.wasThere && known.digest !== row.digest) continue;
       const next = known ? onTopOf(known, row, file.by) : row;
       if (known && JSON.stringify(next) === JSON.stringify(known)) continue;
       save(path, next);
-      if (next.digest !== known?.digest) changed.push(path);
+      if (next.digest !== known?.digest || (isElsewhere && !file.wasThere)) changed.push(path);
     }
     for (const path of o.same) {
       const known = rows.get(path);

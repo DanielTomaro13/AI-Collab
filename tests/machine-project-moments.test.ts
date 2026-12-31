@@ -198,3 +198,147 @@ describe('going back', () => {
     expect(t.project.mark(t.threadId)).toMatchObject({ nr: null, inside: null, leaves: ['shop'] });
   });
 });
+
+describe('a version of a file that is there again', () => {
+  const CART = 'src/cart.ts';
+  const cart = (text: string) => (folder: string) => write(folder, { [CART]: text });
+  /** Two answers write one after the other, and the workspace can go back to before the second. */
+  async function twice(t: ShopGround, first: string, second: string, between: () => Promise<unknown> = async () => {}): Promise<Moment> {
+    await t.answer(cart(first));
+    await between();
+    const before = save(t);
+    await t.answer(cart(second));
+    return before;
+  }
+  const textOnCard = (t: ShopGround): string | null | undefined =>
+    t.db.get<{ text: string | null }>("SELECT f.after_text AS text FROM changed_files f JOIN change_sets s ON s.id = f.set_id WHERE s.status = 'open' AND f.path = ?", CART)?.text;
+
+  it.each([true, false])('does not replace the newer one on the card (the owner wants that one: %s)', async (keep) => {
+    const t = shopGround(SHOP);
+    const before = await twice(t, 'two\n', 'three\n');
+    t.changes.look(t.card()!.id, { path: CART, digest: t.file(CART)!.digest, keep });
+    const card = t.card();
+    await goBack(t, before);
+    expect(await t.answer(() => {})).toMatchObject({ changed: [] });
+    expect([textOnCard(t), t.card()]).toEqual(['three\n', card]);
+    // What an answer writes now is newer than that.
+    expect(await t.answer(cart('four\n'))).toMatchObject({ changed: [CART] });
+    expect([textOnCard(t), t.file(CART)!.leftOut]).toEqual(['four\n', false]);
+  });
+
+  it('is not suggested when a later one was applied, until the owner wants to see it', async () => {
+    const t = shopGround(SHOP);
+    const before = await twice(t, 'debug\none\n', 'one\ntwo\n');
+    await t.apply();
+    await goBack(t, before);
+    expect(await t.answer(() => {})).toMatchObject({ changed: [] });
+    expect(t.names()).toEqual([]);
+    expect(t.project.of(t.threadId)).toMatchObject({ look: { notTaken: 1 } });
+    await t.project.change(t.threadId, { again: true });
+    await t.find();
+    expect(textOnCard(t)).toBe('debug\none\n');
+  });
+
+  it('is suggested when an AI writes it once more, although a later one was applied', async () => {
+    const t = shopGround(SHOP);
+    await twice(t, 'two\n', 'three\n');
+    await t.apply();
+    expect(await t.answer(cart('two\n'))).toMatchObject({ changed: [CART] });
+    expect(t.file(CART)).toMatchObject({ state: 'ok', by: [{ agent: 'claude', messageId: 'message-3' }] });
+  });
+
+  it.each<[string, (t: ShopGround) => Promise<unknown>]>([
+    ['thrown away', async (t) => t.changes.discard(t.card()!.id)],
+    ['applied and undone', async (t) => t.changes.undo((await t.apply()).id)],
+  ])('stays %s, also when there was another one since', async (_, decide) => {
+    const t = shopGround(SHOP);
+    const before = await twice(t, 'two\n', 'three\n', () => decide(t));
+    await decide(t);
+    const later = save(t);
+    for (const moment of [before, later]) {
+      await goBack(t, moment);
+      await t.answer(() => {});
+      expect([t.names(), t.project.of(t.threadId)!.look]).toMatchObject([[], { notTaken: 1 }]);
+    }
+  });
+
+  it('is what both sides have in common when it was applied, before or after going back', async () => {
+    for (const isBefore of [true, false]) {
+      const t = shopGround(SHOP);
+      await t.answer(cart('two\n'));
+      const before = save(t);
+      if (isBefore) await t.apply();
+      await goBack(t, before);
+      if (!isBefore) await t.apply();
+      const { begun } = await t.begin();
+      expect(begun?.here.notes).toEqual([]);
+      await t.answer(cart('three\n'));
+      expect([textOnCard(t), t.file(CART)]).toMatchObject(['three\n', { state: 'ok', added: 1, removed: 1 }]);
+    }
+  });
+
+  it('is no new suggestion when it is undone after going back', async () => {
+    const t = shopGround(SHOP);
+    await t.answer(cart('two\n'));
+    const before = save(t);
+    const { id } = await t.apply();
+    await goBack(t, before);
+    await t.changes.undo(id);
+    await t.answer(() => {});
+    expect([t.names(), read(t.mac)[CART]]).toEqual([[], 'one\n']);
+  });
+
+  it.each(['applied', 'thrown away'])('is known when it was %s while it was not there', async (how) => {
+    const t = shopGround(SHOP);
+    await t.answer(() => {});
+    const before = save(t);
+    await t.answer(cart('two\n'));
+    const now = save(t);
+    await goBack(t, before);
+    if (how === 'applied') await t.apply();
+    else t.changes.discard(t.card()!.id);
+    await goBack(t, now);
+    await t.answer(() => {});
+    expect(t.names()).toEqual([]);
+    await t.answer(cart('three\n'));
+    expect(t.file(CART)).toMatchObject({ state: 'ok', removed: 1 });
+  });
+
+  it('stands under the names of those who made it, and is held back as it was then', async () => {
+    const t = shopGround(SHOP);
+    t.allow('grok', { changes: false });
+    await t.answer(cart('two\n'), { agent: 'grok' });
+    const before = save(t);
+    await t.answer(cart('three\n'));
+    await goBack(t, before);
+    await t.answer(() => {});
+    expect(t.names()).toEqual([]);
+    expect(t.project.of(t.threadId)).toMatchObject({ look: { held: [{ agent: 'grok', why: 'agent', files: 1 }] } });
+    t.allow('grok', { changes: true });
+    await t.answer(() => {});
+    expect(t.file(CART)?.by.map(({ agent }) => agent)).toEqual(['grok']);
+  });
+
+  it('stands under the answer that made the same once more', async () => {
+    const t = shopGround(SHOP);
+    await t.answer(() => {});
+    const before = save(t);
+    await t.answer(cart('two\n'));
+    expect(t.card()!.runId).toBe('run-2');
+    await goBack(t, before);
+    expect(await t.answer(() => {})).toMatchObject({ changed: [] });
+    expect(t.card()!.runId).toBe('run-2');
+    expect(await t.answer(cart('two\n'))).toMatchObject({ changed: [CART] });
+    expect(t.card()!.runId).toBe('run-4');
+  });
+
+  it('is kept only as long as the workspace can go back to it', async () => {
+    const t = shopGround(SHOP);
+    const before = await twice(t, 'two\n', 'three\n', async () => t.changes.discard(t.card()!.id));
+    const kept = () => t.db.all('SELECT fate, seen_at < 0 AS isOver FROM machine_project_versions ORDER BY seen_at');
+    t.project.keep(t.threadId, [before.mark!]);
+    expect(kept()).toEqual([{ fate: 'no', isOver: 1 }, { fate: 'offered', isOver: 0 }]);
+    t.project.keep(t.threadId, []);
+    expect(kept()).toEqual([{ fate: 'offered', isOver: 0 }]);
+  });
+});

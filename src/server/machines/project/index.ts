@@ -357,13 +357,17 @@ export const createProject: CreateProject = (deps) => {
     end,
     lookNow,
 
-    mark: (threadId) => markOf(rows.get(threadId), machineOf(threadId), rows.wereOnTheWay(threadId)),
+    mark: (threadId) => markOf(
+      rows.get(threadId), machineOf(threadId), { onTheWay: rows.wereOnTheWay(threadId), there: [...rows.inside(threadId).values()] },
+    ),
     backTo(threadId, mark, madeAt) {
-      goBackTo({ rows, changes }, threadId, mark, madeAt);
+      goBackTo({ rows, changes }, threadId, mark, { madeAt, now: clock.now() });
       onMac.forget(threadId);
     },
     after: (threadId, mark) => afterGoingBack(rows, threadId, mark),
-    keep: (threadId, marks) => rows.keepOnly(threadId, marks.flatMap(({ nr }) => (nr === null ? [] : [nr]))),
+    keep: (threadId, marks) => rows.keepOnly(
+      threadId, marks.flatMap(({ nr }) => (nr === null ? [] : [nr])), marks.flatMap(({ there }) => there ?? []),
+    ),
     fresh(threadId) {
       const row = rows.get(threadId);
       if (!row) return;

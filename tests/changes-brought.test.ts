@@ -475,7 +475,7 @@ describe('a decision of the owner', () => {
       c.db.run("UPDATE machine_project_files SET why = 'too_big', digest = NULL");
     }],
     ['the text was never kept', () => c.db.run('UPDATE machine_project_versions SET at = NULL')],
-  ])('changes nothing there when %s', async (_, change) => {
+  ])('leaves the base alone when %s', async (_, change) => {
     await bringAll({ 'price.js': 'tax=2\n' });
     change();
     const all = () => [
@@ -487,7 +487,9 @@ describe('a decision of the owner', () => {
     expect(all()).toEqual(before);
     if (_ !== 'the text was never kept') {
       await c.service.undo(id);
-      expect(all()).toEqual(before);
+      // A version that is not in there now can be there again later. That the owner does not want it counts all the same.
+      const [project, files, versions] = before;
+      expect(all()).toEqual([project, files, versions!.map((version) => ({ ...(version as object), ...(_.endsWith('known') ? { fate: 'no' } : {}) }))]);
     }
   });
 
