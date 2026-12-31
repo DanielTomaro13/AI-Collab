@@ -29,6 +29,8 @@ export interface WrapWithSeatbeltOptions {
   grokHomeDir?: string;
   codexHomeDir?: string;
   repoDir: string;
+  /** Where the machines of the agents lie, when that is not the usual place. */
+  machinesDir?: string;
   providerWriteDir: string;
   providerAuthDir?: string;
   /** The one project folder this turn may read. Absent or null opens none. */
@@ -75,6 +77,8 @@ export interface SeatbeltParams extends Record<(typeof PARENT_NAMES)[number], st
   COPIES_DIR: string;
   /** Programs that the app starts for connections. No agent opens them. */
   PROGRAMS_DIR: string;
+  /** The machines of the agents and the program that runs them. What they do in there goes through the app. */
+  MACHINES_DIR: string;
   PROJECT_DIR: string;
   /** The folder around the project, whose other contents are closed. */
   PROJECT_PARENT_DIR: string;
@@ -404,6 +408,20 @@ function extraProviderPaths(
   }
 }
 
+/**
+ * Makes the folder in which a CLI writes besides its login folder. In the sandbox the CLI may write in it, but it may
+ * not make the folder around it. Without this, `agy` fails when it was signed in and never used in the terminal.
+ */
+export function ensureStateDir(provider: BuiltInId, homeDir: string = os.homedir()): void {
+  const { stateDir } = extraProviderPaths(provider, canonicalizePath(homeDir));
+  if (!stateDir) return;
+  try {
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  } catch {
+    // The CLI says itself what it cannot do.
+  }
+}
+
 /** True for `.nvm`, `Library` and the like: CLIs and their settings live there. */
 function isHiddenOrLibraryInHome(target: string, realHomeDir: string): boolean {
   const [first = ''] = path.relative(realHomeDir, target).split(path.sep);
@@ -533,6 +551,7 @@ export function buildSeatbeltParams(opts: {
   grokHomeDir?: string;
   codexHomeDir?: string;
   repoDir: string;
+  machinesDir?: string;
   providerWriteDir: string;
   providerAuthDir?: string;
   projectDir?: string | null;
@@ -600,6 +619,7 @@ export function buildSeatbeltParams(opts: {
     REPO_DIR: realRepoDir,
     COPIES_DIR: assertSafeParamValue('COPIES_DIR', canonicalizePath(copiesDirFor(realSandboxDir))),
     PROGRAMS_DIR: assertSafeParamValue('PROGRAMS_DIR', canonicalizePath(programsDirFor(realSandboxDir))),
+    MACHINES_DIR: assertSafeParamValue('MACHINES_DIR', canonicalizePath(opts.machinesDir ?? path.join(realHomeDir, '.ai-collab-vm'))),
     ...projectParams(opts, realHomeDir, realSandboxDir),
     DENY_SIBLING_1: assertSafeParamValue('DENY_SIBLING_1', sibling1),
     DENY_SIBLING_2: assertSafeParamValue('DENY_SIBLING_2', sibling2),

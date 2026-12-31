@@ -19,6 +19,7 @@ import type { UsageWindow } from '../../shared/usage.js';
 import { REMEMBER_TAG } from '../memory/block.js';
 import { buildChangeBlocks, currentRequest, isSecondTry, planFiles, reviewFiles, withoutProjectText } from './mock-changes.js';
 import { useWishedTools } from './mock-tools.js';
+import { workInWorkspace } from './mock-workspace.js';
 import { usageLabel } from './usage-readings.js';
 
 export interface MockFaultOptions {
@@ -794,6 +795,7 @@ export class MockProviderAdapter implements ProviderAdapter {
       supportsJsonSchema: opts.supportsJsonSchema ?? true,
       access: { web: true, files: true, changes: true },
       connections: 'yes',
+      machine: 'yes',
       models: {
         fast: models.fast,
         deep: models.deep,
@@ -976,6 +978,7 @@ export class MockProviderAdapter implements ProviderAdapter {
 
     let responseText: string;
     let pointsAt = '';
+    let mayWork = false;
     if (typeof this.faultOpts.customResponse === 'function') {
       responseText = this.faultOpts.customResponse(req);
     } else if (typeof this.faultOpts.customResponse === 'string') {
@@ -1010,9 +1013,11 @@ export class MockProviderAdapter implements ProviderAdapter {
         if (blocks) responseText = isSecondTry(req) ? blocks : `${responseText}\n\n${blocks}`;
       }
       pointsAt = pointAtSentence(req);
+      mayWork = kind === 'direct' || kind === 'relay';
     }
 
     try {
+      if (mayWork) responseText = (await workInWorkspace(req)) ?? responseText;
       responseText = [responseText, ...(await useWishedTools(req)), ...(pointsAt ? [pointsAt] : [])].join('\n\n');
     } catch (error) {
       const isStopped = req.signal.aborted;

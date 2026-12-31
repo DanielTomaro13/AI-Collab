@@ -148,7 +148,7 @@ afterAll(() => registry.close());
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-programs-')));
-  config = { dataDir: path.join(root, 'data'), sandboxDir: path.join(root, 'work', 'sandbox') };
+  config = { dataDir: path.join(root, 'data'), sandboxDir: path.join(root, 'work', 'sandbox'), paths: { machinesDir: path.join(root, 'vm') } };
   fs.mkdirSync(config.dataDir);
   db = new DbClient(path.join(config.dataDir, 'test.db'));
   db.migrate();
@@ -218,7 +218,7 @@ describe('installing a program', { timeout: 90_000 }, () => {
     for (const { box, argv } of starts) {
       expect(box).toEqual({
         codeDir: path.dirname(path.dirname(findNpm()!)), stateDir: expect.stringContaining(path.join(folderOf(), 'new-')), internet: true,
-        appDataDir: config.dataDir,
+        appDataDir: config.dataDir, machinesDir: config.paths.machinesDir,
       });
       expect(argv[0]).toBe(findNpm());
       expect(argv).toContain('--ignore-scripts');
@@ -496,7 +496,7 @@ describe('a program that runs', { timeout: 30_000 }, () => {
     expect(Object.keys(seen.env).filter((name) => !name.startsWith('__CF')).sort()).toEqual(['DEMO_KEY', 'HOME', 'LANG', 'PATH', 'TMPDIR']);
     expect(seen.env).toMatchObject({ HOME: state, TMPDIR: path.join(state, 'tmp'), DEMO_KEY: 'a-key-of-its-own' });
     expect(starts).toEqual([{
-      box: { codeDir: path.join(folderOf(), 'code'), stateDir: state, internet: true, appDataDir: config.dataDir },
+      box: { codeDir: path.join(folderOf(), 'code'), stateDir: state, internet: true, appDataDir: config.dataDir, machinesDir: config.paths.machinesDir },
       argv: [path.join(folderOf(), 'code', ENTRY), '--folder', 'x'],
     }]);
     expect((await client.listTools(NEVER)).tools.map((tool) => tool.name)).toEqual(['look', 'helper', 'leave', 'hang', 'big', 'half']);
@@ -768,9 +768,9 @@ describe('the choices for a program', () => {
 
   it("keep AI-Collab's own folders and the home folder closed", () => {
     const house = path.join(root, 'house');
-    for (const dir of [house, folderOf('c2')]) fs.mkdirSync(dir, { recursive: true });
+    for (const dir of [house, config.paths.machinesDir, folderOf('c2')]) fs.mkdirSync(dir, { recursive: true });
     expect(problem({ folder: house })).toBeNull();
-    for (const folder of [root, config.dataDir, folderOf('c2'), programsDirFor(config.sandboxDir), path.dirname(config.sandboxDir)]) {
+    for (const folder of [root, config.dataDir, config.paths.machinesDir, folderOf('c2'), programsDirFor(config.sandboxDir), path.dirname(config.sandboxDir)]) {
       expect(problem({ folder }), folder).toContain("AI-Collab's own data");
     }
     expect(problem({ folder: os.homedir() })).toContain('not your home folder');

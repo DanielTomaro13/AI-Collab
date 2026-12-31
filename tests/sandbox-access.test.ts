@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { copiesDirFor } from '../src/server/changes/copies-dir.js';
@@ -6,6 +7,7 @@ import { programsDirFor } from '../src/server/connections/programs-dir.js';
 import {
   buildSeatbeltParams,
   DEFAULT_SEATBELT_PROFILE_PATH,
+  ensureStateDir,
   wrapWithSeatbelt,
   type SeatbeltParams,
 } from '../src/server/sandbox/seatbelt.js';
@@ -105,7 +107,7 @@ const WRITE_DIRS: Record<BuiltInId, string> = {
 const CLIS = ['claude', 'antigravity', 'grok'] as const;
 const ALL = [...CLIS, 'codex'] as const;
 
-const paramsFor = (provider: BuiltInId, extra: { projectDir?: string; binary?: string; tmpDir?: string; sandboxDir?: string; appDataDir?: string } = {}) =>
+const paramsFor = (provider: BuiltInId, extra: { projectDir?: string; binary?: string; tmpDir?: string; sandboxDir?: string; appDataDir?: string; machinesDir?: string } = {}) =>
   buildSeatbeltParams({
     provider,
     homeDir: HOME,
@@ -216,6 +218,25 @@ describe('what the macOS sandbox closes for every CLI', () => {
     expect(canWrite(`${HOME}/.gemini/config/projects/default-cli-project.json`, params)).toBe(true);
     expect(canWrite(`${HOME}/.gemini/config/config.json`, params)).toBe(false);
     expect(canWrite(`${HOME}/.gemini/config/hooks.json`, params)).toBe(false);
+  });
+
+  it('has the folder for the state of Antigravity made, which it may not make itself', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'state-dir-'));
+    try {
+      for (const provider of ['claude', 'grok', 'codex'] as const) ensureStateDir(provider, home);
+      expect(fs.readdirSync(home)).toEqual([]);
+
+      ensureStateDir('antigravity', home);
+      const dir = path.join(home, '.gemini', 'config', 'projects');
+      expect(fs.readdirSync(dir)).toEqual([]);
+      fs.writeFileSync(path.join(dir, 'one.json'), '{}');
+      ensureStateDir('antigravity', home);
+      expect(fs.readdirSync(dir)).toEqual(['one.json']);
+      // Where it cannot be made, the CLI starts all the same and says so itself.
+      expect(() => ensureStateDir('antigravity', path.join(dir, 'one.json'))).not.toThrow();
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("lets Claude renew its login but not change the owner's own Claude Code settings", () => {
@@ -389,12 +410,12 @@ describe('the copy of a project folder that agents work on', () => {
   });
 });
 
-describe('what belongs to the connections and to linked AIs', () => {
+describe('what belongs to connections, linked AIs and workspaces', () => {
   it.each(['/private/var/folders/xy/T/sandbox', `${HOME}/.ai-collab/sandbox`, `${HOME}/Documents/ai/sandbox`])(
     'is closed for every agent when the work folder is %s',
     (sandboxDir) => {
       const programs = programsDirFor(sandboxDir);
-      const places = [programs, `${programs}/c1/code/index.js`, `${programs}/c1/state/x`, `${DATA}/connections`, `${DATA}/connections/c1.json`, `${DATA}/linked`, `${DATA}/linked/study00001.json`];
+      const places = [programs, `${programs}/c1/code/index.js`, `${programs}/c1/state/x`, `${DATA}/connections`, `${DATA}/connections/c1.json`, `${DATA}/linked`, `${DATA}/linked/study00001.json`, `${DATA}/made`, `${DATA}/made/t1/f_1`];
       for (const provider of ALL) {
         for (const projectDir of [undefined, `${HOME}/Documents/shop`]) {
           const params = paramsFor(provider, { sandboxDir, projectDir });
@@ -409,11 +430,40 @@ describe('what belongs to the connections and to linked AIs', () => {
     const appDataDir = '/private/var/folders/xy/T/app/data';
     for (const [provider, more] of ALL.flatMap((id) => [[id, {}], [id, { sandboxDir: appDataDir }]] as const)) {
       const params = paramsFor(provider, { appDataDir, ...more });
-      for (const file of ['connections/c1.json', 'linked/study00001.json']) {
+      for (const file of ['connections/c1.json', 'linked/study00001.json', 'made/t1/f_1']) {
         expect(canWrite(`${appDataDir}/${file}`, params)).toBe(false);
         expect(canRead(`${appDataDir}/${file}`, params)).toBe(false);
       }
     }
+  });
+});
+
+describe('the workspaces of the agents', () => {
+  const parts = (dir: string): string[] => [
+    dir, `${dir}/state.json`, `${dir}/program/bin/msb`, `${dir}/m`, `${dir}/m/db/msb.db`, `${dir}/m/sandboxes/w-1/logs/exec.log`, `${dir}/m/cache/layers/x.erofs`,
+  ];
+
+  it.each([
+    [undefined, `${HOME}/.ai-collab-vm`],
+    [`${HOME}/vm`, `${HOME}/vm`],
+    ['/private/var/folders/xy/T/vm', '/private/var/folders/xy/T/vm'],
+    [`${HOME}/.ai-collab/sandbox/vm`, `${HOME}/.ai-collab/sandbox/vm`],
+  ])('are closed for the program of every agent, wherever they lie (%s)', (machinesDir, dir) => {
+    for (const provider of ALL) {
+      for (const projectDir of [undefined, `${HOME}/Documents/shop`]) {
+        const params = paramsFor(provider, { machinesDir, projectDir });
+        expect(parts(dir).filter((file) => canRead(file, params) || canStat(file, params))).toEqual([]);
+        expect([...parts(dir), `${dir}/new`].filter((file) => canWrite(file, params))).toEqual([]);
+      }
+    }
+  });
+
+  it('stay closed where the owner has chosen another place: everybody who starts such a program says where', () => {
+    const files = (dir: string): string[] => fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.ts')).map((name) => path.join(dir, name));
+    const starts = [...files('src/server'), ...files('scripts')].flatMap((file) =>
+      [...fs.readFileSync(file, 'utf8').matchAll(/await wrapWithSeatbelt\(\{[\s\S]*?\n\s*\}\);/g)].map(([call]) => ({ file, call })));
+    expect(starts.length).toBeGreaterThanOrEqual(7);
+    expect(starts.filter(({ call }) => !/machinesDir: (this\.)?config\.paths\.machinesDir/.test(call)).map(({ file }) => file)).toEqual([]);
   });
 });
 
@@ -438,6 +488,7 @@ it('hands every parameter that the profile uses to sandbox-exec', async () => {
   expect(given.filter((name) => !used.has(name!))).toEqual([]);
   expect(wrapped.args).toContain(`PROJECT_DIR=${HOME}/Documents/app`);
   expect(wrapped.args).toContain(`COPIES_DIR=${HOME}/.ai-collab/copies-sandbox`);
+  expect(wrapped.args).toContain(`MACHINES_DIR=${HOME}/.ai-collab-vm`);
   expect(wrapped.args).toContain(`PROGRAMS_DIR=${HOME}/.ai-collab/programs-sandbox`);
   expect(wrapped.args).toContain(`DENY_SIBLING_3=${WRITE_DIRS.codex}`);
 });

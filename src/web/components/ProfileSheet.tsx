@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type { ProfileRecord } from '../../shared/types.js';
 import { ApiClientError, api } from '../lib/api.js';
 import { useSheet } from '../lib/hooks.js';
+import { WorkspaceHere } from '../lib/use-workspaces.js';
 import { SwitchRow } from './Choices.js';
 import { MAC_IS_AWAY } from './ais/AiPage.js';
 import { CloseIcon, TrashIcon } from './Icons.js';
@@ -36,6 +37,7 @@ export function ProfileSheet({
   onToast,
 }: ProfileSheetProps) {
   const dialogRef = useSheet(open);
+  const { overview: workspaces } = useContext(WorkspaceHere);
   const isAboutYou = (one: ProfileRecord) => one.kind === 'user_default';
   const profiles = known ? [...known.filter(isAboutYou), ...known.filter((one) => !isAboutYou(one))] : [];
   const formRef = useRef<HTMLFormElement | null>(null);
@@ -164,7 +166,9 @@ export function ProfileSheet({
             <h3 className="card-heading">In this conversation</h3>
             <SwitchRow
               title="Use what is known about me"
-              hint="Off: the notes about you and everything that is remembered stay out of this conversation."
+              hint={`Off: the notes about you and everything that is remembered stay out of this conversation.${
+                workspaces?.setup ? ' With a workspace on they stay out until you let them in.' : ''
+              }`}
               checked={activeThreadUseUserProfile}
               onChange={(on) => void onUpdateThreadProfile(activeThreadProfileId, on)}
             />

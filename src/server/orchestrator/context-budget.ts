@@ -1,3 +1,4 @@
+import { ERROR_CODES } from '../../shared/errors.js';
 import {
   CritiqueVerdictSchema,
   type CritiqueVerdict,
@@ -223,6 +224,12 @@ function buildRunTurn(run: RunRecord, runMessages: readonly MessageRecord[]): Ca
     }
   } else {
     addReplies(completedAssistant.filter((m) => m.kind === 'reply'));
+  }
+
+  // Whoever is asked to go on needs what was asked, and how far it came. The files are still in the workspace.
+  const last = runMessages.findLast((m) => m.role === 'assistant');
+  if (last?.errorCode === ERROR_CODES.MACHINE_ENDED) {
+    add(`${promptName(last.agentId ?? 'assistant')}, stopped before the end`, last.content.trim() || '(It had written nothing yet.)');
   }
 
   return items.length > 0 ? makeTurn(run.id, run.startedAt, items, answers) : null;

@@ -25,8 +25,8 @@ export class FolderLooks {
   }
 }
 
-/** `switched_off`: by the owner, or the folder is another place now. `folder_away`: it cannot be reached. */
-export type TakenAway = 'switched_off' | 'folder_away';
+/** `switched_off`: by the owner, or the folder is another place now. `folder_away`: it cannot be reached. `machine_away`: the owner took the workspace. */
+export type TakenAway = 'switched_off' | 'folder_away' | 'machine_away';
 
 /**
  * Ends a turn when something that it uses is taken away, because an agent's program keeps what it
@@ -78,6 +78,7 @@ export class AccessWatch {
     if ((using.projectDir && !access?.projectDir) || (using.text && !access?.text) || (using.web && !access?.web)) {
       return this.end('switched_off');
     }
+    if (using.machine && !access?.machine) return this.end('machine_away');
     if (!folder || this.isLooking || !(using.projectDir || using.text)) return;
     const look = deps.looks.at(folder);
     if (!look) return;

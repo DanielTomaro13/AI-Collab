@@ -18,10 +18,14 @@ export interface MacWorld {
   close(): Promise<void>;
 }
 
-export async function startMac(o: Partial<MacPageDeps> = {}): Promise<MacWorld> {
+/** `workspacesDir`: for the tests that bring a place of their own. Never the one of this computer. */
+export async function startMac({ workspacesDir, ...o }: Partial<MacPageDeps> & { workspacesDir?: string } = {}): Promise<MacWorld> {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-mac-page-')));
   const config = loadConfig(
-    { AI_COLLAB_DATA_DIR: path.join(dir, 'data'), AI_COLLAB_SANDBOX_DIR: path.join(dir, 'sandbox') },
+    {
+      AI_COLLAB_DATA_DIR: path.join(dir, 'data'), AI_COLLAB_SANDBOX_DIR: path.join(dir, 'sandbox'),
+      AI_COLLAB_WORKSPACES_DIR: workspacesDir ?? path.join(dir, 'workspaces'),
+    },
     { envFilePath: null, baseEnv: {} },
   );
   const db = new DbClient(config.paths.dbPath);

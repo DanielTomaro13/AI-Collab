@@ -34,15 +34,25 @@ function whatStopped({ failedAgent, errorCode, untilMs }: OnRunCompleteContext):
   return failedAgent && why ? describeNotReady({ agent: failedAgent, why, untilMs }) : null;
 }
 
+export interface RunFiles {
+  /** Changed files that the owner has to look at. */
+  waiting?: number;
+  /** Finished files out of a workspace. */
+  made?: number;
+}
+
 /**
  * One line for the lock screen. Never contains the question, the conversation's name, the name of a
- * file or an answer. `waitingFiles`: how many changed files the run left for the owner to look at.
+ * file or an answer.
  */
-export function describeRunNews(ctx: OnRunCompleteContext, waitingFiles = 0): string {
+export function describeRunNews(ctx: OnRunCompleteContext, { waiting = 0, made = 0 }: RunFiles = {}): string {
   const news = describeEnd(ctx);
-  if (waitingFiles === 0 || (ctx.status !== 'completed' && ctx.status !== 'completed_degraded')) return news;
-  const files = waitingFiles === 1 ? '1 file is waiting for you.' : `${waitingFiles} files are waiting for you.`;
-  return `${news.replace(/\.$/, '')}. ${files}`;
+  if (ctx.status !== 'completed' && ctx.status !== 'completed_degraded') return news;
+  const files = [
+    waiting > 0 ? (waiting === 1 ? '1 file is waiting for you.' : `${waiting} files are waiting for you.`) : '',
+    made > 0 ? (made === 1 ? '1 file is ready for you.' : `${made} files are ready for you.`) : '',
+  ].filter(Boolean);
+  return files.length > 0 ? [`${news.replace(/\.$/, '')}.`, ...files].join(' ') : news;
 }
 
 function describeEnd(ctx: OnRunCompleteContext): string {
@@ -55,6 +65,7 @@ function describeEnd(ctx: OnRunCompleteContext): string {
     return `${whatStopped(ctx) ?? `${who} could not do its step`}. Choose how to go on.`;
   }
   if (status !== 'completed' && status !== 'completed_degraded') {
+    if (ctx.errorCode === ERROR_CODES.MACHINE_ENDED) return 'The workspace stopped before the answer was finished. Open the app to go on.';
     return whatStopped(ctx) ?? 'It did not work. Open the app to try again.';
   }
 

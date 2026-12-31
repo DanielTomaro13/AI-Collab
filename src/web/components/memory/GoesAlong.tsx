@@ -4,6 +4,7 @@ import type { ProviderId } from '../../../shared/types.js';
 import { MemoryHere } from '../../lib/ais-context.js';
 import { memoryApi } from '../../lib/api-memory.js';
 import { sayLeftOut } from '../../lib/memory.js';
+import { WorkspaceHere } from '../../lib/use-workspaces.js';
 import { ChevronIcon } from '../Icons.js';
 
 interface GoesAlongProps {
@@ -28,6 +29,9 @@ export function GoesAlong(props: GoesAlongProps) {
 
 function Texts({ agent, threadId }: GoesAlongProps) {
   const { view, online } = useContext(MemoryHere);
+  const { switched } = useContext(WorkspaceHere);
+  /** The switch of the open conversation is known here at once. */
+  const staysOut = threadId !== null && switched?.isOn === true && !switched.knowsYou;
   const [found, setFound] = useState<WhatGoesAlong | null>(null);
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
@@ -38,7 +42,7 @@ function Texts({ agent, threadId }: GoesAlongProps) {
     memoryApi.goesAlong(agent, threadId).then(
       (answer) => {
         if (isOver) return;
-        setFound(answer);
+        setFound(staysOut ? { ...answer, staysOut } : answer);
         setFailed(false);
       },
       () => {
@@ -49,7 +53,7 @@ function Texts({ agent, threadId }: GoesAlongProps) {
       isOver = true;
     };
     // Whatever changed in the memory changes these texts too.
-  }, [agent, threadId, view.lines, online, tries]);
+  }, [agent, threadId, view.lines, online, tries, staysOut]);
 
   if (failed || (!online && !found)) {
     return (
@@ -75,6 +79,7 @@ function Texts({ agent, threadId }: GoesAlongProps) {
           <pre className="goes-along-text">{text}</pre>
         </section>
       ))}
+      {found.staysOut && <p>What they know about you stays out here.</p>}
       {found.parts.length === 0 && <p>Nothing that you wrote down goes along.</p>}
       {leftOut && <p>{leftOut}</p>}
       <p className="option-card-desc">

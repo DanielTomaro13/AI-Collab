@@ -51,6 +51,18 @@ describe('what a running turn uses', () => {
     expect(watch.taken).toBe('switched_off');
   });
 
+  it('ends when the workspace is taken away, and says that it was that', () => {
+    const access: TurnAccess = { web: false, projectDir: null, changes: false, machine: true };
+    const { now, watch, controller } = turn(always('open'), access);
+    now.folder = null;
+    now.access = { ...access };
+    watch.check();
+    expect(controller.signal.aborted).toBe(false);
+    now.access = undefined;
+    watch.check();
+    expect([controller.signal.aborted, watch.taken]).toEqual([true, 'machine_away']);
+  });
+
   it('ends at once when the folder is another place now, also when only a copy is read', async () => {
     for (const projectDir of [FOLDER, '/copies/run-1/shop']) {
       const { check, watch } = turn(always('closed'), { ...READS, projectDir });

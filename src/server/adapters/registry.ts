@@ -51,7 +51,7 @@ import type {
   ProcessLifecycleCallbacks,
   StreamWithControlOptions,
 } from './types.js';
-import { takesTools } from './turn-gateway.js';
+import { takesMachine, takesTools } from './turn-gateway.js';
 import { askPlan, canAskPlan, type RateLimitListener } from './usage.js';
 import type { UsageAnswer } from './usage-readings.js';
 
@@ -308,15 +308,19 @@ export class AdapterRegistry implements AdapterRegistryLike {
     if (!isBuiltIn(provider)) return (this.linked?.known(provider) ?? goneHealth(provider)).capabilities;
     const { capabilities, transport } = this.getAdapter(provider);
     if (transport !== 'cli-oneshot' || capabilities.connections) return capabilities;
-    return { ...capabilities, connections: this.canUseTools(provider) ? 'yes' : 'too_old' };
-  }
-
-  private canUseTools(provider: ProviderId): boolean {
-    return takesTools(provider, this.versions.get(provider));
+    const version = this.versions.get(provider);
+    return {
+      ...capabilities,
+      connections: takesTools(provider, version) ? 'yes' : 'too_old',
+      machine: takesMachine(provider, version) ? 'yes' : 'too_old',
+    };
   }
 
   async learnVersions(providers: readonly ProviderId[]): Promise<void> {
-    const unsure = providers.filter((provider) => this.getCapabilities(provider).connections === 'too_old');
+    const unsure = providers.filter((provider) => {
+      const { connections, machine } = this.getCapabilities(provider);
+      return connections === 'too_old' || machine === 'too_old';
+    });
     if (unsure.length === 0) return;
     let timer: NodeJS.Timeout | undefined;
     const enough = new Promise<void>((resolve) => {

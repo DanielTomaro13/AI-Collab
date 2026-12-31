@@ -11,6 +11,8 @@ const card = (page: Page): Locator => page.locator('.question-card');
 const waiting = (page: Page): Locator => page.locator('.question-card.waiting');
 const press = (page: Page, name: string): Locator => page.getByRole('button', { name, exact: true });
 const isInSight = (one: Locator) => expect(one).toBeInViewport({ ratio: 1 });
+/** Until a frame is on the screen. The app makes up for new text within the frame that shows it, so before that nobody sees where things stand. */
+const isPainted = (page: Page) => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))));
 
 async function open(page: Page, fake: FakeConnections, conversation: FakeConversation = connectedConversation()): Promise<void> {
   await fake.serve(page);
@@ -101,6 +103,7 @@ test.describe('the question of an agent', () => {
           await emit(page, 'message.delta', { messageId: 'm-claude', delta: `\n\nParagraph ${i} of a text that others can still write.` });
         }
         await expect(page.getByText(`Paragraph ${to - 1}`)).toBeAttached();
+        await isPainted(page);
       };
       await write(0, 12);
       expect(Math.abs((await press(page, 'No').boundingBox())!.y - before.y)).toBeLessThan(2);
@@ -120,6 +123,35 @@ test.describe('the question of an agent', () => {
           return feed.scrollHeight - feed.scrollTop + feed.getBoundingClientRect().top - end;
         });
       await expect.poll(emptyBelow).toBeLessThan(40);
+    });
+  }
+
+  for (const helps of [true, false]) {
+    test(`stays where it is also when a scroll is reported in the middle of new text, in a browser that ${helps ? 'makes' : 'does not make'} up for it`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 900 });
+      await open(page, new FakeConnections({ ...notion(), calls: [fakeCall({ id: 'q-1', question: short })] }));
+      const feed = page.locator('.feed-container');
+      if (!helps) await feed.evaluate((el) => (el.style.overflowAnchor = 'none'));
+      await isInSight(press(page, 'No'));
+      const before = (await press(page, 'No').boundingBox())!;
+      // The text is on the page, and nothing has made up for its height yet.
+      await feed.evaluate((el) => {
+        new MutationObserver(() => el.dispatchEvent(new Event('scroll'))).observe(el, { subtree: true, childList: true, characterData: true });
+      });
+      for (let i = 0; i < 12; i += 1) {
+        await emit(page, 'message.delta', { messageId: 'm-claude', delta: `\n\nParagraph ${i} of a text that others can still write.` });
+      }
+      await expect(page.getByText('Paragraph 11')).toBeAttached();
+      await isPainted(page);
+      expect(Math.abs((await press(page, 'No').boundingBox())!.y - before.y)).toBeLessThan(2);
+
+      // The owner moves the page, and that is where it stays from then on.
+      await feed.evaluate((el) => el.scrollBy(0, -60));
+      await expect.poll(async () => (await press(page, 'No').boundingBox())!.y - before.y).toBeCloseTo(60, 0);
+      await emit(page, 'message.delta', { messageId: 'm-claude', delta: '\n\nParagraph 12 of a text that others can still write.' });
+      await expect(page.getByText('Paragraph 12')).toBeAttached();
+      await isPainted(page);
+      expect(Math.abs((await press(page, 'No').boundingBox())!.y - before.y - 60)).toBeLessThan(2);
     });
   }
 

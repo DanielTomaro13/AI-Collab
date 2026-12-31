@@ -28,6 +28,7 @@ describe('the words of the page on the Mac', () => {
   const files = [
     ...fs.readdirSync('src/server/connections').filter((name) => name.startsWith('mac-page') && name.includes('views')).map((name) => `src/server/connections/${name}`),
     'src/server/linked/mac-page-ai-views.ts',
+    'src/server/machines/mac-page-workspace-views.ts',
   ];
 
   it('are plain', () => {

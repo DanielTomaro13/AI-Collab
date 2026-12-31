@@ -24,6 +24,7 @@ import { checkFolders } from './check-folders.js';
 import { checkMemory } from './check-memory.js';
 import { appAnswers, checkPort, checkService, findService } from './check-service.js';
 import { checkTailscale, TAILSCALE_ENV } from './check-tailscale.js';
+import { checkWorkspaces } from './check-workspaces.js';
 
 type CheckStatus = 'pass' | 'warn' | 'fail';
 
@@ -566,6 +567,7 @@ async function main(): Promise<void> {
   checks.push(checkMemory(config, { hideNames: redact }));
   checks.push(...linked.checks);
   checks.push(...(await checkConnections(config, { hideNames: redact })));
+  checks.push(...(await checkWorkspaces(config, registry)));
   if (process.platform === 'darwin') checks.push(checkService(service, answers));
   checks.push(...(await checkTailscale(config, (binary, args) => runCommandSafe(binary, args, TAILSCALE_ENV))));
   const address = checks.find((check) => check.name === '.env AI_COLLAB_PUBLIC_URL');

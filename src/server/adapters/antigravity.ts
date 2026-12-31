@@ -17,6 +17,7 @@ import type { Logger } from '../logger.js';
 import {
   ensureExternalSandboxDir,
   ensureIsolatedProviderDir,
+  ensureStateDir,
   wrapWithSeatbelt,
 } from '../sandbox/seatbelt.js';
 import { escapeXmlDelimiter } from '../orchestrator/prompts.js';
@@ -714,12 +715,14 @@ export class AntigravityCliAdapter implements ProviderAdapter {
         provider: 'antigravity',
         sandboxDir,
         appDataDir: this.config.paths.dataDir,
+        machinesDir: this.config.paths.machinesDir,
         grokHomeDir: this.config.paths.grokHomeDir,
         codexHomeDir: this.config.paths.codexHomeDir,
         repoDir: process.cwd(),
         providerWriteDir: agyHomeDir,
         projectDir: req.access?.projectDir,
       });
+      if (wrapped.sandboxed) ensureStateDir('antigravity');
     } catch (err) {
       removeTurnFolder();
       yield {

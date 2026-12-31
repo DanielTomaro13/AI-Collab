@@ -13,6 +13,11 @@
   overflow-wrap: anywhere;
 }
 
+/* While a question waits, the app itself makes up for new text above it (use-question-place.ts). */
+.feed-container[data-holds] {
+  overflow-anchor: none;
+}
+
 .question-card.waiting {
   border: 2px solid var(--accent);
   padding: 13px;

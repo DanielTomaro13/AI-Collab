@@ -1,13 +1,15 @@
-import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { freePort } from './free-port.js';
 import { NO_ENV_FILE } from './no-env-file.js';
 import { parseEnvFile } from '../src/server/config.js';
 import { programsDirFor } from '../src/server/connections/programs-dir.js';
+import { makeFolder, vmFolder } from '../src/server/machines/vm-folder.js';
 
 let root: string;
 beforeEach(() => {
@@ -107,12 +109,7 @@ describe('installing on a Mac', () => {
       fs.chmodSync(path.join(app, 'scripts', name), 0o755);
     }
     fs.copyFileSync(path.resolve('.env.example'), path.join(app, '.env.example'));
-    port = await new Promise<number>((resolve) => {
-      const probe = http.createServer().listen(0, '127.0.0.1', () => {
-        const { port: free } = probe.address() as AddressInfo;
-        probe.close(() => resolve(free));
-      });
-    });
+    port = await freePort();
     fs.writeFileSync(path.join(app, '.env'), `PORT=${port}\nTAILSCALE_ALLOWED_LOGINS=owner@example.invalid\n`);
 
     program('uname', 'echo Darwin');
@@ -194,10 +191,12 @@ esac`,
   it.each([
     ['install-launchd.sh', 'AI-Collab is running.'],
     ['uninstall-launchd.sh', 'uninstall complete'],
-  ])('%s gives the old service the 20 seconds that macOS gives it to stop', (script, end) => {
+  ])('%s gives the old service the 30 seconds that macOS gives it to stop', (script, end) => {
     serverThatAnswers();
     run('install-launchd.sh');
-    fs.writeFileSync(stateFile('slow'), '20');
+    // Long enough to switch a workspace off and to write everything down.
+    expect(plist()).toMatch(/ExitTimeOut<\/key>\s*<integer>30</);
+    fs.writeFileSync(stateFile('slow'), '30');
     const { status, said } = run(script);
     expect(status).toBe(0);
     expect(said).toContain(end);
@@ -306,6 +305,43 @@ esac`,
     const again = run('uninstall-launchd.sh', '--purge-data');
     expect(again).toMatchObject({ status: 0, said: expect.stringContaining('uninstall complete') });
     expect(again.said).not.toContain('programs-');
+  });
+
+  it.each([
+    ['where it is at first', null],
+    ['where .env says', '~/my workspaces'],
+  ])('takes the workspaces away with the data only when asked, also when one is on, %s', async (_where, setting) => {
+    if (setting) fs.appendFileSync(path.join(app, '.env'), `AI_COLLAB_WORKSPACES_DIR="${setting}"\n`);
+    const dir = path.join(root, 'home', setting ? 'my workspaces' : '.ai-collab-vm');
+    const folder = vmFolder(dir);
+    makeFolder(folder);
+    fs.mkdirSync(path.join(folder.program, 'bin'), { recursive: true });
+    const program = path.join(folder.program, 'bin/msb');
+    // Not /bin/sleep: where all small programs are one, it does not work under another name.
+    fs.symlinkSync(process.execPath, program);
+    const [on, other] = [program, process.execPath].map((command) => spawn(command, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' }));
+    const ended = once(on!, 'exit');
+    try {
+      expect(run('uninstall-launchd.sh')).toMatchObject({ status: 0, said: expect.stringContaining(`and ${dir} (pass --purge-data to delete them)`) });
+      expect(fs.existsSync(dir)).toBe(true);
+      expect(on!.exitCode ?? on!.signalCode).toBeNull();
+
+      expect(run('uninstall-launchd.sh', '--purge-data')).toMatchObject({ status: 0, said: expect.stringContaining(`Deleted ${dir}\n`) });
+      expect(fs.existsSync(dir)).toBe(false);
+      expect(await ended).toEqual([null, 'SIGKILL']);
+      expect(other!.exitCode ?? other!.signalCode).toBeNull();
+    } finally {
+      for (const child of [on!, other!]) child.kill('SIGKILL');
+    }
+  });
+
+  it('leaves a folder alone that the app has not made, whatever .env says', () => {
+    fs.appendFileSync(path.join(app, '.env'), 'AI_COLLAB_WORKSPACES_DIR=~/Documents\n');
+    const letter = path.join(root, 'home/Documents/letter.txt');
+    fs.mkdirSync(path.dirname(letter), { recursive: true });
+    fs.writeFileSync(letter, 'dear');
+    expect(run('uninstall-launchd.sh', '--purge-data').status).toBe(0);
+    expect(fs.readFileSync(letter, 'utf8')).toBe('dear');
   });
 
   it('gives the service a path to Node.js that stays when Homebrew or fnm changes something', () => {

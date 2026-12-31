@@ -10,6 +10,7 @@ import { AppError, ERROR_CODES, type ApiErrorEnvelope } from '../../shared/error
 import { LibraryChoiceSchema, MessageSkillsSchema, viewChosen } from '../../shared/library.js';
 import { ShownCompaniesSchema, type ProvidersAnswer } from '../../shared/linked.js';
 import { runForDevices } from '../../shared/run-extras.js';
+import { MACHINE_LIMITS } from '../../shared/machines.js';
 import { ThreadTeamSchema } from '../../shared/saved-teams.js';
 import { isTextFile, MessageAttachmentsSchema, TEXT_FILE_MIME } from '../../shared/text-files.js';
 import {
@@ -42,6 +43,8 @@ import { changeChoice, textsForMessage } from '../library/choose.js';
 import { NO_LIBRARY, type Library } from '../library/index.js';
 import { assertCalled, assertLinked } from '../linked/check.js';
 import type { Logger } from '../logger.js';
+import { assertNoMachine, needsMac, notTogether } from '../machines/apart.js';
+import { NO_MACHINES, type Machines } from '../machines/types.js';
 import { MemoryStore } from '../memory/store.js';
 import type { TraceStore } from '../observability/trace.js';
 import { fileTextLimit } from '../orchestrator/attached-files.js';
@@ -90,6 +93,7 @@ import { registerConnectionRoutes } from './connections.js';
 import { registerExportRoutes } from './export.js';
 import { registerLibraryRoutes } from './library.js';
 import { lookAt, registerLinkedRoutes } from './linked.js';
+import { registerMachineRoutes } from './machines.js';
 import { registerMemoryRoutes } from './memory.js';
 import { registerScheduleRoutes } from './schedules.js';
 import { registerSearchRoutes } from './search.js';
@@ -126,6 +130,7 @@ export interface CreateAppDeps {
   library?: Library;
   workflows?: WorkflowRunner;
   schedules?: Schedules;
+  machines?: Machines;
 }
 
 export interface CreateAppResult {
@@ -193,6 +198,8 @@ const CreateThreadSchema = z.object({
   team: ThreadTeamSchema.nullable().optional(),
   /** Ids of connections that are on from the first message. */
   connections: z.array(z.string().min(1).max(64)).max(TOOL_LIMITS.connections).optional(),
+  /** Its workspace is on from the first message. */
+  machine: z.strictObject({ knowsYou: z.boolean().optional() }).optional(),
   ...LibraryChoiceSchema.shape,
 });
 
@@ -258,11 +265,13 @@ const StartRunSchema = z
     parentTurnId: z.string().min(1).max(128).nullable().optional(),
     forkedFromRunId: z.string().min(1).max(128).nullable().optional(),
     shownCompanies: ShownCompaniesSchema.optional(),
+    /** Ids of files that were given for the workspace. */
+    givenFiles: z.array(z.string().min(1).max(64)).max(MACHINE_LIMITS.filesInMessage).optional(),
   })
   .refine(
     (v) =>
       ((v.content ?? v.prompt ?? '').trim().length > 0) ||
-      Boolean(v.attachments && v.attachments.length > 0),
+      Boolean(v.attachments?.length || v.givenFiles?.length),
     { message: 'Prompt content or at least one attachment is required.' },
   );
 
@@ -445,6 +454,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   const library = deps.library ?? NO_LIBRARY;
   const workflows = deps.workflows ?? NO_WORKFLOWS;
   const schedules = deps.schedules ?? NO_SCHEDULES;
+  const machines = deps.machines ?? NO_MACHINES;
 
   const pairingRateLimiter = deps.pairingRateLimiter ?? new PairingRateLimiter();
   const streamRegistry = deps.streamRegistry ?? new SessionStreamRegistry();
@@ -949,7 +959,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerWorkloadRoutes(app, authed, { repo, adapters });
   const savedTeams = registerSavedTeamRoutes(app, authed, { repo, config, adapters });
   registerSearchRoutes(app, authed, { db: repo.db });
-  registerAgainRoutes(app, authed, { config, repo, engine });
+  registerAgainRoutes(app, authed, { config, repo, engine, machines });
   registerWaitingRoutes(app, authed, waiting);
   const parts = {
     config,
@@ -959,6 +969,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     workflows,
     schedules,
     memory: new MemoryStore(repo.db),
+    machines,
     getBoundPort: () => getBoundPort?.(),
     publish: eventBus.publish.bind(eventBus),
   };
@@ -966,7 +977,11 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerWorkflowRoutes(app, authed, parts);
   const connections = registerConnectionRoutes(app, authed, parts);
   registerScheduleRoutes(app, authed, parts, connections);
-  registerMemoryRoutes(app, authed, parts);
+  registerMemoryRoutes(app, authed, {
+    ...parts,
+    toldOfWorkspace: (threadId, agent) => (engine.machineHere(threadId)?.agents.includes(agent) ? machines.told(threadId) : ''),
+  });
+  registerMachineRoutes(app, authed, parts);
   registerChangeRoutes(app, authed, { changes, repo });
 
   // ---------------------------------------------------------------------------
@@ -1073,6 +1088,10 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     assertProjectExists(repo, body.workspaceId);
     assertMayChangeFiles({ repo, changes }, body);
     assertProfileExists(repo, body.profileId);
+    if (body.machine) {
+      if (body.workspaceId || body.connections?.length) throw notTogether();
+      if (!machines.overview().setup?.isOn) throw needsMac();
+    }
     const chosen = changeChoice(library, null, body);
     const switchOn = connections.forNewThread(body.connections ?? [], c.get('auth'));
     const thread = repo.createThread({
@@ -1086,6 +1105,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       switchOn(thread.id);
       thread.connections = repo.getThread(thread.id)?.connections;
     }
+    if (body.machine) thread.machine = machines.switchOn(thread.id, body.machine);
     return c.json({ thread, ...(chosen ? { library: viewChosen(chosen) } : {}) }, 201);
   });
 
@@ -1128,6 +1148,8 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       planWaiting: engine.getPlanWaiting(id),
       waiting: waiting.view(id),
       ...(Object.keys(stages).length > 0 ? { stages } : {}),
+      // Only where there ever was one, so that nothing else changes.
+      ...(thread.machine ? { machine: machines.newsOf(id), givenFiles: machines.givenIn(id) } : {}),
       ...extrasOf(id),
     });
   });
@@ -1146,7 +1168,9 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     const body = guardJobs(await parseJsonBody(c, UpdateThreadSchema), config.secretGuardMode);
     assertChoiceLinked(adapters, body);
     assertProjectExists(repo, body.workspaceId);
-    assertMayChangeFiles({ repo, changes }, body, repo.getThread(id));
+    const before = repo.getThread(id);
+    assertMayChangeFiles({ repo, changes }, body, before);
+    if (before && (body.workspaceId || body.changeFiles)) assertNoMachine(repo.db, before);
     assertProfileExists(repo, body.profileId);
     const chosen = changeChoice(library, readChosenTexts(repo.db, id), body);
     if (body.team !== undefined) savedTeams.choose(id, body.team);
@@ -1234,7 +1258,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     return c.json({ ok: true, thread });
   });
 
-  registerExportRoutes(app, authed, { repo });
+  registerExportRoutes(app, authed, { repo, machines });
 
   // ---------------------------------------------------------------------------
   // 8. Thread-Scoped SSE Event Stream (Last-Event-ID Replay + Heartbeat)
@@ -1402,6 +1426,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         parentTurnId: body.parentTurnId,
         forkedFromRunId: body.forkedFromRunId,
         shownCompanies: body.shownCompanies,
+        ...(body.givenFiles?.length ? { givenFiles: body.givenFiles } : {}),
         ...(texts ? { extras: { texts } } : {}),
         typed: true,
       })

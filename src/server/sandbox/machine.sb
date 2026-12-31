@@ -1,0 +1,67 @@
+;; AI-Collab macOS Seatbelt profile for the program that runs the workspaces
+;;
+;; The workspace itself is the wall. This is the second one behind it: should
+;; anything ever come through a hole in that program, it finds its own folder
+;; and the internet, but nothing of the owner.
+;;
+;; `(allow default)`, because nobody promises what macOS needs to make a small
+;; computer. "Prepare" tries one in here. When macOS does not let it start, it
+;; runs without this, and the page on the Mac says so.
+;;
+;; The last rule that matches decides, but only among rules that name the same
+;; operation. All parameters are canonical paths and come over
+;; `sandbox-exec -D KEY=VALUE`.
+
+(version 1)
+(allow default)
+
+;; 1. No other program, and nobody else is asked to start or do something. The
+;;    program starts only itself.
+(deny process-exec*)
+(allow process-exec*
+  (literal (param "PROGRAM")))
+(deny lsopen)
+(deny job-creation)
+(deny appleevent-send)
+
+;; 2. Writing: the part of its folder that is for that. Not the program, and
+;;    not what the app writes down about it.
+(deny file-write*)
+(allow file-write*
+  (subpath (param "STATE_DIR"))
+  (subpath (param "TMP_DIR"))
+  (literal "/dev/null")
+  (literal "/dev/tty")
+  (literal "/dev/dtracehelper"))
+
+;; 3. Reading: nothing of the owner, of the app or of other disks.
+(deny file-read* file-read-data file-read-metadata file-read-xattr file-map-executable
+  (subpath "/Users")
+  (subpath "/Volumes")
+  (subpath "/Library/Keychains")
+  (subpath "/private/tmp")
+  (subpath "/private/var/folders")
+  (subpath "/private/var/root")
+  (subpath (param "HOME_DIR"))
+  (subpath (param "REPO_DIR"))
+  (subpath (param "APP_DATA_DIR")))
+;;    Before each start it looks whether others may write into a folder above
+;;    its own. For this macOS wants to open these folders, so it can see the
+;;    names in them, and nothing below them.
+(allow file-read* file-read-data file-read-metadata file-read-xattr
+  (path-ancestors (param "DIR")))
+(allow file-read* file-read-data file-read-metadata file-read-xattr
+  (subpath (param "DIR")))
+(allow file-map-executable
+  (subpath (param "PROGRAM_DIR")))
+
+;; 4. No keychain and no clipboard.
+(deny mach-lookup
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.securityd.xpc")
+  (global-name "com.apple.secd")
+  (global-name "com.apple.pasteboard.1"))
+
+;; 5. The internet, but no program on this Mac, under any of its addresses.
+(deny network-outbound
+  (remote ip "localhost:*"))

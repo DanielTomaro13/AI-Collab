@@ -19,14 +19,20 @@ async function ask({ port, key }: { port: number; key: string }, method: string,
   return reply.error?.message ?? reply.result?.content?.map((part) => part.text).join('\n') ?? '';
 }
 
+/** Says hello as a real program does, and then calls one tool after the other. `args`: JSON. */
+export async function openTools({ port, key }: { port: number; key: string }, signal: AbortSignal): Promise<(name: string, args: string) => Promise<string>> {
+  await ask({ port, key }, 'initialize', '{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mock","version":"1"}}', signal);
+  await ask({ port, key }, 'tools/list', '{}', signal);
+  return (name, args) => ask({ port, key }, 'tools/call', `{"name":"${name}","arguments":${args}}`, signal);
+}
+
 /** Calls the tools that the question names, one after the other, and gives back what came of each. */
 export async function useWishedTools(req: AdapterTurnRequest): Promise<string[]> {
   if (!req.gateway) return [];
-  await ask(req.gateway, 'initialize', '{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mock","version":"1"}}', req.signal);
-  await ask(req.gateway, 'tools/list', '{}', req.signal);
+  const call = await openTools(req.gateway, req.signal);
   const answers: string[] = [];
-  for (const [, name = '', args = '{}'] of currentRequest(req.prompt).matchAll(WISH)) {
-    answers.push(await ask(req.gateway, 'tools/call', `{"name":"${name}","arguments":${args}}`, req.signal));
-  }
+  for (const [, name = '', args = '{}'] of currentRequest(req.prompt).matchAll(WISH)) answers.push(await call(name, args));
   return answers;
 }
+
+export const wishesTools = (req: AdapterTurnRequest): boolean => currentRequest(req.prompt).search(WISH) >= 0;

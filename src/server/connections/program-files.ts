@@ -10,7 +10,7 @@ import { ServiceError, type ConnectionTarget } from './types.js';
 
 export { programsDirFor };
 export type ProgramTarget = Extract<ConnectionTarget, { package: string }>;
-export type ProgramConfig = Pick<AppConfig, 'dataDir' | 'sandboxDir'>;
+export type ProgramConfig = Pick<AppConfig, 'dataDir' | 'sandboxDir'> & { paths: Pick<AppConfig['paths'], 'machinesDir'> };
 
 /**
  * `code` was installed and is only read from then on. `state` belongs to the program. The paths are those on the disk:

@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useState, type ReactNode } from 'react';
 import type { ThreadRecord } from '../../shared/types.js';
 import { useSheet } from '../lib/hooks.js';
+import { WorkspaceHere } from '../lib/use-workspaces.js';
 import { ArchiveIcon, CloseIcon, EditIcon, PinIcon, SaveIcon, TrashIcon } from './Icons.js';
 
 interface ConversationMenuProps {
@@ -29,6 +30,8 @@ export function ConversationMenu({
   onDelete,
 }: ConversationMenuProps) {
   const dialogRef = useSheet(open);
+  const { overview: workspaces } = useContext(WorkspaceHere);
+  const hasWorkspace = thread !== null && Boolean(workspaces?.machines.some(({ threadId }) => threadId === thread.id));
   const [newTitle, setNewTitle] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   useEffect(() => setNewTitle(null), [open]);
@@ -135,7 +138,7 @@ export function ConversationMenu({
                   : 'Out of the list, but kept. The search still finds it.',
                 thenClose(onArchive),
               )}
-              {item(<TrashIcon size={18} />, 'Delete', '', thenClose(onDelete))}
+              {item(<TrashIcon size={18} />, 'Delete', hasWorkspace ? 'With its workspace and everything in it' : '', thenClose(onDelete))}
             </div>
           )
         )}

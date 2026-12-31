@@ -1,15 +1,20 @@
-import { useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import type { AccessLimitPatch, AccessOverview } from '../../../shared/access.js';
 import type { LinkedId, ProfileRecord, ProviderHealth, ProviderId } from '../../../shared/types.js';
 import type { UsageOverview } from '../../../shared/usage.js';
 import { agentName } from '../../../shared/wording.js';
 import { useSheet } from '../../lib/hooks.js';
-import type { AisPage, AisSheetState } from '../../lib/use-ais-sheet.js';
+import { fileNameOf } from '../../lib/machines.js';
+import { placeOf, type AisPage, type AisSheetState } from '../../lib/use-ais-sheet.js';
 import type { ConnectionsState } from '../../lib/use-connections.js';
 import type { Toast } from '../../lib/use-library-entries.js';
 import { useWorkload } from '../../lib/use-workload.js';
+import { WorkspaceHere } from '../../lib/use-workspaces.js';
 import { BrokenPanel, ErrorBoundary } from '../ErrorBoundary.js';
 import { ChevronIcon, CloseIcon } from '../Icons.js';
+import { WorkspaceFiles } from '../machines/WorkspaceFiles.js';
+import { WorkspaceList } from '../machines/WorkspaceList.js';
+import { WorkspacePage } from '../machines/WorkspacePage.js';
 import { MemoryPage } from '../memory/MemoryPage.js';
 import { AiList } from './AiList.js';
 import { AiPage } from './AiPage.js';
@@ -48,11 +53,21 @@ export interface AisSheetProps {
 }
 
 function titleOf(page: AisPage): string {
-  if (page.at === 'ai') return agentName(page.id);
-  return page.at === 'memory' ? 'Remembered' : 'Your AIs';
+  switch (page.at) {
+    case 'ai':
+      return agentName(page.id);
+    case 'memory':
+      return 'Remembered';
+    case 'machines':
+      return 'Workspaces';
+    case 'machine':
+      return 'Workspace';
+    case 'files':
+      return page.path === '' ? 'Files' : fileNameOf(page.path);
+    case 'list':
+      return 'Your AIs';
+  }
 }
-
-const placeOf = (page: AisPage): string => (page.at === 'ai' ? page.id : page.at);
 
 /** The one place for each AI: whether it can answer, how full it is, what it did, may use and remembers. */
 export function AisSheet({ sheet, ...app }: AisSheetProps) {
@@ -100,13 +115,15 @@ export function AisSheet({ sheet, ...app }: AisSheetProps) {
 /** Every page stays where it is while another one lies on it, so that going back leads to the same place. */
 function Pages({ sheet, ...app }: AisSheetProps) {
   const { online, providers, onOpenThread, onToast } = app;
+  const { overview, act, onThread } = useContext(WorkspaceHere);
+  const ofWorkspaces = { overview, act, online, onToast };
   const week = useWorkload('7', null, `${app.change}|${online}`, onToast);
   const top = placeOf(sheet.page);
   return (
     <>
       <div className="sheet-body" hidden={top !== 'list'}>
         <ErrorBoundary fallback={<BrokenPanel />}>
-          <AiList {...app} week={week} onShowAi={sheet.showAi} onShowMemory={sheet.showMemory} />
+          <AiList {...app} week={week} onShowAi={sheet.showAi} onShowMemory={sheet.showMemory} onShowMachines={sheet.showMachines} />
         </ErrorBoundary>
       </div>
       {sheet.pages.map((page) => (
@@ -114,6 +131,21 @@ function Pages({ sheet, ...app }: AisSheetProps) {
           <ErrorBoundary fallback={<BrokenPanel />}>
             {page.at === 'ai' && <AiPage {...app} agent={page.id} week={week} onShowMemory={sheet.showMemory} />}
             {page.at === 'memory' && <MemoryPage providers={providers} onOpenThread={onOpenThread} />}
+            {page.at === 'machines' && <WorkspaceList {...ofWorkspaces} providers={providers} onOpen={sheet.showMachine} />}
+            {page.at === 'machine' && (
+              <WorkspacePage
+                {...ofWorkspaces}
+                id={page.id}
+                isShown={placeOf(page) === top}
+                onOpenFiles={(path) => sheet.showFiles(page.id, path)}
+                onOpenThread={onOpenThread}
+                onThread={onThread}
+                onGone={sheet.back}
+              />
+            )}
+            {page.at === 'files' && (
+              <WorkspaceFiles {...ofWorkspaces} id={page.id} path={page.path} onOpenFiles={(path) => sheet.showFiles(page.id, path)} />
+            )}
           </ErrorBoundary>
         </div>
       ))}

@@ -166,7 +166,7 @@ If the user wrote something below your last result, follow it. Nobody can answer
 
 - **It has more room than your own texts:** 20,000 characters with the texts beside it. It goes along with each message for which you choose it, so a long one uses more of your plan.
 - **What it wants to use** counts as `helps`: the app says that it works better with web search, a folder, or a connection, and switches nothing on.
-- **A skill that starts programs** cannot do that here. The page says "may not work here".
+- **A skill that starts programs** cannot do that on your Mac. The page says "may not work here".
 - **Its page in the library** says where it is from, which version it is, and what was left out. A newer version comes only when you press **Look for a newer one** on the Mac and take it. If you had changed the text yourself, your changes are replaced; the page says so first.
 
 ## What makes a text good

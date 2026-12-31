@@ -5,6 +5,7 @@ import { otherAgents, type OtherAgents } from '../lib/again.js';
 import { MemoryHere } from '../lib/ais-context.js';
 import { generateIdempotencyKey } from '../lib/api.js';
 import { useSheet } from '../lib/hooks.js';
+import { isInWorkspace } from '../lib/machines.js';
 import { startFrom } from '../lib/memory.js';
 import { AgentMark } from './AgentMark.js';
 import { AskingCosts } from './AskingCosts.js';
@@ -154,7 +155,7 @@ export function OwnMessageMenu({
                     </span>
                     <span className="option-card-desc">
                       {others.how === 'beside'
-                        ? 'It answers the same question, next to the others.'
+                        ? `It answers the same question, next to the others${isInWorkspace(run) ? ' and without the workspace' : ''}.`
                         : 'It answers the same question on its own.'}
                     </span>
                     <div className="own-message-agent-row">

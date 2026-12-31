@@ -1,0 +1,470 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { AppError, ERROR_CODES } from '../../shared/errors.js';
+import {
+  WALL_WAYS, type MachineCode, type MachineNews, type MachineStep, type MachinesOverview, type MachineView, type MachineWait, type WallCheck,
+} from '../../shared/machines.js';
+import type { ProviderId } from '../../shared/types.js';
+import type { Clock } from '../clock.js';
+import type { AppConfig } from '../config.js';
+import { GatewayServer } from '../connections/gateway.js';
+import type { DbClient } from '../db/client.js';
+import type { Logger } from '../logger.js';
+import { assertNothingElseUsed, needsMac } from './apart.js';
+import { MachineEnded, WithoutMachine } from './ended.js';
+import { dropGiven, dropOldGiven, giveAgain, keepGiven, sendGiven } from './given.js';
+import { Holder, type Hold, type HolderDeps, type Woken } from './holder.js';
+import { putIn } from './into.js';
+import { madeDirOf, offersDelete, tidyMachines, tidyMade } from './keeper.js';
+import { LineEnded, Refused, type MachineLine } from './line.js';
+import { fetchMade } from './made.js';
+import { placeFor } from './places/index.js';
+import { PlaceTrouble, type Place } from './places/types.js';
+import { isElsewhere, lowerSetup, readSetup, shownSetup, writeWall, type SetupRecord } from './setup.js';
+import { stateOf } from './state.js';
+import { MachineStore, shownMade, type MachineRecord } from './store.js';
+import { machineParagraph } from './texts.js';
+import { MachineTurn, type TurnDeps } from './turn.js';
+import type { Machines, MachineTurnOpen } from './types.js';
+
+export { NO_MACHINES, type Machines, type MachineTurnOpen } from './types.js';
+
+export interface MachinesDeps {
+  db: DbClient;
+  config: AppConfig;
+  clock: Clock;
+  logger: Logger;
+  /** Tells the open screens of a conversation. */
+  publish(event: { threadId: string; type: 'machine.updated'; payload: MachineNews } | { threadId: string; type: 'machine_step.updated'; payload: { step: MachineStep } }): void;
+  /** Another one than the set-up says, for tests. */
+  place?: Place;
+  /** On the disk where the machines are. */
+  freeBytes?(): Promise<number>;
+  lineOptions?: HolderDeps['lineOptions'];
+  answerMs?: TurnDeps['answerMs'];
+  tools?: TurnDeps['tools'];
+}
+
+/** So many of the newest steps are on the page of a workspace. */
+const STEPS_SHOWN = 100;
+/** A look at what runs now is for a screen that asks again soon. */
+const LINES_MS = 2_000;
+/** So many of the newest commands the next AI is told of. */
+const COMMANDS_TOLD = 5;
+
+const refuse = (message: string, problem?: MachineCode, status = 409): AppError =>
+  new AppError({ code: status === 404 ? ERROR_CODES.NOT_FOUND : ERROR_CODES.VALIDATION_ERROR, message, status, problem });
+const gone = (): AppError => refuse('This workspace is not there any more.', undefined, 404);
+
+/** Rejects as soon as nobody waits any more. What was begun goes on until it notices. */
+function whileWanted<T>(what: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const giveUp = (): void => reject(signal.reason as Error);
+    if (signal.aborted) return giveUp();
+    signal.addEventListener('abort', giveUp, { once: true });
+    what.then(resolve, reject).finally(() => signal.removeEventListener('abort', giveUp));
+  });
+}
+
+/** A computer of its own for the agents of each conversation, where the owner has set that up on the Mac. */
+export function createMachines(deps: MachinesDeps): Machines {
+  const { db, config, clock, logger, publish } = deps;
+  const { machinesDir, madeDir, attachmentsDir } = config.paths;
+  const store = new MachineStore(db);
+  const gateway = new GatewayServer();
+  /** What a run holds. The step that tells it to go on with another answer gets the same one. */
+  const holds = new Map<string, Hold>();
+  let known: { holder: Holder; place: Place } | null = null;
+
+  const setup = (): SetupRecord | null => readSetup(db, config);
+
+  /** From the first moment on in which there is a set-up. Whatever was left over is tidied up before anything else. */
+  function here(): { holder: Holder; place: Place } | null {
+    const ready = setup();
+    if (!ready) return null;
+    if (known) return known;
+    const place = deps.place ?? placeFor(ready.place, ready.home, config, logger);
+    const holder = new Holder({
+      place, store, clock, logger, setup,
+      freeBytes: deps.freeBytes ?? (place.kind === 'pretend' ? async () => Infinity : async () => {
+        const { bavail, bsize } = await fs.promises.statfs(machinesDir);
+        return bavail * bsize;
+      }),
+      mayWake: async () => {
+        const before = setup()?.wall ?? null;
+        const now = await place.mayStart?.(before);
+        if (now?.wall && now.wall !== before) writeWall(db, now.wall);
+        return now?.words ?? null;
+      },
+      lineOptions: deps.lineOptions,
+      changed: (threadIds) => {
+        for (const threadId of threadIds) tell(threadId);
+      },
+      wentOff: (machineId) => {
+        for (const step of store.leaveSteps(machineId, 'stopped', clock.now())) stepChanged(store.threadOfStep(step.id), step);
+      },
+    });
+    known = { holder, place };
+    void holder.inRow(() => tidyMachines({ place, store, setup: ready, logger })).catch((error: unknown) => {
+      logger.warn('workspaces_not_tidy', { error: String(error) });
+    });
+    return known;
+  }
+
+  const holder = (): Holder => here()?.holder ?? raise(needsMac());
+  const recordOf = (id: string): MachineRecord => store.get(id) ?? raise(gone());
+
+  const stepChanged = (threadId: string | null, step: MachineStep): void => {
+    if (threadId) publish({ threadId, type: 'machine_step.updated', payload: { step } });
+  };
+  const tell = (threadId: string): void => {
+    if (!db.isClosed) publish({ threadId, type: 'machine.updated', payload: newsOf(threadId) });
+  };
+
+  function viewOf(record: MachineRecord & { threadId: string }): MachineView {
+    const { id, threadId, title, bytes, madeAt, usedAt } = record;
+    const now = known?.holder;
+    const using = now?.using();
+    const state = now?.stateOf(id) ?? 'asleep';
+    const isOff = !setup()?.isOn || store.switchOf(threadId)?.isOn !== true;
+    return {
+      id, threadId, title, bytes, madeAt, usedAt,
+      state: state === 'asleep' && isOff ? 'off' : state,
+      ...(using?.machineId === id ? { work: { agent: using.agent, since: using.since, why: using.why } } : {}),
+      offersDelete: offersDelete(record, clock.now()),
+    };
+  }
+
+  /** Also one that is not made yet, once the conversation has asked for it. */
+  const shown = (): MachineView[] => store.list().flatMap((record) => (record.threadId === null ? [] : [viewOf({ ...record, threadId: record.threadId })]));
+
+  function waits(): MachineWait[] {
+    const now = known?.holder;
+    if (!now) return [];
+    const using = now.using();
+    const behind = using ? { threadId: using.threadId, title: store.get(using.machineId)?.title ?? '', agent: using.agent } : null;
+    return now.waits().map(({ threadId, runId, messageId, agent, since }) => ({ threadId, runId, messageId, agent, since, behind }));
+  }
+
+  function newsOf(threadId: string): MachineNews {
+    const record = store.ofThread(threadId);
+    return {
+      machine: record ? viewOf({ ...record, threadId }) : null,
+      wait: waits().find((wait) => wait.threadId === threadId) ?? null,
+    };
+  }
+
+  function overview(): MachinesOverview {
+    const now = setup();
+    if (now) here();
+    return {
+      setup: now ? shownSetup(now) : null,
+      ...(isElsewhere(db, config) ? { isElsewhere: true } : {}),
+      machines: now ? shown() : [],
+      waits: waits(),
+      bytes: now ? store.list().reduce((sum, { bytes }) => sum + bytes, 0) : 0,
+    };
+  }
+
+  /** For the owner, who has it on the screen that it is awake. */
+  async function through<T>(id: string, what: (line: MachineLine) => Promise<T>): Promise<T> {
+    const open = holder().lineOf(recordOf(id).id);
+    if (!open) throw refuse('The workspace is asleep. Wake it to see its files.', 'machine_asleep');
+    try {
+      return await what(open.line);
+    } catch (error) {
+      if (error instanceof Refused) throw refuse(error.message, undefined, error.code === 'not_found' ? 404 : 400);
+      if (!(error instanceof LineEnded)) throw error;
+      void known?.holder.stop(id, new MachineEnded('away'));
+      throw new MachineEnded('away');
+    }
+  }
+
+  /** What the owner has sent goes in, and the AI is told what is there. */
+  async function furnish(
+    { line, found }: Woken, hold: Hold, { threadId, runId, signal }: { threadId: string; runId: string; signal: AbortSignal },
+  ): Promise<{ state: string; notices: string[] }> {
+    const { machineId } = hold;
+    const put = await putIn({ store, attachmentsDir, madeDir }, { machineId, threadId, line, signal, begins: () => hold.doing('Putting in what you sent') });
+    const question = store.questionOf(runId);
+    const { madeAt } = recordOf(machineId);
+    const state = await stateOf(line, {
+      isEmptyAgain: found === 'lost', put, signal,
+      sentNow: store.sentIn(threadId).filter(({ messageId }) => messageId === question),
+      // Those of an earlier one say nothing about this one.
+      steps: store.lastCommands(machineId, madeAt, COMMANDS_TOLD),
+    });
+    return { state, notices: put.leftOut.map(({ file, why }) => `“${file.name}” did not go into the workspace. ${why}`) };
+  }
+
+  async function openTurn(o: Parameters<Machines['openTurn']>[0]): Promise<MachineTurnOpen | null> {
+    const { threadId, runId, messageId, agent, signal } = o;
+    const now = here();
+    if (!now) throw new MachineEnded('taken');
+    let hold = holds.get(runId);
+    if (hold) hold.passTo({ messageId, agent });
+    else {
+      try {
+        hold = await now.holder.take({ threadId, runId, messageId, agent }, signal);
+      } catch (error) {
+        if (error instanceof WithoutMachine) return null;
+        throw error;
+      }
+      holds.set(runId, hold);
+    }
+    const { machineId, signal: ended } = hold;
+    const over = AbortSignal.any([ended, signal]);
+    const woken = await whileWanted(hold.wake(), over);
+    let furnished: Awaited<ReturnType<typeof furnish>>;
+    try {
+      furnished = await furnish(woken, hold, { threadId, runId, signal: over });
+    } catch (error) {
+      if (over.aborted) throw over.reason;
+      if (!(error instanceof LineEnded)) throw error;
+      const away = new MachineEnded('away');
+      await now.holder.stop(machineId, away);
+      // The holder may know better why it is gone.
+      throw ended.aborted ? ended.reason : away;
+    }
+    const of = { threadId, runId, messageId, agent };
+    store.answerBegins({ ...of, machineId }, clock.now());
+    const turn = new MachineTurn(
+      {
+        store, now: () => clock.now(), stepChanged, answerMs: deps.answerMs, tools: deps.tools,
+        stop: (id, why) => void now.holder.stop(id, why),
+      },
+      of, hold, woken,
+    );
+    const way = await gateway.open(turn);
+    let closing: Promise<void> | null = null;
+    let stopping: Promise<void> | null = null;
+    const end = async (isStopped: boolean): Promise<void> => {
+      way.close();
+      try {
+        await turn.close(isStopped);
+        const more = isStopped || woken.line.ended ? 0 : await fetchMade(
+          { store, madeDir, now: () => clock.now(), failed: (error) => logger.warn('workspace_result_not_fetched', { runId, error: String(error) }) },
+          { machineId, ...of }, woken.line,
+        );
+        await stopping;
+        store.answerEnds(messageId, { by: ended.aborted ? (ended.reason as MachineEnded).why : null, more }, clock.now());
+      } catch (error) {
+        logger.warn('workspace_answer_not_closed', { runId, error: String(error) });
+      }
+    };
+    const close: MachineTurnOpen['close'] = async ({ isStopped = false } = {}) => {
+      // Also in the middle of a quiet end. Whatever is still being fetched ends with it.
+      if (isStopped) stopping ??= endRun(runId, { isStopped });
+      closing ??= end(isStopped);
+      await Promise.allSettled([closing, stopping]);
+    };
+    // Whoever begins to listen now would never hear of an end that has been there already.
+    if (over.aborted) {
+      await close({ isStopped: true });
+      throw over.reason as Error;
+    }
+    const { state, notices } = furnished;
+    return { gateway: way, paragraph: machineParagraph({ folders: woken.folders, state }), notices, signal: ended, close };
+  }
+
+  async function endRun(runId: string, { isStopped = false }: { isStopped?: boolean } = {}): Promise<void> {
+    const hold = holds.get(runId);
+    if (!hold) return;
+    holds.delete(runId);
+    await hold.release({ isStopped });
+  }
+
+  /** The conversation has none any more. `isOver`: the conversation itself is gone. */
+  async function remove(record: MachineRecord): Promise<void> {
+    const known = here();
+    // Of a set-up that is not here nothing can be deleted. Whoever has it does that.
+    if (known) await known.holder.remove(record.id);
+    if (record.threadId) tell(record.threadId);
+  }
+
+  return {
+    agentsFor(threadId) {
+      const now = setup();
+      return now?.isOn && store.switchOf(threadId)?.isOn && here() ? now.agents : [];
+    },
+    told(threadId) {
+      const known = here();
+      if (!known) return '';
+      const ref = store.ofThread(threadId)?.ref;
+      // A pretend one has its folder only once it is there. In a real one it is always the same.
+      return machineParagraph({ folders: ref || known.place.kind === 'vm' ? known.place.folders(ref ?? '') : { work: '/work' } });
+    },
+    openTurn,
+    endRun,
+    sendGiven: (threadId, messageId, ids) => sendGiven(store, threadId, messageId, ids),
+    async removeLeft(threadId) {
+      await fs.promises.rm(madeDirOf(madeDir, threadId), { recursive: true, force: true });
+      // Its row has lost the conversation, so whatever has none is meant.
+      for (const record of store.list()) if (record.threadId === null) await remove(record);
+    },
+
+    overview,
+    newsOf,
+    async detail(id) {
+      const record = recordOf(id);
+      if (record.threadId === null) throw gone();
+      const steps = store.lastSteps(id, STEPS_SHOWN);
+      const current = steps.find(({ state, tool }) => state === 'running' && tool === 'workspace_run');
+      const line = known?.holder.lineOf(id)?.line;
+      let lines = '';
+      if (current && line) {
+        const look = await line.look(current.id, { waitMs: 0, signal: AbortSignal.timeout(LINES_MS) }).catch(() => null);
+        if (look) lines = look.isWhole ? look.head : look.tail;
+      }
+      // The look may have taken a moment.
+      const now = recordOf(id);
+      if (now.threadId === null) throw gone();
+      return { ...viewOf({ ...now, threadId: now.threadId }), size: now.size, sentBytes: now.sentBytes, lines, steps };
+    },
+    async stop(id) {
+      if (id !== null) recordOf(id);
+      await known?.holder.stop(id);
+    },
+    async fresh(id) {
+      recordOf(id);
+      await holder().remove(id, { isFresh: true });
+    },
+    async remove(id) {
+      const record = recordOf(id);
+      const { threadId } = record;
+      const before = threadId ? store.switchOf(threadId) : null;
+      if (threadId && before) store.switchThread(threadId, { ...before, isOn: false });
+      holder();
+      await remove(record);
+    },
+    async wake(id) {
+      const { threadId } = recordOf(id);
+      if (!setup()?.isOn) throw needsMac();
+      const now = holder();
+      const using = now.using();
+      if ((using && using.threadId !== threadId) || (!using && now.waits().length > 0)) {
+        throw refuse('Another workspace is in use. One is awake at a time.', 'machine_in_use');
+      }
+      await now.wakeByOwner(id);
+    },
+    async lower({ isOn, withoutAgents }) {
+      if (!setup()) throw needsMac();
+      lowerSetup(db, { isOn, withoutAgents });
+      const now = known?.holder;
+      const taken = new MachineEnded('taken');
+      const isMeant = (agent: ProviderId): boolean => isOn === false || withoutAgents?.includes(agent) === true;
+      now?.endWaits(({ agent }) => isMeant(agent), taken);
+      const using = now?.using();
+      if (now && using && isMeant(using.agent)) await now.stop(using.machineId, taken);
+      else if (now && isOn === false) await now.stop(null, taken);
+      for (const { threadId } of shown()) tell(threadId);
+      return overview();
+    },
+    async check() {
+      const at = holder();
+      if (at.using()) throw refuse('The workspace is in use. Try again when it is done.', 'machine_in_use');
+      const nothing: WallCheck = { at: clock.now(), checkedFor: '', lines: WALL_WAYS.map((to) => ({ to, found: 'not_tried' })) };
+      try {
+        writeWall(db, await at.alone(async () => (await here()!.place.checkWall?.(setup()?.wall)) ?? nothing));
+      } catch (error) {
+        if (!(error instanceof PlaceTrouble)) throw error;
+        logger.warn('workspace_not_checked', { why: error.why, cause: String(error.cause) });
+        writeWall(db, { ...nothing, yesTo: setup()?.wall?.yesTo });
+        throw refuse(error.message);
+      }
+      return overview();
+    },
+    switchOn(threadId, { knowsYou }) {
+      if (!setup()?.isOn) throw needsMac();
+      const before = store.switchOf(threadId);
+      if (before?.isOn !== true) assertNothingElseUsed(db, threadId);
+      const machine = { isOn: true, knowsYou: knowsYou ?? before?.knowsYou ?? false };
+      store.switchThread(threadId, machine);
+      tell(threadId);
+      return machine;
+    },
+    async switchOff(threadId) {
+      const before = store.switchOf(threadId);
+      if (!before) return null;
+      const machine = { ...before, isOn: false };
+      store.switchThread(threadId, machine);
+      const record = store.ofThread(threadId);
+      if (record) await known?.holder.stop(record.id, new MachineEnded('taken'));
+      tell(threadId);
+      return machine;
+    },
+    answerWithout: (runId) => known?.holder.goOnWithout(runId) ?? false,
+    look: (id, at, from) =>
+      through(id, async (line) => {
+        try {
+          return { kind: 'folder', ...(await line.list(at, from)) };
+        } catch (error) {
+          // A file is no folder that could be found. What is not there either way says so by itself.
+          if (!(error instanceof Refused) || error.code !== 'not_found') throw error;
+          return { kind: 'text', ...(await line.read(at, { from: Math.max(1, from) })) };
+        }
+      }),
+    download: (id, at) =>
+      through(id, async (line) => {
+        const pieces = line.pieces(at, { mostBytes: Number.MAX_SAFE_INTEGER });
+        const first = await pieces.next();
+        return {
+          name: path.posix.basename(at),
+          pieces: (async function* () {
+            if (first.value) yield first.value;
+            for await (const piece of pieces) {
+              // So that it does not fall asleep in the middle of a large one.
+              known?.holder.lineOf(id);
+              yield piece;
+            }
+          })(),
+        };
+      }),
+    async give(threadId, name, pieces) {
+      if (!store.switchOf(threadId)?.isOn) throw refuse('Switch the workspace on first. Then it can take any file.');
+      return keepGiven({ store, madeDir, secretGuardMode: config.secretGuardMode, now: () => clock.now() }, threadId, name, pieces);
+    },
+    giveAgain: (threadId, messageId) => giveAgain({ store, madeDir, now: () => clock.now() }, threadId, messageId),
+    takeBack: (threadId, id) => dropGiven({ store, madeDir }, { threadId, id }),
+    givenIn: (threadId) => store.givenIn(threadId),
+    answerOf(messageId) {
+      const answer = store.answer(messageId);
+      if (!answer) return null;
+      const { sentBytes, endedBy, moreMade } = answer;
+      return {
+        steps: store.stepsOf(messageId), made: store.madeIn(messageId).map(shownMade), sentBytes,
+        ...(endedBy ? { endedBy } : {}), ...(moreMade > 0 ? { moreMade } : {}),
+      };
+    },
+    countMade: (runId) => store.countMade(runId),
+    made(id) {
+      const file = store.oneMade(id);
+      return file && { file: shownMade(file), path: file.stored === null ? null : path.join(madeDirOf(madeDir, file.threadId), file.stored) };
+    },
+
+    recover() {
+      // Nobody saw the end of what was running when the app went away.
+      store.leaveSteps(null, 'unknown', clock.now());
+      // Like machines that nobody remembers: after a restore they can still be wanted.
+      if (setup()?.isOn) tidyMade(db, madeDir);
+      here();
+    },
+    tidy() {
+      store.forgetOldSteps(clock.now());
+      if (setup()?.isOn) void here()?.place.lookAtVersion?.().catch((error: unknown) => logger.warn('workspace_version_not_looked_at', { error: String(error) }));
+      void dropOldGiven({ store, madeDir }, clock.now()).catch((error: unknown) => logger.warn('workspace_files_not_tidy', { error: String(error) }));
+    },
+    async end() {
+      holds.clear();
+      await known?.holder.end();
+      await gateway.stop();
+    },
+    async settled() {
+      await known?.holder.settled();
+    },
+  };
+}
+
+function raise(error: Error): never {
+  throw error;
+}

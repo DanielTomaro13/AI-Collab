@@ -97,6 +97,18 @@ const pagesIn = ({ filename, text }: NamedText): string | null => (isPdfName(fil
 
 const quoted = (names: readonly string[]): string => names.map((name) => `"${name}"`).join(', ');
 
+/** By its name alone. */
+export function assertNotForSecrets(name: string, mode: SecretGuardMode): void {
+  if (mode === 'off' || !isSecretPath(name)) return;
+  throw new AppError({
+    code: ERROR_CODES.SECRET_DETECTED,
+    message: `"${name}" is a file for passwords or keys, so it was not sent.`,
+    status: 422,
+    retryable: false,
+    actionHint: 'Take the file out, then send the message again.',
+  });
+}
+
 /**
  * Turns the files of a message into text for the agents. Throws an error for the owner to read when
  * one of them cannot be used. `notices` say what was changed.
@@ -112,15 +124,7 @@ export function prepareTextFiles(
   const whole = inputs.map(({ filename: name, dataBase64 }) => {
     const isPdf = isPdfName(name);
     if (!isPdf && !isTextFileName(name)) throw refused(`"${name}" is not a text file, so it cannot be added.`);
-    if (rules.secretGuardMode !== 'off' && isSecretPath(name)) {
-      throw new AppError({
-        code: ERROR_CODES.SECRET_DETECTED,
-        message: `"${name}" is a file for passwords or keys, so it was not sent.`,
-        status: 422,
-        retryable: false,
-        actionHint: 'Take the file out, then send the message again.',
-      });
-    }
+    assertNotForSecrets(name, rules.secretGuardMode);
     const bytes = Buffer.from(dataBase64, 'base64');
     if (bytes.length > MAX_TEXT_FILE_BYTES) {
       throw refused(`"${name}" is too big. A text file can have up to ${MAX_TEXT_FILE_BYTES / 1024} KB.`);

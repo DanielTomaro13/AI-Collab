@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { TOOL_LIMITS } from '../../shared/connections.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import type { ProviderId } from '../../shared/types.js';
-import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
 import { splitAddress } from './address.js';
 import { keysOf } from './keys.js';
 import { removeProgram } from './program.js';
+import type { ProgramConfig } from './program-files.js';
 import { ConnectionStore, toolKey } from './store.js';
 import { freeSlug, oneLine } from './tools.js';
 import type { ConnectionRecord, ConnectionTool, NewConnection, ToolChange } from './types.js';
@@ -166,7 +166,7 @@ export class Widen {
 /** Takes a connection away with its keys and its program. A sign-in that is still open writes no new keys after this. */
 export async function removeConnection(
   connection: Pick<ConnectionRecord, 'id' | 'kind'>,
-  { config, db }: { config: Pick<AppConfig, 'dataDir' | 'sandboxDir'>; db: DbClient },
+  { config, db }: { config: ProgramConfig; db: DbClient },
 ): Promise<void> {
   const keys = keysOf(config.dataDir);
   await keys.alone(connection.id, async () => {

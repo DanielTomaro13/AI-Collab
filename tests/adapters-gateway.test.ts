@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AGY_TOOL_PREFIX, ensureAgyWorkspace, makeAgyTurnFolder } from '../src/server/adapters/antigravity-guard.js';
 import { CodexEventReader } from '../src/server/adapters/codex.js';
 import { ensureGrokAccessHome, ensureGrokToolsHome, GrokToolReader } from '../src/server/adapters/grok-access.js';
-import { takesTools } from '../src/server/adapters/turn-gateway.js';
+import { takesMachine, takesTools } from '../src/server/adapters/turn-gateway.js';
 import type { TurnGateway } from '../src/shared/connections.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import { PROVIDER_IDS, type ProviderId } from '../src/shared/types.js';
@@ -115,6 +115,17 @@ describe('a turn with tools', () => {
     expect(settings).toContain('features.code_mode.direct_only_tool_namespaces=["mcp__collab"]');
     expect(settings.find((setting) => setting.startsWith('developer_instructions='))).toContain('mcp__collab');
     expect(env.AI_COLLAB_GATEWAY_KEY).toBe(KEY);
+  });
+
+  it('tells Codex in a workspace that it runs commands there, and not on the computer of the user', async () => {
+    const { turn, runs } = setupCli('codex', prints(answers('codex')));
+    await turn({ gateway: gateway(), access: { web: false, projectDir: null, changes: false, machine: true } });
+    const { argv } = runs()[0]!;
+    const told = argv.filter((_, i) => argv[i - 1] === '-c').filter((setting) => setting.startsWith('developer_instructions='));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain('There you run commands');
+    expect(told[0]).toContain("on the user's computer, so never say");
+    expect(told[0]).not.toContain('services');
   });
 
   it('gives Grok a home folder of its own whose text is the same for every turn', async () => {
@@ -417,6 +428,12 @@ describe('when it goes wrong', () => {
     ]);
   });
 
+  it('ChatGPT says that it was the workspace where there is one', async () => {
+    const { turn } = setupCli('codex', `console.error('required MCP servers failed to initialize: collab: timed out'); process.exitCode = 1;`);
+    const events = await turn({ gateway: gateway(), access: { web: false, projectDir: null, changes: false, machine: true } });
+    expect(only(events, 'error')).toMatchObject([{ message: 'ChatGPT could not reach the workspace, so it did not answer. Tap Retry.' }]);
+  });
+
   const REFUSED = { codex: "The model 'gpt-9' does not exist", grok: 'unknown model id: grok-9' };
   it.each([['codex', false, 2], ['codex', true, 1], ['grok', false, 2], ['grok', true, 1]] as const)(
     'a model that %s refuses is replaced only while no service was called (%s)',
@@ -509,4 +526,8 @@ it('knows from which version on each program follows these settings', () => {
     expect(takesTools(provider, 'not a version')).toBe(false);
   }
   expect(takesTools('grok', 'grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]')).toBe(true);
+  // A workspace takes the same, and of Claude a newer one.
+  expect(['2.1.274 (Claude Code)', '2.1.273 (Claude Code)', undefined].map((line) => takesMachine('claude', line))).toEqual([true, false, false]);
+  expect([takesMachine('grok', first.grok[0]), takesMachine('grok', first.grok[1])]).toEqual([true, false]);
+  expect(takesMachine('own:study' as ProviderId, first.claude[0])).toBe(false);
 });

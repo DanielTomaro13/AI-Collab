@@ -16,8 +16,14 @@ export async function showMacPage(db: DbClient, start?: MacPageDeps['start']): P
   if (opens) openBrowser(page.once);
   process.stdout.write(`${opens ? 'The page opens in your browser. If it does not, open' : 'Open'} this address on your Mac:\n\n  ${page.url}\n\n`);
   process.stdout.write('Do not pass it on. Keep this window open while you use the page. To end it, press Ctrl+C.\n');
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => void page.close());
+  let tidies: NodeJS.Timeout | undefined;
+  const close = (): void => {
+    tidies ??= setTimeout(() => process.stdout.write('\nIt takes away what it has begun. This can take half a minute.\n'), 2_500);
+    void page.close();
+  };
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, close);
   await page.ended;
+  clearTimeout(tidies);
   process.stdout.write('\nThe page is closed.\n');
   // Work that does not listen, such as a request to a service, must not keep the window busy.
   setTimeout(() => process.exit(), 1_000).unref();

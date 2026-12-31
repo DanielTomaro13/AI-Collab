@@ -35,6 +35,8 @@ import { createLibrary, type Library } from './library/index.js';
 import { createMemory } from './memory/memory.js';
 import { MemoryStore } from './memory/store.js';
 import { createLogger, type Logger } from './logger.js';
+import { createMachines, type Machines, type MachinesDeps } from './machines/index.js';
+import { PRETEND_SETUP, readSetup, writeSetup } from './machines/setup.js';
 import { TraceStore } from './observability/trace.js';
 import { OrchestrationEngine } from './orchestrator/engine.js';
 import { ThreadEventBus } from './orchestrator/event-bus.js';
@@ -45,6 +47,8 @@ import { createPairingOffer, ensureCliToken, resolvePublicBaseUrl } from './secu
 import { createWorkflowRunner, type WorkflowRunner } from './workflows/index.js';
 
 const WAL_CHECKPOINT_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+/** One that hangs is switched off by its own clock, or at the next start. */
+const MACHINES_END_WAIT_MS = 10_000;
 const RUN_EVENT_PRUNE_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 const RUN_EVENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 /** A disk that does not answer can hold up a call for minutes. The app starts without that folder. */
@@ -85,6 +89,8 @@ export interface StartServerOptions {
   sseHeartbeatIntervalMs?: number;
   /** The time and the timers of what the app does by itself. */
   clock?: Clock;
+  /** For tests of workspaces, which want another place or shorter times. */
+  machines?: Partial<MachinesDeps>;
   /** Optional explicit server boot ID (defaults to random UUID). */
   bootId?: string;
 }
@@ -106,6 +112,7 @@ export interface RunningServer {
   readonly engine: OrchestrationEngine;
   readonly changes: FileChanges;
   readonly connections: Connections;
+  readonly machines: Machines;
   readonly pushService: WebPushService;
   readonly library: Library;
   readonly workflows: WorkflowRunner;
@@ -221,6 +228,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
   let adapters: AdapterRegistry | null = null;
   let caffeinate: CaffeinateHandle | null = null;
   let connections: Connections | null = null;
+  let machines: Machines | null = null;
   let walCheckpointTimer: ReturnType<typeof setInterval> | null = null;
   let runEventPruneTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -324,7 +332,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
     });
 
     hooks.onRunComplete('web-push', async (ctx) => {
-      await pushService.notifyRunComplete(ctx, changes.waitingFrom(ctx.threadId, ctx.runId));
+      await pushService.notifyRunComplete(ctx, { waiting: changes.waitingFrom(ctx.threadId, ctx.runId), made: machines?.countMade(ctx.runId) ?? 0 });
     });
 
     // The services of the owner, for turns that may use them. Steps of an earlier start are closed before anybody asks.
@@ -345,8 +353,15 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       },
     });
     connections.recover();
+
+    // A computer of its own for a conversation, where that was set up. What was left on by an earlier start goes off.
+    if (config.pretendMachines && !readSetup(db, config)) writeSetup(db, config, PRETEND_SETUP, Date.now());
+    machines = createMachines({ ...overrides.machines, db, config, clock, logger, publish: ({ payload, ...event }) => void bus.publish({ ...event, payload: { ...payload } }) });
+    machines.recover();
+    const activeMachines = machines;
+
     // Everything that starts now asks which agents can use them.
-    if (new ConnectionStore(db).usable().length > 0) await adapters.learnVersions(PROVIDER_IDS);
+    if (new ConnectionStore(db).usable().length > 0 || readSetup(db, config)) await adapters.learnVersions(PROVIDER_IDS);
 
     // 10. Orchestration Engine
     const engine = new OrchestrationEngine({
@@ -357,6 +372,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       hooks,
       changes,
       connections,
+      machines,
       memory: createMemory(new MemoryStore(db), adapters, logger),
       traceStore,
       logger,
@@ -392,6 +408,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       library,
       workflows,
       schedules,
+      machines,
     });
 
     // 13. Start HTTP server via @hono/node-server
@@ -475,6 +492,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
         }
         new ConnectionStore(activeDb).forgetOldResults(Date.now());
         new MemoryStore(activeDb).tidy();
+        activeMachines.tidy();
       } catch (err) {
         logger.warn('periodic_run_event_prune_failed', {
           error: err instanceof Error ? err.message : String(err),
@@ -549,6 +567,10 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
 
         // No turn is left that could use them.
         await endConnections(activeConnections, logger);
+        // Before the database closes, so that it is written down what each of them takes.
+        await atMost(activeMachines.end().catch((err: unknown) => {
+          logger.warn('shutdown_workspaces_error', { error: err instanceof Error ? err.message : String(err) });
+        }), MACHINES_END_WAIT_MS);
 
         await atMost(changes.noWriters(), LAST_WRITES_WAIT_MS);
 
@@ -638,6 +660,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       engine,
       changes,
       connections: activeConnections,
+      machines: activeMachines,
       pushService,
       library,
       workflows,
@@ -673,6 +696,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       }
     }
     await connections?.stop().catch(() => undefined);
+    await machines?.end().catch(() => undefined);
     if (db && !db.isClosed) {
       try {
         db.close();

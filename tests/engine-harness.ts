@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import type { Clock } from '../src/server/clock.js';
-import { startServer } from '../src/server/index.js';
+import { startServer, type StartServerOptions } from '../src/server/index.js';
 import type { LockScreenSafePushPayload } from '../src/server/push/web-push.js';
 import {
   isBuiltIn,
@@ -164,6 +164,7 @@ export async function bootEngine(
     linked?: readonly LinkedInput[];
     /** Nobody is signed in to one of the four. */
     onlyLinked?: boolean;
+    machines?: StartServerOptions['machines'];
   } = {},
 ) {
   const root = opts.root ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-engine-')));
@@ -192,6 +193,7 @@ export async function bootEngine(
     clock: opts.clock,
     libraryDir: opts.libraryDir,
     primaryAdapterOverrides: opts.agents,
+    machines: opts.machines,
     pushSender: async (_subscription, payload, { TTL }) => {
       pushLifetimes.push(TTL);
       pushes.push(JSON.parse(payload) as LockScreenSafePushPayload);

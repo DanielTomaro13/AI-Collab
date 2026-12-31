@@ -26,6 +26,7 @@ import type { AccessLimitPatch, AccessOverview } from '../../shared/access.js';
 import { linkedHealth, type AnswerStage, type LinkedView, type ProvidersAnswer } from '../../shared/linked.js';
 import type { ChangeRows, ChangeSet, FileProblem, FileRef, LookAtChange } from '../../shared/changes.js';
 import type { AnswerResult, ConnectionCode, TaskYes } from '../../shared/connections.js';
+import type { GivenFile, MachineCode, MachineNews } from '../../shared/machines.js';
 import type { AccountProblem, ApiErrorEnvelope } from '../../shared/errors.js';
 import type { LibraryChoice } from '../../shared/library.js';
 import type { LibraryCode } from '../../shared/library-words.js';
@@ -49,7 +50,7 @@ export class ApiClientError extends Error {
   readonly files?: FileProblem[];
   readonly reason?: AccountProblem;
   /** What is wrong with something from the library. */
-  readonly problem?: LibraryCode | ConnectionCode;
+  readonly problem?: LibraryCode | ConnectionCode | MachineCode;
   /** What became of an answer to an agent's question. */
   readonly result?: AnswerResult;
   /** With the problem `needs_yes`: what the owner has to say yes to. */
@@ -69,7 +70,7 @@ export class ApiClientError extends Error {
     activeRunId?: string;
     files?: FileProblem[];
     reason?: AccountProblem;
-    problem?: LibraryCode | ConnectionCode;
+    problem?: LibraryCode | ConnectionCode | MachineCode;
     result?: AnswerResult;
     needsYes?: TaskYes;
     companies?: LinkedId[];
@@ -274,6 +275,9 @@ export interface ThreadDetailResponse extends Partial<ConversationExtras> {
   changeSets?: ChangeSet[];
   /** What linked AIs do before the first word of an answer, by message. */
   stages?: Record<string, AnswerStage>;
+  /** Only where the conversation ever had a workspace. */
+  machine?: MachineNews;
+  givenFiles?: GivenFile[];
 }
 
 export interface StartRunInput {
@@ -289,6 +293,8 @@ export interface StartRunInput {
   skills?: string[];
   /** Companies that the screen named, so that Auto asks no other one. */
   shownCompanies?: LinkedId[];
+  /** Ids of files that are on the Mac already and go into the workspace with this message. */
+  givenFiles?: string[];
 }
 
 export interface StartRunResponse {
@@ -493,6 +499,8 @@ export const api = {
     useUserProfile?: boolean;
     /** Ids of connections that this device was just allowed to begin with. */
     connections?: string[];
+    /** With a workspace from the start. */
+    machine?: { knowsYou?: boolean };
   } & ThreadChoiceInput & LibraryChoice): Promise<ThreadRecord> {
     const res = await apiFetch<{ thread: ThreadRecord } | ThreadRecord>('/api/threads', {
       method: 'POST',
@@ -1090,6 +1098,8 @@ export class ThreadEventStream {
       'workflow.updated',
       'schedule.updated',
       'memory.updated',
+      'machine.updated',
+      'machine_step.updated',
       'run.paused',
       'run.completed',
       'run.interrupted',

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
+import { MachineStore } from '../src/server/machines/store.js';
 import { WorkloadService } from '../src/server/workload.js';
 import type { MessageKind, MessageStatus, ProviderId, RunStatus } from '../src/shared/types.js';
 import type { AgentJob } from '../src/shared/workload.js';
+import { jobWords } from '../src/web/lib/ais.js';
 import { bootEngine, closeAll } from './engine-harness.js';
 
 const SECOND = 1000;
@@ -95,6 +97,23 @@ describe('what one AI did', () => {
       { messageId: goesOn, startedAt: NOW - 4 * MINUTE, workingMs: 3 * MINUTE },
       { messageId: waited, startedAt: NOW - 7 * MINUTE, workingMs: 2 * MINUTE },
     ]);
+  });
+
+  it('says how much of it something was going on in the workspace, also when two things did at once', () => {
+    const messageId = step({ ago: 10 * MINUTE, took: 6 * MINUTE });
+    const store = new MachineStore(db);
+    const machine = store.claim(threadId, 'tag', 1);
+    const during = (from: number, to: number) => {
+      const { id } = store.startStep({ machineId: machine.id, threadId, runId: 'r', messageId, agent: 'grok', tool: 'workspace_run', why: '', command: 'ls' }, NOW - from);
+      store.endStep(id, { state: 'done', exitCode: 0 }, NOW - to);
+    };
+    during(9 * MINUTE, 7 * MINUTE);
+    during(8 * MINUTE, 6 * MINUTE);
+    during(5 * MINUTE, 4.5 * MINUTE);
+    const [job] = jobs();
+    expect(job).toMatchObject({ workingMs: 6 * MINUTE, machineMs: 3.5 * MINUTE });
+    expect(jobWords(job!).replaceAll('\u00a0', ' ')).toBe('Answer, 6 min, 3 min 30 s of it in the workspace');
+    expect(jobWords({ ...job!, machineMs: undefined }).replaceAll('\u00a0', ' ')).toBe('Answer, 6 min');
   });
 
   it('leaves out what was no work, and still gives as many as were asked for', () => {

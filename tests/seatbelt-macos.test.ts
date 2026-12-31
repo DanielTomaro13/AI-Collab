@@ -67,8 +67,9 @@ describe.runIf(onThrowawayMac)('what a CLI can reach on a Mac', () => {
     copiedSecret: path.join(copy, '.env'),
     otherRun: path.join(copies, 'shop', 'run2', 'main.js'),
     otherCopy: path.join(copies, 'blog', 'run3', 'main.js'),
+    machine: path.join(home, '.ai-collab-vm', name, 'exec.log'),
   };
-  const removeAfterwards = [base, sandboxDir, copies, files.ssh, files.config, files.messages];
+  const removeAfterwards = [base, sandboxDir, copies, files.ssh, files.config, files.messages, path.dirname(files.machine)];
 
   beforeAll(() => {
     fs.mkdirSync(sandboxDir, { recursive: true });
@@ -133,7 +134,7 @@ describe.runIf(onThrowawayMac)('what a CLI can reach on a Mac', () => {
     const result = await reach(provider, {
       reads: closed,
       writes: [...closed, path.join(home, name), path.join(sandboxDir, 'new.txt'), own],
-      lists: [path.join(home, '.ssh'), base, data, sandboxDir],
+      lists: [path.join(home, '.ssh'), base, data, path.dirname(files.machine), sandboxDir],
     });
     expect(result.reads).toEqual([]);
     expect(result.writes).toEqual([path.join(sandboxDir, 'new.txt'), own]);

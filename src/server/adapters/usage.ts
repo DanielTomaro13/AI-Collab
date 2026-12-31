@@ -18,7 +18,7 @@ import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
 import type { Logger } from '../logger.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
-import { ensureExternalSandboxDir, ensureIsolatedProviderDir, wrapWithSeatbelt } from '../sandbox/seatbelt.js';
+import { ensureExternalSandboxDir, ensureIsolatedProviderDir, ensureStateDir, wrapWithSeatbelt } from '../sandbox/seatbelt.js';
 import { agyCliEnv } from './antigravity.js';
 import { ensureIsolatedGrokHome } from './grok.js';
 import { buildScrubbedEnv, probeCliBinary, resolveBinaryOnPath, runNdjsonProcess } from './process-runner.js';
@@ -99,12 +99,14 @@ async function runCommand(deps: AskPlanDeps, opts: CommandOptions): Promise<Comm
     provider: opts.provider,
     sandboxDir,
     appDataDir: config.paths.dataDir,
+    machinesDir: config.paths.machinesDir,
     grokHomeDir: config.paths.grokHomeDir,
     codexHomeDir: config.paths.codexHomeDir,
     repoDir: process.cwd(),
     providerWriteDir: opts.homeDir,
     ...(opts.authDir ? { providerAuthDir: opts.authDir } : {}),
   });
+  if (wrapped.sandboxed) ensureStateDir(opts.provider);
 
   const timeoutMs = deps.timeoutMs ?? ASK_TIMEOUT_MS;
   const lines: string[] = [];

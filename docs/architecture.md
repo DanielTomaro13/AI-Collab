@@ -39,6 +39,11 @@ flowchart TB
         Out["Services over HTTPS\nPrograms in a sandbox of their own"]
     end
 
+    subgraph Work["Workspaces (src/server/machines/)"]
+        Hold["Holder: one is awake at a time\nMachineTurn: five tools"]
+        VM["A small computer (microVM)\nwith one helper inside"]
+    end
+
     subgraph Own["Linked AIs (src/server/linked/)"]
         Ask["askServer()\n(one address, one key)"]
         Srv["Own computers, or a company\n(Ollama, or like OpenAI)"]
@@ -53,6 +58,7 @@ flowchart TB
     Engine --> Trace
     Engine --> Reg --> Adp --> SB
     SB -->|"tools of this turn"| Gate --> Out
+    Gate -->|"or those of a workspace"| Hold -->|"one line"| VM
     Reg -->|"text only"| Ask --> Srv
     Bus <--> DB
     Reg <--> DB
@@ -60,7 +66,7 @@ flowchart TB
 ```
 
 ### Layer Responsibilities
-1. **HTTP & Security Edge (`src/server/index.ts`, `src/server/routes/`):** Enforces loopback binding (`127.0.0.1:8787`), rejects `Tailscale-Funnel-Request` (`403`), validates `Host` / `Origin` / `Sec-Fetch-Site`, caps request bodies at `256 KB` (`8 MB` for a message, which can hold pictures and text files), sends the app's files (`static.ts`) and compresses them and large JSON answers, never event streams (`compress.ts`), sets strict zero-`'unsafe-inline'` CSP and `Referrer-Policy: no-referrer`, and enforces Dual-Layer Auth.
+1. **HTTP & Security Edge (`src/server/index.ts`, `src/server/routes/`):** Enforces loopback binding (`127.0.0.1:8787`), rejects `Tailscale-Funnel-Request` (`403`), validates `Host` / `Origin` / `Sec-Fetch-Site`, caps request bodies at `256 KB` (`8 MB` for a message, which can hold pictures and text files, and `25 MB` for a file on its way into a workspace), sends the app's files (`static.ts`) and compresses them and large JSON answers, never event streams (`compress.ts`), sets strict zero-`'unsafe-inline'` CSP and `Referrer-Policy: no-referrer`, and enforces Dual-Layer Auth.
 2. **Lifecycle Hooks (`src/server/hooks/`):** Typed in-process intercepting and observer hooks for outbound secret guarding (`secret-guard.ts`), budget/circuit-breaker checks, telemetry, and push notifications.
 3. **Orchestration Engine (`src/server/orchestrator/`):** Executes `parallel`, `council`, `relay`, and `collaborate` workflows, optionally auto-routes prompts across healthy providers, assembles cache-friendly 3-tier context windows, wraps peer outputs in per-run XML nonces, and parses hybrid Markdown + JSON verdict trailers.
 4. **ThreadEventBus (`src/server/orchestrator/event-bus.ts`):** Buffers streaming token deltas (`message.delta`, `message.thinking`) into 60ms `BEGIN IMMEDIATE` transactions (one per thread, so a failed write stays within its thread), flushes synchronously before any structural lifecycle event, drops events for deleted threads, and guarantees zero-gap `Last-Event-ID` SSE replay.
@@ -69,8 +75,9 @@ flowchart TB
 7. **Library, workflows, and scheduled tasks (`src/server/library/`, `workflows/`, `schedules/`):** Texts that the owner chooses, and what starts runs of the engine one after the other or at a time. They add nothing to a run that they do not start or that nothing was chosen for. See [Library](#library), [Workflows](#workflows), and [Scheduled Tasks](#scheduled-tasks).
 8. **Connections (`src/server/connections/`):** The only way from an agent to a service or a program that the owner connected. The engine opens a gateway for a turn; nothing here runs for a conversation without a connection. See [Connections](#connections).
 9. **Linked AIs (`src/server/linked/`):** AIs besides the four, which the owner linked on the Mac. Each is an adapter of its own in the registry that speaks HTTP and starts no program. Without a linked AI nothing of it takes part. See [Linked AIs](#linked-ais).
-10. **Memory (`src/server/memory/`):** The sentences that hold in every conversation. The engine asks it for a block of text and hands it what an AI pointed at. Nothing remembered, nothing added. See [What Is Remembered](#what-is-remembered).
-11. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, what is remembered (`memory_lines`, `memory_suggestions`, `memory_refusals`, `memory_state`), runs (`plan_json`, `artifact_md`), rounds, messages, `work_items`, attachments, suggested file changes, saved teams, waiting messages, the owner's part of the library, workflows, scheduled tasks, connections and the steps in them, the search index, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions. Pictures and added text files are files in `data/attachments/` (`src/server/attachments.ts`), and the sign-ins and keys of connections files in `data/connections/`. Schema upgrades ship as numbered migrations in `src/server/db/migrations/`.
+10. **Workspaces (`src/server/machines/`):** The only place in which an agent runs a command: a small computer inside the Mac, one for each conversation. Without one that was set up and switched on, nothing of it takes part. See [Workspaces](#workspaces).
+11. **Memory (`src/server/memory/`):** The sentences that hold in every conversation. The engine asks it for a block of text and hands it what an AI pointed at. Nothing remembered, nothing added. See [What Is Remembered](#what-is-remembered).
+12. **SQLite WAL Store (`src/server/db/`):** Single source of truth for threads, Room Briefs, profiles, what is remembered (`memory_lines`, `memory_suggestions`, `memory_refusals`, `memory_state`), runs (`plan_json`, `artifact_md`), rounds, messages, `work_items`, attachments, suggested file changes, saved teams, waiting messages, the owner's part of the library, workflows, scheduled tasks, connections and the steps in them, workspaces and the steps in them (`machine_*`, `given_files`, `made_files`), the search index, event logs, active child PIDs, circuit states, sessions, automation tokens, and push subscriptions. Pictures and added text files are files in `data/attachments/` (`src/server/attachments.ts`), the sign-ins and keys of connections files in `data/connections/`, and files for and from workspaces files in `data/made/`. Schema upgrades ship as numbered migrations in `src/server/db/migrations/`.
 
 ---
 
@@ -258,6 +265,24 @@ flowchart LR
 - **Skills and plugins from elsewhere** (`parcel*.ts`) come in through a bare clone in an empty folder of its own, with a `git` that knows no settings of this Mac. Only texts are read out of it; nothing is unpacked or started.
 - **Tests:** `tests/stand-in-service.ts` is a service with a sign-in, a key, and tools that misbehave on request. `tests/connections-*.test.ts` have the calls, the gateway, and the store, `tests/connection-sandbox*.test.ts` the profile for programs.
 
+### Workspaces
+
+`src/server/machines/` gives the agents of a conversation a computer of their own, in which they run what they want. In the code it is a **machine**, on the screen a **workspace** (`workspace_id` is something else, the project folder). While none is set up and switched on, nothing of it takes part in a run, and the prompts stay as they were. What the wall holds is in [SECURITY.md](../SECURITY.md#workspaces).
+
+- **The agent's program stays on the Mac**, with its sign-in. It reaches the machine only through five tools, which the gateway of [Connections](#connections) offers it in place of those of services. The [adapters guide](adapters.md#a-workspace-adapterturnrequestaccessmachine) says what each program is told.
+- **Who may allow what.** `writeSetup()` (`setup.ts`) is the only function that gives more: another agent, a bigger machine, switched on for all. Only the page on the Mac and its command use it (`by-owner.ts`, `mac-page-workspaces.ts`, `scripts/workspaces.ts`). The app calls `lowerSetup()`, which takes away.
+- **The holder** (`holder.ts`) is the one row in which everything stands that switches on or off. One machine is awake at a time. A run takes it before it takes a place for its program, keeps it over all its steps, also from one agent of a Relay to the next, and gives it back at its end. Five minutes later the machine goes off. An end is an abort: `hold.signal` carries a `MachineEnded` with the reason, and the engine stops the answer with the code `MACHINE_ENDED`.
+- **A place** (`places/types.ts`) knows how to make, wake, switch off and delete a machine, and how to open one line into it. `vm` is the real one, with microsandbox (`places/vm.ts`, `msb.ts`). `flagsFor()` there is the only code that says how a machine is made, and what the program wrote down is compared with it before every start. `pretend` is a folder, for tests and `npm run dev:mock`, and only when all agents are made up.
+- **The helper** (`helper/helper.mjs`) is one file without packages. The app sends its text along each time it opens the line, so nothing has to be installed. It starts commands as jobs, each in a group of its own so that its end takes everything along that hides, reads and writes files, and ends everything after 90 seconds without a word from the app. Agents are root there and can replace it. So `line.ts` checks and counts each answer, and nothing from inside is ever used as a path, a command or an address on the Mac.
+- **One call** (`turn.ts`, `tools.ts`) is one row in `machine_steps`: the reason in the words of the agent, the command, how it ended, and the last 4 KB. At most 200 steps and 60 minutes for an answer.
+- **Files in** (`given.ts`, `into.ts`): what the owner adds comes as raw bytes over a route of its own and lies under its id in `data/made/`. It is put into `from-you` before the agent begins, once for each machine. **Files out** (`made.ts`, `files-back.ts`): when an answer has ended well, the app looks into `results` and fetches what is new, at most 50 files with 25 MB each and 100 MB together. Links, folders and everything that is not an ordinary file stay there.
+- **Is it closed off?** `wall-check.ts` makes a machine, lets it knock at everything that has to stay closed, and deletes it. The Mac knocks first, so that a door where nobody answers anyway does not count as closed. `isClosedOff()` in `src/shared/machines.ts` is the one question that decides, for the app and for the page. The answer counts for one network, one macOS, one version and one set of rules (`checkedFor`), and `mayStart()` tries again when one of them changed. The app asks it before each question, also when the machine is still awake.
+- **Loading** (`prepare.ts`, `npm-package.ts`): the program comes from npm with a fixed checksum for every file, Linux by its digest from Docker Hub or, when that does not answer, from `public.ecr.aws`. `allowed.ts` asks once a day and before a start whether the version may still be used, in [`workspace-program.json`](../workspace-program.json) on the main branch of this repository.
+- **Its folder** is `~/.ai-collab-vm` (`AI_COLLAB_WORKSPACES_DIR`), not in `data/`, because the path has to be short and may never move. A mark in it says to which database it belongs. For a copy of the database, or on another Mac, nothing is set up (`isElsewhere`).
+- **Tidying** (`keeper.ts`): at its start the server switches off what is still awake and deletes machines whose conversation is gone. While workspaces are switched off, as after a restore, it deletes nothing that it does not know.
+- **Never together with a folder or a connection** (`apart.ts`), also not one after the other in the same conversation.
+- **Tests:** `tests/machines-*.test.ts` have the holder, the turn, the files, the routes and the wall, with a pretend place and with a stand-in for microsandbox (`tests/vm-harness.ts`). `tests/real-workspace.test.ts` runs the real one, see [below](#9-tests).
+
 ### Linked AIs
 
 `src/server/linked/` makes other AIs take part: Ollama, everything that speaks like OpenAI (`/chat/completions`) on the owner's computers, and companies with a key. The [guide](other-ais.md) is for the owner; this is for whoever works on the code.
@@ -398,6 +423,7 @@ Implemented in `src/server/sandbox/seatbelt.ts` and `src/server/sandbox/cli-chat
   - `auto` *(default for dev)* — probes Seatbelt and runs the CLIs without it if it is nested or the host is not a Mac. The log then has `sandbox_unavailable`, and the page of each agent under **Your AIs** says so.
   - `off` — disables Seatbelt wrapping.
 - **Programs of connections** have a profile of their own, `connection.sb`, and there everything is closed at first (`(deny default)`). It opens macOS and Node for reading, the code of the program, its own folder for writing, the one folder that the owner chose for reading, and ports 443 and 80 if the internet was allowed. No other program can be started from inside. `SANDBOX_MODE` does not count here: without a working sandbox no such program starts (`src/server/sandbox/connection.ts`). `cli-chat.sb` closes the folder with these programs and `data/` with the keys to all agents.
+- **The program that runs the workspaces** has a third profile, `machine.sb`: everything is allowed that it may need to make a small computer, and closed are writing outside of its own folder, starting another program, the home folder, other disks, the keychain, and every address of this Mac. `prepare.ts` tries once whether macOS lets it start in there. If not, it runs without, and the page on the Mac and `npm run doctor` say so.
 
 ---
 
@@ -502,9 +528,14 @@ The app is in `src/web/`: `App.tsx` holds the state, `components/` the screens, 
   - Claude and Grok (`tests/real-clis.test.ts`) answer, read a file in the project folder, and get neither a file outside it, a file with passwords, nor a command. Both versions of Grok are also asked to read, list, and search around folders with unusual names, and must leave no text of a turn on the disk.
   - ChatGPT answers and reads no file.
   - With connections (`tests/real-gateway.test.ts`) all four see exactly the tools of the turn, call them, wait for a slow one, and get nothing else.
+  - In a workspace (`tests/real-machine.test.ts`) all four use its five tools, make 200 calls in one answer, wait 4 minutes for a command, and end with everything they started when the owner stops the answer. The workspace is a pretend one there, a folder on that Mac.
   - Antigravity (`tests/real-agy.test.ts`) answers, is refused every tool in a chat, reads only in the project folder, searches the web only when that is on, and keeps its limits when it is started in Auto mode. This runs with and without the sandbox.
+- **Workspace** (`.github/workflows/workspace.yml`), when its code changes, every week, and on demand:
+  - On Linux with virtualization, in a made-up home network (`tests/made-up-home/`): load everything, make a workspace, knock at every closed address from inside while somebody listens there, end programs that hide, cut the line, stop, wake, delete, and look whether anything is left (`tests/real-workspace.test.ts`).
+  - On a Mac: whether microsandbox gets as far inside `machine.sb` as without it (`tests/real-workspace-mac.test.ts`). Those Macs cannot start a virtual machine themselves.
+- **Workspace program** (`.github/workflows/workspace-program.yml`), every week: whether there is a new security notice about microsandbox, or a new version. Red means that somebody has to read it and decide.
 
-**Not covered:** real accounts, also at the services that can be connected and at the companies that can be linked, a linked AI on a Mac, what real models do with the prompts, a real iPhone or Android phone, and the delivery of notifications through Apple or Google. `npm run doctor -- --check-access` tests the limits on your own Mac with your own accounts.
+**Not covered:** a workspace on a real Mac, real accounts, also at the services that can be connected and at the companies that can be linked, a linked AI on a Mac, what real models do with the prompts, a real iPhone or Android phone, and the delivery of notifications through Apple or Google. `npm run doctor -- --check-access` tests the limits on your own Mac with your own accounts.
 
 ---
 
@@ -517,4 +548,4 @@ Because `ProviderAdapter` is already transport-agnostic (`'cli-oneshot' | 'acp-s
 - **Warm Process Pooling:** Keeps a bounded idle pool of ACP-capable CLI processes (`agy acp`, `grok agent stdio`) and allocates a fresh `session/new` per turn—cutting multi-round Council cold-start overhead from 5–12s down to **<500ms** while preserving per-run isolation.
 - **ACP Registry Unlock:** Any agent implementing the Agent Client Protocol (`gemini`, `opencode`, `codex`, `copilot`, `cursor-agent`, `kimi`, etc.) plugs into the same adapter with zero custom NDJSON parsers.
 - **Claude Compatibility:** Claude remains on `cli-oneshot` (`claude -p --output-format stream-json`) or official Anthropic API mode, respecting consumer OAuth boundaries.
-- **Later:** agents that run commands, for example the tests of a project, would need a sandbox of their own such as a container. Until there is one, they [suggest changes](#suggested-file-changes) and run nothing.
+- **Commands:** agents run them only in a [workspace](#workspaces), and no project folder goes in there. So the tests of a project are still run by its owner, after applying [suggested changes](#suggested-file-changes).

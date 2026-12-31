@@ -9,10 +9,11 @@ import type { AgentMap, BuiltInId, ProviderId } from './types.js';
  * 2. what this conversation has switched on (`webAccess`, `workspaceId`),
  * 3. what the provider's transport can do (`ProviderCapabilities.access`).
  *
- * Connections go through the same three: who may use one at all, where it is on, and what the transport can do.
+ * Connections go through the same three: who may use one at all, where it is on, and what the transport can do. So does the
+ * workspace, a computer of its own for the agents of one conversation. It never goes together with a folder or a connection.
  *
  * Nothing is on in a new conversation, so agents only chat until the owner says otherwise.
- * Running commands is never offered. Changes to files are only suggested, in a copy of the folder.
+ * Commands run only in a workspace, and never on this computer. Changes to files are only suggested, in a copy of the folder.
  */
 export interface AgentAccess {
   /** Search the web. Opening arbitrary pages is not included. */
@@ -29,6 +30,8 @@ export interface RunAgentAccess extends AgentAccess {
   text?: boolean;
   /** Ids of the connections it may use, sorted. Absent: none. */
   connections?: string[];
+  /** It may work in the workspace of the conversation. Absent: no. */
+  machine?: true;
   /** Only in a ceiling: the tools it may use without anybody there, each as `<connection id>:<tool>#<digest>`. */
   tools?: string[];
 }
@@ -61,6 +64,8 @@ export interface TurnAccess {
   text?: boolean;
   /** Ids of the connections it may use on this turn, sorted. Absent: none. */
   connections?: string[];
+  /** It works in the workspace of the conversation on this turn. */
+  machine?: true;
 }
 
 /** Stored in a run's `configSnapshot.access` when it starts. */
@@ -73,6 +78,8 @@ export interface RunAccessSnapshot {
   agents: AgentMap<RunAgentAccess>;
   /** The connections that were on in the conversation, with their names of then. Missing: none. */
   connections?: { id: string; name: string }[];
+  /** The run works in the workspace of its conversation. `knowsYou`: with what is known about the owner. Missing: without one. */
+  machine?: { knowsYou: boolean };
   /** The most the agents may use in this run, whatever is allowed meanwhile. Missing: no such limit. */
   ceiling?: RunCeiling;
 }
@@ -81,20 +88,23 @@ export interface RunAccessSnapshot {
 export interface AccessChoice extends Pick<RunAccessSnapshot, 'web' | 'projectId' | 'changes'> {
   /** Ids. Absent: none. */
   connections?: string[];
+  /** Only where the conversation still has it switched on. Absent: without the workspace. */
+  machine?: true;
 }
 
 /** The same choice as that of an earlier run, for one that repeats its question. */
-export const choiceOf = ({ web, projectId, changes, connections }: RunAccessSnapshot): AccessChoice => ({
+export const choiceOf = ({ web, projectId, changes, connections, machine }: RunAccessSnapshot): AccessChoice => ({
   web,
   projectId,
   changes,
   ...(connections ? { connections: connections.map(({ id }) => id) } : {}),
+  ...(machine ? { machine: true } : {}),
 });
 
 /** The most each agent may use in a run. An agent that is not named here may use nothing. */
 export type RunCeiling = AgentMap<RunAgentAccess>;
 
-/** The lower of the two in every point. A point that `most` lacks counts as not allowed. */
+/** The lower of the two in every point. A point that `most` lacks counts as not allowed. Nothing with a ceiling has a workspace. */
 export function underCeiling(access: RunAgentAccess, most: RunAgentAccess | undefined): RunAgentAccess {
   if (!most) return access;
   const connections = inBoth(access.connections, most.connections);

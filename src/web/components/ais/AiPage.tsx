@@ -61,7 +61,7 @@ export function AiPage({ agent, week, onShowMemory, ...app }: AiPageProps) {
         />
       )}
       <AiJobs lately={lately} work={sum} isKnown={week.data !== undefined} onOpenThread={onOpenThread} onOpenWork={app.onOpenWork} />
-      {isThere && <AiUse {...app} agent={agent} linked={linked} />}
+      {isThere && <AiUse {...app} agent={agent} health={health} linked={linked} />}
       {memory}
       {isThere && <AiModels health={health} lastModel={lately.jobs?.find(({ modelId, status }) => modelId && status === 'completed')?.modelId ?? null} />}
       {isThere && <AiBeside agent={agent} health={health} />}

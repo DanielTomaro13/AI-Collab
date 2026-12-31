@@ -6,18 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { freePort } from '../free-port.js';
 import { NO_ENV_FILE } from '../no-env-file.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const TSX = ['tsx', '--disable-warning=ExperimentalWarning'];
-
-async function freePort(): Promise<number> {
-  const probe = http.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
-  const { port } = probe.address() as AddressInfo;
-  await new Promise((resolve) => probe.close(resolve));
-  return port;
-}
 
 export interface OwnServer {
   url: string;
@@ -66,9 +59,17 @@ export async function startOwnServer(settings: Record<string, string> = {}): Pro
     run: async (script, ...args) =>
       (await promisify(execFile)('npx', [...TSX, `scripts/${script}`, ...args], { cwd: ROOT, env })).stdout,
     stop: async () => {
-      const ended = new Promise((resolve) => child.once('exit', resolve));
-      if (child.pid) process.kill(-child.pid, 'SIGTERM');
-      await ended;
+      // The server may need a little longer than the program that has started it, and it still writes in its folder.
+      const isThere = (signal: NodeJS.Signals | 0): boolean => {
+        try {
+          return child.pid !== undefined && process.kill(-child.pid, signal);
+        } catch {
+          return false;
+        }
+      };
+      isThere('SIGTERM');
+      for (const latest = Date.now() + 20_000; isThere(0) && Date.now() < latest; ) await new Promise((resolve) => setTimeout(resolve, 50));
+      isThere('SIGKILL');
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     },
   };

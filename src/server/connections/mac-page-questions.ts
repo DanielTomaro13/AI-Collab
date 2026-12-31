@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type { Hono } from 'hono';
 import { TOOL_LIMITS } from '../../shared/connections.js';
 import type { AppConfig } from '../config.js';
@@ -6,7 +7,7 @@ import { redactSecrets } from '../hooks/secret-guard.js';
 import { newDeviceCode } from '../security/owner-yes.js';
 import { typedIn, wordsOf, type Desk, type Giving } from './mac-page-desk.js';
 import { alwaysSheet, NOT_RUNNING, phoneSheet, questionSheet, questionsSheet, type PhoneFacts, type Question } from './mac-page-question-views.js';
-import type { Note } from './mac-page-views.js';
+import type { AppNow, Note } from './mac-page-views.js';
 import { oneLine } from './tools.js';
 import type { CallRow } from './types.js';
 import { factsOfCalls, viewCall, type CallViews } from './view.js';
@@ -20,6 +21,12 @@ export async function isRunning({ host, port }: AppConfig): Promise<boolean> {
     return false;
   }
 }
+
+/** What `npm start` starts. It is not there before AI-Collab was set up. */
+const isBuilt = (): boolean => fs.existsSync(new URL('../../../dist/src/server/index.js', import.meta.url));
+
+export const appNow = async (config: AppConfig, o: { isAppRunning?: () => Promise<boolean>; isBuilt?: () => boolean } = {}): Promise<AppNow> =>
+  (await (o.isAppRunning ?? (() => isRunning(config)))()) ? 'runs' : (o.isBuilt ?? isBuilt)() ? 'stands_still' : 'not_set_up';
 
 const OVER: Note = { words: 'This question is over. Nothing was done.' };
 const SAID: Record<'taken' | 'already' | 'over' | 'other', Note> = {

@@ -518,6 +518,21 @@ describe('what an AI remembers, on its page', () => {
     expect(fold.textContent).toContain('Nothing that you wrote down goes along.');
     expect(fold.textContent).toContain('2 lines are left out, because Grok can only take in a little at once.');
   });
+
+  it('says of a workspace what the AI is told, and that what it knows of the owner stays out', async () => {
+    goesAlong = { parts: [{ title: 'The workspace', text: 'You have a computer of your own.' }], leftOut: 0, staysOut: true };
+    await openAi();
+    const fold = place.querySelector<HTMLDetailsElement>('.goes-along')!;
+    await act(async () => {
+      fold.open = true;
+      fold.dispatchEvent(new Event('toggle'));
+    });
+    expect(fold.textContent).toContain('The workspaceYou have a computer of your own.What they know about you stays out here.');
+    goesAlong = { parts: [], leftOut: 0 };
+    remember('Prices in euros.');
+    await lookAgain();
+    expect(fold.textContent).not.toContain('stays out');
+  });
 });
 
 describe('the line below an answer', () => {

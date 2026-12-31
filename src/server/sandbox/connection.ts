@@ -28,8 +28,9 @@ export interface ProgramBox {
   /** A folder of the owner. Only for reading, and without the files that hold passwords or keys. */
   folder?: string;
   internet: boolean;
-  /** AI-Collab's own data. Closed whatever is open besides. */
+  /** AI-Collab's own data, and the machines of the agents. Closed whatever is open besides. */
   appDataDir: string;
+  machinesDir: string;
 }
 
 /** Also true for the folder itself. */
@@ -58,9 +59,10 @@ export function boxParams(box: ProgramBox, node: string = process.execPath): Rec
     FOLDER: box.folder === undefined ? path.join(stateDir, '.no-folder') : realFolder(box.folder),
     INTERNET: box.internet ? 'TRUE' : 'FALSE',
     APP_DATA_DIR: canonicalizePath(box.appDataDir),
+    MACHINES_DIR: canonicalizePath(box.machinesDir),
   };
   if (Object.values(params).some((value) => /[\0\r\n]/.test(value))) throw new Error('a path has a line break in it');
-  const closed = [params.CODE_DIR, params.APP_DATA_DIR, canonicalizePath(os.homedir()), ...(box.folder ? [params.FOLDER] : [])];
+  const closed = [params.CODE_DIR, params.APP_DATA_DIR, params.MACHINES_DIR, canonicalizePath(os.homedir()), ...(box.folder ? [params.FOLDER] : [])];
   if (closed.some((place) => isInside(stateDir, place))) throw new Error('the folder for writing holds something else');
   return params;
 }
@@ -210,7 +212,7 @@ export async function boxProblem(box: ProgramBox): Promise<string | null> {
   if (!fs.existsSync(SANDBOX_EXEC_PATH) || !fs.existsSync(CONNECTION_PROFILE_PATH)) return 'a part of the protection is missing';
   try {
     fs.mkdirSync(path.join(realFolder(box.stateDir), 'tmp'), { recursive: true, mode: 0o700 });
-    const open = await whatIsOpen((argv) => spawnInBox(box, argv, {}), [os.homedir(), box.appDataDir]);
+    const open = await whatIsOpen((argv) => spawnInBox(box, argv, {}), [os.homedir(), box.appDataDir, box.machinesDir]);
     return open.length === 0 ? null : `not closed: ${open.join(', ')}`;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);

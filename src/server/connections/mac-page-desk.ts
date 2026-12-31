@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import { AppError } from '../../shared/errors.js';
 import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
+import { PlaceTrouble } from '../machines/places/types.js';
 import { keysOf, type ConnectionKeyFiles } from './keys.js';
 import { sheet, type Sheet } from './mac-page-frame.js';
 import { Jobs, type Outcome } from './mac-page-jobs.js';
@@ -31,6 +32,10 @@ export function orStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> 
 /** What may be said on the page about an error. Everything else goes to the Terminal. */
 export function wordsOf(error: unknown): string {
   if (error instanceof ServiceError || error instanceof AppError || error instanceof PageError) return error.message;
+  if (error instanceof PlaceTrouble) {
+    if (error.cause) process.stderr.write(`${error.message} (${error.cause instanceof Error ? error.cause.message : String(error.cause)})\n`);
+    return error.message;
+  }
   process.stderr.write(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
   return 'Something went wrong. The Terminal window says more.';
 }

@@ -356,6 +356,8 @@ export function generateNonce(bytes = 16): string {
 
 /** Holds the text of a file that the user added to a message. */
 export const ATTACHED_FILE_TAG = 'attached_file';
+/** What the computer of a conversation has in it, by its own word. */
+export const WORKSPACE_STATE_TAG = 'workspace_state';
 
 /** Holds the words of a role, a skill or a step. A plain `<instructions>` is common in what people write. */
 export const INSTRUCTIONS_TAG = 'work_instructions';
@@ -399,6 +401,7 @@ export const HARNESS_XML_TAGS = [
   INSTRUCTIONS_TAG,
   EARLIER_RESULT_TAG,
   STANDING_NOTES_TAG,
+  WORKSPACE_STATE_TAG,
 ] as const;
 
 const UNTRUSTED_MODEL_TAGS = new Set<string>([
@@ -424,6 +427,7 @@ const UNTRUSTED_MODEL_TAGS = new Set<string>([
   'your_last_critique',
   'previous_synthesis',
   ATTACHED_FILE_TAG,
+  WORKSPACE_STATE_TAG,
 ]);
 
 function escapeRegExp(str: string): string {
@@ -584,6 +588,8 @@ export function prependTurnFacts(
     hasSources?: boolean;
     /** The connected services that it reaches on this turn. Missing: none. */
     tools?: TurnGateway['facts'];
+    /** What it is told about its workspace. Missing: it has none. */
+    machine?: string;
   },
 ): string {
   const today = new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeZone: facts.zone }).format(facts.now);
@@ -603,7 +609,8 @@ export function prependTurnFacts(
     ...(facts.hasSources ? [BASE_SOURCES_RULE] : []),
   ];
   const tools = facts.tools ? `\n\n${describeTools(facts.tools)}` : '';
-  return `${lines.join(' ')}${tools}\n\n${systemPrompt}`;
+  const machine = facts.machine ? `\n\n${facts.machine}` : '';
+  return `${lines.join(' ')}${tools}${machine}\n\n${systemPrompt}`;
 }
 
 function describeTools({ services, mayAct, unattended, done }: TurnGateway['facts']): string {

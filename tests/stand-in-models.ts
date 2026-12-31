@@ -16,6 +16,9 @@ export type Calls = ScriptedCall | ScriptedCall[] | null | ((told: string) => Sc
 /** What the "model" answers in the end. A function gets what the program told it, and what came back from its calls. */
 export type Says = string | ((told: string, results: string[]) => string);
 
+/** What the "model" calls next, each time that something came back. `results`: everything that has come so far. */
+export type NextCalls = (results: string[]) => ScriptedCall[];
+
 type Json = Record<string, unknown>;
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
@@ -30,12 +33,13 @@ export const FOUND = { url: 'https://example.com/lts', says: 'Version 24 is curr
 
 /**
  * Speaks enough of the protocols of Claude, Grok and Codex to play the model for the real programs,
- * on this computer only. With a script it asks for those tool calls, all at once, and keeps what
- * came back. Grok up to version 1 uses chat completions, and since version 2 responses, as Codex does.
+ * on this computer only. With a script it asks for those tool calls, all at once or one after the other,
+ * and keeps what came back. Grok up to version 1 uses chat completions, and since version 2 responses, as Codex does.
  * Both have the web searched in a request of its own, which offers nothing but the search.
  */
 export async function startStandInModels() {
   let script: (told: string) => ScriptedCall[] = () => [];
+  let goesOn: NextCalls | null = null;
   let says: Says = 'Finished.';
   let told: string[] = [];
   let results: string[] = [];
@@ -69,7 +73,11 @@ export async function startStandInModels() {
       const id = `call_${(count += 1)}`;
       let answer = typeof says === 'string' ? says : '';
       /** Its place in the script, because programs may hand the results back in another order. */
-      const place = (callId: unknown): number => Number(text(callId).split('_').at(-1));
+      const places = (callId: unknown): number[] => text(callId).split('_').slice(-2).map(Number);
+      const inOrder = (a: { id: unknown }, b: { id: unknown }): number => {
+        const [[askA = 0, a1 = 0], [askB = 0, b1 = 0]] = [places(a.id), places(b.id)];
+        return askA - askB || a1 - b1;
+      };
       // Codex describes its tools beside the messages for some models.
       const described = list(body.input).filter((item) => item.type === 'additional_tools').flatMap((item) => list(item.tools));
       const names = [...list(body.tools), ...described].flatMap((tool) =>
@@ -83,12 +91,13 @@ export async function startStandInModels() {
         told.push(now);
         // Grok asks for a title of the conversation on the side.
         if (names.includes('session_title')) return [];
-        const calls = script(now);
+        const came = back.sort(inOrder).map(({ value }) => text(value));
+        // What is asked on the side offers no tools.
+        const calls = goesOn ? (names.length > 0 ? goesOn(came) : []) : script(now);
         if (names.length > 0 || calls.length > 0) offered = names;
-        const came = back.sort((a, b) => place(a.id) - place(b.id)).map(({ value }) => text(value));
         if (came.length > 0) results = came;
         if (typeof says === 'function') answer = says(now, came);
-        return back.length === 0 ? calls.map((call, i) => ({ ...call, id: `${id}_${i}` })) : [];
+        return goesOn || back.length === 0 ? calls.map((call, i) => ({ ...call, id: `${id}_${i}` })) : [];
       };
 
       if (url.includes('/v1/messages') && !url.includes('count_tokens')) {
@@ -178,16 +187,26 @@ export async function startStandInModels() {
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 
+  const begin = (answer: Says) => {
+    goesOn = null;
+    says = answer;
+    told = [];
+    results = [];
+    offered = [];
+    searches = [];
+  };
+
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     /** From now on: the tool calls that come first, and the answer after them. */
     play(calls: Calls, answer: Says = 'Finished.') {
+      begin(answer);
       script = typeof calls === 'function' ? calls : () => (calls === null ? [] : [calls].flat());
-      says = answer;
-      told = [];
-      results = [];
-      offered = [];
-      searches = [];
+    },
+    /** From now on: one call after the other. The answer comes when there is none any more. */
+    playOn(next: NextCalls, answer: Says = 'Finished.') {
+      begin(answer);
+      goesOn = next;
     },
     /** The tools that the program last described to its model. */
     get offered() {
