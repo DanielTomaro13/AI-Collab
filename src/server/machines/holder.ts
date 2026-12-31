@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { MACHINE_LIMITS, macFullWords, type MachineSize, type MachineState } from '../../shared/machines.js';
+import { isClosedOff, MACHINE_LIMITS, macFullWords, type MachineSize, type MachineState } from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
 import type { Clock } from '../clock.js';
 import type { Logger } from '../logger.js';
@@ -259,6 +259,14 @@ export class Holder {
     return done;
   }
 
+  /** While nothing is awake, and nothing wakes before it is through. */
+  alone<T>(what: () => Promise<T>): Promise<T> {
+    return this.inRow(async () => {
+      await this.off();
+      return what();
+    });
+  }
+
   /** The owner wants to look at the files. */
   async wakeByOwner(machineId: string): Promise<void> {
     const stop = new AbortController();
@@ -307,6 +315,9 @@ export class Holder {
       if (free < MACHINE_LIMITS.leastFreeBytes) throw new MachineEnded('mac_full', macFullWords(free));
       const words = await this.deps.mayWake?.();
       if (words) throw new MachineEnded('closed', words);
+      // What was open from inside when somebody last looked would be open now. That may have been a moment ago. A pretend
+      // one has no wall at all.
+      if (place.kind !== 'pretend' && !isClosedOff(readSetup()?.wall ?? null)) throw new MachineEnded('closed');
       check();
       const { ref, found } = await this.findOrMake(record.id, setup, free);
       check();

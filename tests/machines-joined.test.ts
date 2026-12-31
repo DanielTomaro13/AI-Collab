@@ -79,6 +79,7 @@ describe('the app and the real place', () => {
     expect(wallNow()!.yesTo).toEqual(['work']);
     vm.goesWrong({ create: { refuse: true } });
     await expect(machines.check()).rejects.toMatchObject({ status: 409, message: expect.stringContaining('Nobody could check') });
+    expect(wallNow()).toMatchObject({ checkedFor: '', yesTo: ['work'] });
     expect(isClosedOff(wallNow())).toBe(false);
     // The next start tries it itself.
     vm.goesWrong({ wall: 'closed' });

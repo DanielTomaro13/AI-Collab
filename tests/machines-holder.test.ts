@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import { MachineEnded, WithoutMachine } from '../src/server/machines/ended.js';
 import { Holder, sizeFor, type Hold, type HolderDeps } from '../src/server/machines/holder.js';
+import { writeWall } from '../src/server/machines/setup.js';
 import { MACHINE_LIMITS } from '../src/shared/machines.js';
 import type { ProviderId } from '../src/shared/types.js';
 import { GB, ground, setupOf, type Ground } from './machines-holding.js';
@@ -253,6 +254,7 @@ describe('stop', { timeout: 60_000 }, () => {
     await first.release({ isStopped: true });
     expect(await at.areOn()).toEqual([]);
     at.place.kind = 'vm';
+    writeWall(at.db, { at: 1, checkedFor: 'home', lines: [{ to: 'internet', found: 'open' }, { to: 'this_mac', found: 'closed' }] });
     const second = await at.take(thread);
     const { line } = await second.wake();
     line.way = 'marks';

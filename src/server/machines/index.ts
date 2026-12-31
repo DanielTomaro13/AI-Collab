@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
-import type { MachineCode, MachineNews, MachineStep, MachinesOverview, MachineView, MachineWait, WallCheck } from '../../shared/machines.js';
+import {
+  WALL_WAYS, type MachineCode, type MachineNews, type MachineStep, type MachinesOverview, type MachineView, type MachineWait, type WallCheck,
+} from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
 import type { Clock } from '../clock.js';
 import type { AppConfig } from '../config.js';
@@ -314,15 +316,15 @@ export function createMachines(deps: MachinesDeps): Machines {
       return overview();
     },
     async check() {
-      const now = setup();
-      if (!now) throw needsMac();
-      const nothing: WallCheck = { at: clock.now(), checkedFor: '', lines: [] };
+      const at = holder();
+      if (at.using()) throw refuse('The workspace is in use. Try again when it is done.', 'machine_in_use');
+      const nothing: WallCheck = { at: clock.now(), checkedFor: '', lines: WALL_WAYS.map((to) => ({ to, found: 'not_tried' })) };
       try {
-        writeWall(db, (await here()!.place.checkWall?.(now.wall)) ?? nothing);
+        writeWall(db, await at.alone(async () => (await here()!.place.checkWall?.(setup()?.wall)) ?? nothing));
       } catch (error) {
         if (!(error instanceof PlaceTrouble)) throw error;
         logger.warn('workspace_not_checked', { why: error.why, cause: String(error.cause) });
-        writeWall(db, nothing);
+        writeWall(db, { ...nothing, yesTo: setup()?.wall?.yesTo });
         throw refuse(error.message);
       }
       return overview();

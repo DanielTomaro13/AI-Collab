@@ -111,9 +111,12 @@ export const MACHINE_STATE_WORDS: Record<MachineState, string> = {
 export const MACHINE_PLACES = ['vm', 'pretend'] as const;
 export type MachinePlace = (typeof MACHINE_PLACES)[number];
 
-/** One way out of the machine, tried from inside. A VPN and the router at home are looked at from the Mac. */
+/** The ways out of a machine. All but the first have to be closed. */
+export const WALL_WAYS = ['internet', 'this_mac', 'home_network', 'tailnet', 'own_address', 'metadata', 'ipv6', 'mail'] as const;
+
+/** One of them, tried from inside. A VPN is looked at from the Mac, and it has a line only when one takes the whole traffic. */
 export interface WallLine {
-  to: 'internet' | 'this_mac' | 'home_network' | 'tailnet' | 'own_address' | 'vpn' | 'metadata' | 'ipv6' | 'mail';
+  to: (typeof WALL_WAYS)[number] | 'vpn';
   /** `not_tried` never gets a tick. */
   found: 'open' | 'closed' | 'not_tried';
   /** The address that was tried. */
@@ -127,7 +130,7 @@ export interface WallLine {
 export interface WallCheck {
   at: number;
   lines: WallLine[];
-  /** For which network, system, program and rules. When one of them has changed, this check says nothing any more. */
+  /** For which network, system, program and rules. When one of them has changed, this check says nothing any more. Empty: nothing could be tried. */
   checkedFor: string;
   /** The signs of the VPNs and routers for which the owner chose to go on. The next check takes them over. */
   yesTo?: string[];
@@ -161,6 +164,7 @@ export function wallWords({ to, found, tried, why }: WallLine): string {
   };
   if (to === 'internet') {
     if (found === 'open') return 'Reaches the internet';
+    if (found === 'not_tried' && !why) return 'Not tried.';
     if (why === 'offline') return 'This Mac does not reach the internet directly, so nothing was proven.';
     if (why === 'names') return 'It finds no name server, so it does not reach the internet. Networks of companies, schools and hotels sometimes close this.';
     return 'It does not reach the internet.';
@@ -184,7 +188,7 @@ export function wallWords({ to, found, tried, why }: WallLine): string {
 export function whyClosed(wall: WallCheck | null): string | null {
   if (isClosedOff(wall)) return null;
   const allow = 'Allow it on your Mac: `npm run workspaces`';
-  if (!wall) return `Nobody has checked yet whether the workspace is closed off. ${allow}`;
+  if (!wall?.checkedFor) return `Nobody has checked yet whether the workspace is closed off. ${allow}`;
   const hole = wall.lines.find(({ to, found }) => found === 'open' && !['internet', 'vpn', 'own_address'].includes(to)) ?? wall.lines.find((line) => line.to === 'internet' && !isGood(line));
   if (hole) return wallWords(hole);
   const [asks] = needsYes(wall);
@@ -369,6 +373,8 @@ export const LINE_END_WORDS: Record<LineEnd, string> = {
  */
 export type MachineEnd = 'stopped' | 'taken' | 'time' | 'mac_full' | 'all_full' | 'away' | 'closed' | 'app';
 
+/** What the owner types on the Mac to set workspaces up. */
+export const MACHINES_COMMAND = 'npm run workspaces';
 const FILES_STAY = 'The files are still there.';
 /** Read by the owner. */
 export const MACHINE_END_WORDS: Record<MachineEnd, string> = {
@@ -378,10 +384,8 @@ export const MACHINE_END_WORDS: Record<MachineEnd, string> = {
   mac_full: `Your Mac is nearly full. The workspace needs ${MACHINE_LIMITS.leastFreeBytes / GB} GB of free space.`,
   all_full: `Your workspaces take up all of the ${MACHINE_LIMITS.allBytes / GB} GB they may. Delete one that you do not need any more.`,
   away: `The workspace does not answer. ${FILES_STAY}`,
-  closed: 'The workspace stays closed.',
+  closed: `The workspace stays closed until you have looked at it on your Mac: ${MACHINES_COMMAND}`,
   app: `The workspace was switched off, because AI-Collab stopped on your Mac. ${FILES_STAY}`,
 };
 export const macFullWords = (freeBytes: number): string =>
   `Your Mac has ${Math.max(0, Math.floor(freeBytes / GB))} GB left. The workspace needs ${MACHINE_LIMITS.leastFreeBytes / GB}.`;
-/** What the owner types on the Mac to set workspaces up. */
-export const MACHINES_COMMAND = 'npm run workspaces';
