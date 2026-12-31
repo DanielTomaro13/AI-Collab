@@ -89,6 +89,23 @@ it('show what another device has changed, unless something is typed here', async
   expect(sheet.field().value).toBe('Baker in York, two children');
 });
 
+it('open also when another device has written the first ones meanwhile, unless something is typed here', async () => {
+  const profiles = [note('user_default', { contentMd: 'Teacher in Leeds' })];
+  const sheet = await open({ startWith: 'user_default' });
+  await sheet.draw({ profiles });
+  expect(sheet.field().value).toBe('Teacher in Leeds');
+  // Whoever put them away wants to write something else.
+  await act(async () => sheet.button('Cancel')!.click());
+  await sheet.draw({ profiles: [...profiles] });
+  expect(sheet.field().value).toBe('');
+  act(() => close());
+
+  const typed = await open({ startWith: 'user_default' });
+  await typed.type('Baker in York');
+  await typed.draw({ profiles });
+  expect(typed.field().value).toBe('Baker in York');
+});
+
 it('are not called empty before the Mac has said them', async () => {
   const sheet = await open({ startWith: 'user_default', profiles: null, online: false });
   expect(sheet.place.textContent).toContain('Your Mac cannot be reached. This is shown again when it is back.');

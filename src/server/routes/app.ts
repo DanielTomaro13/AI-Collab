@@ -172,6 +172,8 @@ const CreateProfileSchema = z
 const UpdateProfileSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   contentMd: z.string().max(4000).optional(),
+  /** `updatedAt` of the version that was changed. When another device was faster, nothing is written over. */
+  basedOn: z.number().int().optional(),
 });
 
 const CreateThreadSchema = z.object({
@@ -998,7 +1000,16 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       });
     }
 
-    const body = await parseJsonBody(c, UpdateProfileSchema);
+    const { basedOn, ...body } = await parseJsonBody(c, UpdateProfileSchema);
+    // Sent again after its answer got lost, it is not a change of another device.
+    const isThere = (['name', 'contentMd'] as const).every((key) => body[key] === undefined || body[key] === existing[key]);
+    if (basedOn !== undefined && basedOn !== existing.updatedAt && !isThere) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'This was changed on another device a moment ago. Save again to keep yours, or cancel to keep the other one.',
+        status: 409,
+      });
+    }
     if (
       existing.kind === 'user_default' &&
       body.contentMd !== undefined &&

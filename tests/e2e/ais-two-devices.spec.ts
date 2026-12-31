@@ -52,3 +52,30 @@ test('what was changed on one device is there on the other one', async ({ page, 
     await other.close();
   }
 });
+
+test('notes that were changed on both are not written over', async ({ page }) => {
+  server = await startOwnServer();
+  await page.goto(server.url);
+  await openAis(page);
+  await aiRow(page, 'About you').click();
+  await expect(notes(page).getByText('New notes')).toBeVisible();
+  // Written on another device, while the empty form stands open here. A second one beside it would push it out of every question.
+  const { id } = (await (await page.request.post(`${server.url}/api/profiles`, {
+    data: { name: 'About me', kind: 'user_default', contentMd: 'Teacher in Leeds.' },
+  })).json()).profile as { id: string };
+  await comeBack(page);
+  await expect(field(page)).toHaveValue('Teacher in Leeds.');
+
+  const kept = async () => (await (await page.request.get(`${server.url}/api/profiles`)).json()).profiles as { contentMd: string }[];
+  const save = notes(page).getByRole('button', { name: 'Save' });
+  await field(page).fill('Teacher in Leeds, two children.');
+  await page.request.patch(`${server.url}/api/profiles/${id}`, { data: { contentMd: 'Baker in York.' } });
+  await save.click();
+  await expect(page.locator('.toast-item')).toContainText('changed on another device');
+  await expect(field(page)).toHaveValue('Teacher in Leeds, two children.');
+  expect(await kept()).toMatchObject([{ contentMd: 'Baker in York.' }]);
+  // The owner has read it, and means it.
+  await save.click();
+  await expect(page.locator('.toast-item').last()).toContainText('Saved');
+  expect(await kept()).toMatchObject([{ contentMd: 'Teacher in Leeds, two children.' }]);
+});
