@@ -322,8 +322,9 @@ esac`,
     makeFolder(folder);
     fs.mkdirSync(path.join(folder.program, 'bin'), { recursive: true });
     const program = path.join(folder.program, 'bin/msb');
-    fs.symlinkSync('/bin/sleep', program);
-    const [on, other] = [program, '/bin/sleep'].map((command) => spawn(command, ['60'], { stdio: 'ignore' }));
+    // Not /bin/sleep: where all small programs are one, it does not work under another name.
+    fs.symlinkSync(process.execPath, program);
+    const [on, other] = [program, process.execPath].map((command) => spawn(command, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' }));
     const ended = once(on!, 'exit');
     try {
       expect(run('uninstall-launchd.sh')).toMatchObject({ status: 0, said: expect.stringContaining(`and ${dir} (pass --purge-data to delete them)`) });

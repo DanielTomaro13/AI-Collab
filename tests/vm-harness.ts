@@ -104,14 +104,17 @@ export const NETWORK: NetworkNow = { own: [], router: null, home: null, vpn: nul
 export function vmHere(tests: VmTestOptions = {}, options: Partial<VmOptions> = {}): VmHere {
   const root = shortDir();
   const dir = path.join(root, 'vm');
-  const another = (more: VmTestOptions = {}): VmPlace =>
-    vmPlace({
+  const another = (more: VmTestOptions = {}): VmPlace => ({
+    ...vmPlace({
       machinesDir: dir, appDataDir: path.join(root, 'data'), repoDir: path.resolve('.'), ...options,
       tests: {
         program: PACKAGE, images: LINUX_IMAGES, computer: COMPUTER, hasLock: false, freeBytes: () => 100 * GB, networkNow: async () => NETWORK,
         read: async () => '{"microsandbox":{"from":"0.8.7"}}', mail: [], waitMs: 1_000, ...tests, ...more,
       },
-    });
+    }),
+    // The helper of the stand-in runs on this computer, where only root could make the folders of a real machine.
+    folders: () => ({ work: path.join(root, 'work'), outputs: path.join(root, 'outputs') }),
+  });
   const place = another();
   later(() => place.removeAll());
   const file = (name: string): string => path.join(dir, 'm', name);

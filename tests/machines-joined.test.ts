@@ -8,7 +8,6 @@ import { Repository } from '../src/server/db/repo.js';
 import { createLogger } from '../src/server/logger.js';
 import { createMachines } from '../src/server/machines/index.js';
 import { placeFor } from '../src/server/machines/places/index.js';
-import type { Place } from '../src/server/machines/places/types.js';
 import { readSetup, writeSetup } from '../src/server/machines/setup.js';
 import { MachineStore } from '../src/server/machines/store.js';
 import type { NetworkNow } from '../src/server/machines/wall-check.js';
@@ -32,9 +31,7 @@ async function joined({ wall = null, from = '0.8.7' }: { wall?: WallCheck | null
   const g = ground({ isSetUp: false });
   const config: AppConfig = { ...g.config, pretendMachines: false, paths: { ...g.config.paths, machinesDir: vm.dir } };
   const setup = writeSetup(g.db, config, { place: 'vm', agents: ['claude'], size: SIZE, wall }, g.clock.now());
-  // Here the helper runs on this computer, so its folders are here too.
-  const place: Place = { ...vm.place, folders: () => ({ work: path.join(vm.root, 'work'), outputs: path.join(vm.root, 'outputs') }) };
-  const machines = createMachines({ ...g, config, place, publish: () => {}, freeBytes: async () => 100 * 1024 ** 3 });
+  const machines = createMachines({ ...g, config, place: vm.place, publish: () => {}, freeBytes: async () => 100 * 1024 ** 3 });
   later(() => machines.end());
   const { id } = g.store.claim(g.thread('Mine'), setup.tag, g.clock.now());
   return { vm, g, machines, id, network, read, wallNow: () => readSetup(g.db, config)!.wall, tries: () => vm.calls().filter(({ args }) => args[0] === 'create').length };

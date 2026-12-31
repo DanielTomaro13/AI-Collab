@@ -169,7 +169,7 @@ describe('the life of a machine', () => {
     await place.wake(ref);
     expect(await place.list()).toEqual([{ ref, isOn: true }]);
     // The stand-in has no folder of its own for this, so the test brings one.
-    const folders = { work: path.join(vm.root, 'work'), outputs: path.join(vm.root, 'outputs') };
+    const folders = place.folders(ref);
     const line = await MachineLine.open(place.line(ref), folders);
     expect(await line.run('one', 'echo "from $PWD"', { waitMs: 10_000 })).toMatchObject({ state: 'ended', code: 0, head: `from ${folders.work}\n` });
 
