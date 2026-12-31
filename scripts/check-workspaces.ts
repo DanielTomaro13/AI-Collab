@@ -18,6 +18,7 @@ import type { CliCheck } from './check-clis.js';
 
 const HOW = 'To see to it: npm run workspaces';
 const NAME = 'Workspaces';
+const DAY_MS = 24 * 60 * 60_000;
 
 /** Null: nobody has set anything up here. */
 function read(config: AppConfig): { setup: SetupRecord | null; isElsewhere: boolean; machines: MachineRecord[] } | null {
@@ -106,5 +107,8 @@ async function stand(place: VmPlace, setup: SetupRecord): Promise<{ words: strin
     const open = lines.filter((line) => line.found === 'open' && !isGood(line)).map((line) => wallWords(line));
     return trouble('stay closed', [...new Set([whyClosed(wall && { ...wall, lines }, { mac: 'this Mac', allow: '' }), ...open, HOW])].join('\n'));
   }
-  return lookedAt === null ? { words: `${words}. Nobody could look yet whether their program is still allowed` } : { words };
+  if (lookedAt === null) return { words: `${words}. Nobody could look yet whether their program is still allowed` };
+  // It was asked again just now, so the file cannot be reached.
+  const isOld = Date.now() - lookedAt > DAY_MS;
+  return { words: isOld ? `${words}. Whether their program is still allowed was last looked up ${whenWords(lookedAt)}, and cannot be now` : words };
 }

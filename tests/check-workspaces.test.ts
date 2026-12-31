@@ -6,6 +6,7 @@ import { checkWorkspaces } from '../scripts/check-workspaces.js';
 import type { AdapterRegistry } from '../src/server/adapters/registry.js';
 import { DbClient } from '../src/server/db/client.js';
 import type { VmPlace, VmTestOptions } from '../src/server/machines/places/vm.js';
+import { whenWords } from '../src/server/machines/mac-page-workspace-views.js';
 import { lowerSetup, writeSetup, writeWall } from '../src/server/machines/setup.js';
 import type { WallCheck } from '../src/shared/machines.js';
 import { ground } from './machines-holding.js';
@@ -84,6 +85,27 @@ describe('the doctor', () => {
     from = '0.9.0';
     expect((await look())[0]).toMatchObject({ status: 'warn', summary: 'stay closed, because their program may not be used any more', detail: expect.stringContaining('npm run deploy:mac') });
     expect(await look({ isReady: () => false })).toMatchObject([{ status: 'warn', summary: 'need their program again' }]);
+  });
+
+  it('names the day of the last look at the version when nobody can look now', async () => {
+    let isAway = false;
+    const read = async () => {
+      if (isAway) throw new Error('offline');
+      return '{"microsandbox":{"from":"0.8.7"}}';
+    };
+    const { vm, look, setUp } = await world({ tests: { read } });
+    await setUp();
+    const words = async () => (await look())[0]!;
+    expect((await words()).summary).not.toContain('looked');
+    isAway = true;
+    const lookedAt = (at: number) => fs.writeFileSync(path.join(vm.dir, 'allowed.json'), JSON.stringify({ from: '0.8.7', at }));
+    lookedAt(Date.now() - 60 * 60_000);
+    expect((await words()).summary).not.toContain('looked');
+    const day = Date.now() - 9 * 24 * 60 * 60_000;
+    lookedAt(day);
+    expect(await words()).toMatchObject({ status: 'pass', summary: expect.stringContaining(`Whether their program is still allowed was last looked up ${whenWords(day)}, and cannot be now`) });
+    isAway = false;
+    expect((await words()).summary).not.toContain('looked');
   });
 
   it('says when this Mac cannot do it now, or when they belong to another one', async () => {
