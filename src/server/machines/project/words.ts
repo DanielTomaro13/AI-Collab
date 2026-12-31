@@ -7,7 +7,6 @@ import { MachineEnded } from '../ended.js';
 /** What the owner reads about a project in a workspace, and why an answer ends without it. */
 
 export const missing = (name: string, why: ProjectMissing): MachineEnded => new MachineEnded('project', projectMissingWords(name, why));
-export const takenAway = (name: string): MachineEnded => new MachineEnded('taken', `You took “${name}” out of the workspace.`);
 
 const WHY_MISSING: Partial<Record<CopyProblem, ProjectMissing>> = {
   too_many_files: 'too_many_files', too_much_data: 'too_much_data', folder_missing: 'gone',

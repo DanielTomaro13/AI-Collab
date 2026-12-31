@@ -6,13 +6,13 @@ import type { ChangeService, WaitingFile, WorkspaceChanges } from '../../changes
 import type { Clock } from '../../clock.js';
 import type { ProjectRecord } from '../../db/repo.js';
 import type { Logger } from '../../logger.js';
-import { MachineEnded } from '../ended.js';
+import { MachineEnded, takenOut } from '../ended.js';
 import { LineEnded, Refused, type MachineLine } from '../line.js';
 import { deleteFolders, freeInsideName, insideName, inTime, quoted, Sender, shell, walkAll } from './inside.js';
 import { lookAtFolder, readForCopy, withoutMedia, type MacFile, type MacFolder } from './look-at-mac.js';
 import { baseDirOf, digestOf, newPackName, PackWriter } from './pack.js';
 import type { BaseFile, ProjectRow, ProjectRows, Version } from './rows.js';
-import { missing, missingFor, takenAway } from './words.js';
+import { missing, missingFor } from './words.js';
 
 /** A copy of the folder on the Mac goes into the workspace, whole or not at all. */
 
@@ -53,7 +53,7 @@ const isWanted = (now: ProjectRow | null, row: ProjectRow): boolean =>
 function remember({ rows }: WayDeps, { threadId, madeAt }: There, row: ProjectRow, leaf: string): void {
   rows.transaction(() => {
     const now = rows.get(threadId);
-    if (!isWanted(now, row)) throw takenAway(row.name);
+    if (!isWanted(now, row)) throw takenOut(row.name);
     // Those of another workspace went with it.
     rows.set(threadId, { madeAt, leaves: [...(now!.madeAt === madeAt ? now!.leaves : []), leaf] });
   });
@@ -161,7 +161,7 @@ async function fillPart(
   const leftOut = [...folder.out].map(([path, { why }]) => ({ path, why }));
   rows.transaction(() => {
     const now = rows.get(threadId);
-    if (!isWanted(now, row) || now!.pack !== name) throw takenAway(row.name);
+    if (!isWanted(now, row) || now!.pack !== name) throw takenOut(row.name);
     const at = clock.now();
     rows.set(threadId, {
       state: 'in', inside, wish: null, part: null, unseen: [], look: null,

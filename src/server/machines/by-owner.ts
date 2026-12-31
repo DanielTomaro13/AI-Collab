@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isClosedOff, needsYes, WALL_WAYS, type MachineSize, type WallCheck } from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
@@ -215,7 +214,7 @@ export class OwnMachines {
   private forgetProjects(threadIds: readonly string[]): void {
     for (const threadId of threadIds) {
       this.db.run('DELETE FROM machine_projects WHERE thread_id = ?', threadId);
-      fs.rmSync(madeDirOf(path.join(this.config.dataDir, 'bases'), threadId), { recursive: true, force: true, maxRetries: 3 });
+      fs.rmSync(madeDirOf(this.config.paths.basesDir, threadId), { recursive: true, force: true, maxRetries: 3 });
     }
   }
 

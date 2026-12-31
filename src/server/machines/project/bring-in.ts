@@ -1,12 +1,12 @@
 import type { FileReason } from '../../../shared/changes.js';
 import { TOOL_FOLDERS } from '../../changes/rules.js';
 import type { ProjectRecord } from '../../db/repo.js';
+import { takenOut } from '../ended.js';
 import { inTime, Sender, walkAll } from './inside.js';
 import { changedOnMac, lookAtFolder, readForCopy, withoutMedia, type MacChanges, type MacFolder } from './look-at-mac.js';
 import { baseDirOf, digestOf, PackWriter } from './pack.js';
 import type { BaseFile, ProjectRow, ProjectRows } from './rows.js';
 import { mayRun, PUT_MS, type There, type WayDeps } from './way-in.js';
-import { takenAway } from './words.js';
 
 /** What has changed on the Mac since goes into the copy in the workspace. Only after a tap of the owner, and never over the work of an AI. */
 
@@ -112,7 +112,7 @@ async function whileNobodyWrites(
     .map(([path, { why, stamp }]) => ({ path, now: { path, why, digest: '', bytes: 0, mode: 0, at: null, stamp } }));
   rows.transaction(() => {
     const now = rows.get(threadId);
-    if (now?.state !== 'in' || now.nr !== row.nr || now.inside !== row.inside) throw takenAway(row.name);
+    if (now?.state !== 'in' || now.nr !== row.nr || now.inside !== row.inside) throw takenOut(row.name);
     rows.moveBase(threadId, [...went, ...others]);
     const seenAt = rows.nextSeen(threadId, clock.now());
     for (const { path, now: file } of went) rows.sawBase(threadId, path, file?.digest ?? '', seenAt);
