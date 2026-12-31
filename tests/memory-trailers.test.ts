@@ -121,15 +121,16 @@ describe('the block of an answer', () => {
 });
 
 describe('an answer on the screen', () => {
-  it.each(FORMS)('never shows the block %s, not even while it comes in', (_, text) => {
+  it.each(FORMS)('does not show the block %s while it comes in, and then it is gone', (_, text) => {
     const filter = new TrailerFilter();
     let live = '';
     for (const letter of text) {
       live += filter.push(letter);
       expect(shown(live, 'streaming')).not.toMatch(/ai-collab-remember|"words"|From now on/i);
     }
-    expect(shown(text)).not.toMatch(/ai-collab|words|From now on/i);
-    expect(shown(text)).toContain('{"price": 12}');
+    const { cleanText } = extract(text);
+    expect(shown(cleanText)).toBe(cleanText);
+    expect(cleanText).not.toMatch(/ai-collab|words|From now on/i);
   });
 
   it.each(ODD_FORMS)('does not show the words %s while they come in', (_, text) => {
@@ -143,6 +144,10 @@ describe('an answer on the screen', () => {
 
   it('shows what was written behind the block while it still comes in', () => {
     expect(shown(`Before.\n\nai-collab-remember\n${BODY}\n\nBehind it.`, 'streaming')).toBe('Before.\n\nBehind it.');
+  });
+
+  it('hides nothing once it is finished: what the Mac left in it, the other AIs read as well', () => {
+    for (const [, text] of FORMS) expect(shown(text)).toBe(text);
   });
 
   it('is shown word for word when it has no such block, or is about one', () => {
