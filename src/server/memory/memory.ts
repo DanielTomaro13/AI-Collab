@@ -1,5 +1,8 @@
-import type { MessageKind, ProviderId, ThreadRecord } from '../../shared/types.js';
-import { getsLines } from '../../shared/memory.js';
+import { PROVIDER_IDS, type MessageKind, type ProviderId, type ThreadRecord } from '../../shared/types.js';
+import { addressedTo, getsLines } from '../../shared/memory.js';
+import type { AdapterRegistryLike } from '../adapters/types.js';
+import type { Logger } from '../logger.js';
+import { acceptWords, type NotAccepted } from './accept.js';
 import { NOTHING_STANDING, knownGoesAlong, standingBlock, type StandingBlock } from './block.js';
 import type { MemoryStore } from './store.js';
 
@@ -31,11 +34,34 @@ export const NO_MEMORY: Memory = {
   suggest: () => false,
 };
 
-export function createMemory(store: MemoryStore): Memory {
+/** Whom a sentence can be for: "Grok, always keep it short." */
+type WhoIsThere = Pick<AdapterRegistryLike, 'ids' | 'linkedMentions'>;
+const THE_FOUR: WhoIsThere = { ids: () => [...PROVIDER_IDS], linkedMentions: () => [] };
+
+type WhyNot = NotAccepted | 'gone' | 'not_typed' | 'left_out_here' | 'known_or_too_many';
+
+export function createMemory(store: MemoryStore, there: WhoIsThere = THE_FOUR, logger?: Pick<Logger, 'info'>): Memory {
+  /** Null: it waits for the owner now. */
+  function suggest(runId: string, words: string): WhyNot | null {
+    const question = store.questionOf(runId);
+    if (!question) return 'gone';
+    if (!question.typed) return 'not_typed';
+    if (!knownGoesAlong(question.thread).owner) return 'left_out_here';
+    const { text, why } = acceptWords(words, question.text);
+    if (why) return why;
+    const { threadId, messageId } = question;
+    const agent = addressedTo(text, there.ids(), there.linkedMentions());
+    return store.addSuggestion({ runId, threadId, messageId, agent, text }) ? null : 'known_or_too_many';
+  }
+
   return {
     blockFor: ({ thread, agent, kind, room }) =>
       knownGoesAlong(thread).owner && getsLines(kind) ? standingBlock(store.lines(), agent, room) : NOTHING_STANDING,
     maySuggest: () => store.maySuggest(),
-    suggest: () => false,
+    suggest: ({ runId, words }) => {
+      const why = suggest(runId, words);
+      if (why) logger?.info('memory_nothing_suggested', { runId, why });
+      return why === null;
+    },
   };
 }

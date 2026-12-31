@@ -5,9 +5,7 @@ import {
   MEMORY_LIMITS,
   TOO_LONG,
   charsFor,
-  comparable,
   describeFull,
-  sameWords,
   tidyLine,
   type AnswerSuggestion,
   type MemoryLine,
@@ -17,8 +15,9 @@ import {
   type SavedLine,
   type SuggestionAnswer,
 } from '../../shared/memory.js';
-import type { ProviderId } from '../../shared/types.js';
+import type { ProviderId, ThreadRecord } from '../../shared/types.js';
 import type { DbClient } from '../db/client.js';
+import { bare } from './accept.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -63,6 +62,15 @@ export interface NewSuggestion {
   text: string;
 }
 
+/** What a run was asked, and whether the owner typed it. */
+export interface AskedQuestion {
+  threadId: string;
+  messageId: string;
+  text: string;
+  typed: boolean;
+  thread: Pick<ThreadRecord, 'useUserProfile' | 'profileId'>;
+}
+
 const LINES = 'SELECT l.*, t.title AS thread_title FROM memory_lines l LEFT JOIN threads t ON t.id = l.thread_id';
 const SUGGESTIONS =
   'SELECT s.*, t.title AS thread_title FROM memory_suggestions s JOIN threads t ON t.id = s.thread_id';
@@ -95,7 +103,7 @@ function refuse(message: string, status: 404 | 409 | 422, line?: MemoryLine): Ap
 }
 
 /** The sentence itself is not kept after a no, so it is only known again by this. */
-const digestOf = (text: string): string => crypto.createHash('sha256').update(comparable(text)).digest('hex');
+const digestOf = (text: string): string => crypto.createHash('sha256').update(bare(text)).digest('hex');
 
 /** Everything that is remembered, on the Mac and nowhere else. */
 export class MemoryStore {
@@ -186,13 +194,31 @@ export class MemoryStore {
     return today < MEMORY_LIMITS.perDay;
   }
 
+  /** Null when the conversation was deleted meanwhile. */
+  questionOf(runId: string): AskedQuestion | null {
+    const row = this.db.get<{ thread_id: string; id: string; content: string; typed: number; use_user_profile: number; profile_id: string | null }>(
+      `SELECT r.thread_id, m.id, m.content, m.typed, t.use_user_profile, t.profile_id FROM runs r
+       JOIN messages m ON m.id = r.trigger_msg_id JOIN threads t ON t.id = r.thread_id WHERE r.id = ? AND m.role = 'user'`,
+      runId,
+    );
+    return row
+      ? {
+          threadId: row.thread_id,
+          messageId: row.id,
+          text: row.content,
+          typed: row.typed === 1,
+          thread: { useUserProfile: row.use_user_profile === 1, profileId: row.profile_id },
+        }
+      : null;
+  }
+
   /** False when it is remembered or waits already, when the owner said no to it, or when there is no room for one more. */
   addSuggestion({ runId, threadId, messageId, agent, text }: NewSuggestion): boolean {
     return this.db.transaction(() => {
       const words = tidyLine(text);
       if (words === '' || words.length > MEMORY_LIMITS.line || !this.maySuggest()) return false;
       if (this.isKnown({ text: words, agent }) || this.isRefused(words)) return false;
-      if (this.waiting().some((waiting) => sameWords(waiting.text, words))) return false;
+      if (this.waiting().some((waiting) => bare(waiting.text) === bare(words))) return false;
       const { changes } = this.db.run(
         `INSERT OR IGNORE INTO memory_suggestions (id, run_id, thread_id, message_id, agent_id, text, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -324,9 +350,8 @@ export class MemoryStore {
   }
 
   private isKnown({ id, text, agent }: { id?: string; text: string; agent: ProviderId | null }): boolean {
-    return this.lines().some(
-      (line) => line.id !== id && (line.agent === null || line.agent === agent) && sameWords(line.text, text),
-    );
+    const isSame = (line: MemoryLine) => bare(line.text) === bare(text);
+    return this.lines().some((line) => line.id !== id && (line.agent === null || line.agent === agent) && isSame(line));
   }
 
   /** What every line has to pass, whoever wrote it and however it got here. */
