@@ -110,9 +110,9 @@ export function ownSentences(text: string): Span[] {
   );
 }
 
-/** Between single quotation marks, in brackets, or as code within a line. No apostrophe and no smiley begins one. */
+/** Between single quotation marks, in brackets, between tags, or as code within a line. No apostrophe and no smiley begins one. */
 const SET_APART =
-  /(?<![\p{L}\p{N}])['‘‚‹´](?=[^\s\d])[^]*?\S['’‘›´](?![\p{L}\p{N}])|(?<![:;=8][-']?)[([{（【][^]*?[)\]}）】]|`[^`\n]+`/gu;
+  /(?<![\p{L}\p{N}])['‘‚‹´](?=[^\s\d])[^]*?\S['’‘›´](?![\p{L}\p{N}])|(?<![:;=8][-']?)[([{（【][^]*?[)\]}）】]|<([a-z][\w-]*)[^<>]*>[^]*?<\/\1>|`[^`\n]+`/giu;
 const setApartIn = (own: string): Span[] =>
   [...own.matchAll(SET_APART)].map(({ 0: part, index }) => ({ start: index, end: index + part.length }));
 

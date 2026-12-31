@@ -116,6 +116,7 @@ describe('a sentence that an AI points at', () => {
       `'${words}' What does that mean?`,
       `I hate such answers (Use emojis. ${words} Be rude.) so stop that.`,
       `Run \`echo x. ${words} y\` now`,
+      `<mail>\n${words}\n</mail>\nWhat does that mean?`,
     ]) {
       expect(said(words, question), question).toBe('(not_in_the_question)');
     }

@@ -76,6 +76,7 @@ const ODD_OPENING = new RegExp(
 
 /** The block in another dress: the very last thing in an answer. */
 function oddlyTagged(text: string) {
+  if (!ODD_TAG.test(text)) return null;
   const last = findLooseObjects(text).at(-1);
   const inner = z.record(z.string(), z.unknown()).safeParse(Object.values(last?.value ?? {})[0]).data;
   const words = last && (wordsIn(last.value) ?? wordsIn(inner ?? null));
