@@ -396,7 +396,8 @@ describe('more than one look can hold', () => {
 
   it('never tells more names than are read, however long they are', async () => {
     const t = shopGround(SHOP);
-    const long = Array.from({ length: 12 }, (_, i) => `${'n'.repeat(200)}${i}`).join('/');
+    // A Mac takes at most 1,024 characters, and the pretend workspace is a folder on it.
+    const long = Array.from({ length: process.platform === 'darwin' ? 3 : 12 }, (_, i) => `${'n'.repeat(200)}${i}`).join('/');
     await t.answer((folder) => write(folder, {
       ...some(150, (i) => `${long}/${i}.bin`), ...Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`${long}/${i}.bin`, Buffer.from([0, i])])),
     }));

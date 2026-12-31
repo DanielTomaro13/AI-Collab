@@ -202,6 +202,28 @@ test('a refusal is said, and nothing on screen is taken back', async ({ page }) 
   await expect(button(card(page), 'Go back')).toBeFocused();
 });
 
+test('the keyboard goes on where the button was, also where the screen is drawn late', async ({ page }) => {
+  // Safari may run a timer before React draws. Here it always does.
+  await page.addInitScript(() => {
+    const send = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (...args: unknown[]) {
+      setTimeout(() => Reflect.apply(send, this, args), 50);
+    };
+  });
+  const all = await open(page);
+  all.notBack = 'Not enough room to keep how it is now, so nothing was changed. Make room on your Mac, or tap Start fresh.';
+  await button(card(page), 'Go back').click();
+  await button(asked(card(page), 'Go back to before this answer?'), 'Go back').click();
+  await expect(page.getByText(all.notBack)).toBeVisible();
+  await expect(button(card(page), 'Go back')).toBeFocused();
+
+  all.notBack = null;
+  await button(card(page), 'Go back').click();
+  await button(asked(card(page), 'Go back to before this answer?'), 'Go back').click();
+  await expect(card(page)).toContainText(TAKEN);
+  await expect(button(card(page), 'Undo')).toBeFocused();
+});
+
 test('it is not possible while an answer is written, and that is said at once', async ({ page }) => {
   const all = await open(page, {}, askedInWorkspace(), { state: 'working' });
   await button(card(page), 'Go back').click();

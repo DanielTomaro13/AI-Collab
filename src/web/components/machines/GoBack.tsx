@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { GoBack, MachineView, Moments } from '../../../shared/machines.js';
 import type { MessageRecord } from '../../../shared/types.js';
 import { agentName } from '../../../shared/wording.js';
@@ -44,13 +45,12 @@ function useGoBack(machine: Pick<MachineView, 'id' | 'state' | 'bytes'>, after: 
         const went = await onGoBack(machine.id, to);
         // Also when it was refused: this way may be gone.
         await after();
-        setGoes(null);
+        // Drawn before the next line. Safari may otherwise draw only after a timer, when "Going back…" still has the keyboard.
+        flushSync(() => setGoes(null));
         onToast(typeof went === 'string' ? went : sayWent(to, went));
         // The button is not there any more. Whoever went on elsewhere meanwhile stays there.
-        window.setTimeout(() => {
-          if (document.activeElement !== null && document.activeElement !== document.body) return;
-          (at?.querySelector<HTMLElement>('[data-after-back]') ?? at?.querySelector('summary'))?.focus({ preventScroll: true });
-        }, 0);
+        if (document.activeElement !== null && document.activeElement !== document.body) return;
+        (at?.querySelector<HTMLElement>('[data-after-back]') ?? at?.querySelector('summary'))?.focus({ preventScroll: true });
       })();
     },
   };
