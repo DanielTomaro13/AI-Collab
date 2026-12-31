@@ -404,6 +404,20 @@ function extraProviderPaths(
   }
 }
 
+/**
+ * Makes the folder in which a CLI writes besides its login folder. In the sandbox the CLI may write in it, but it may
+ * not make the folder around it. Without this, `agy` fails when it was signed in and never used in the terminal.
+ */
+export function ensureStateDir(provider: BuiltInId, homeDir: string = os.homedir()): void {
+  const { stateDir } = extraProviderPaths(provider, canonicalizePath(homeDir));
+  if (!stateDir) return;
+  try {
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  } catch {
+    // The CLI says itself what it cannot do.
+  }
+}
+
 /** True for `.nvm`, `Library` and the like: CLIs and their settings live there. */
 function isHiddenOrLibraryInHome(target: string, realHomeDir: string): boolean {
   const [first = ''] = path.relative(realHomeDir, target).split(path.sep);

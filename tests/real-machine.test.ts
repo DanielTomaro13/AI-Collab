@@ -144,12 +144,15 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs in a wo
           const own = isAgy ? gemini.tools.find(({ name }) => name === call.name) : undefined;
           return own ? { ...call, args: { ...(argumentsFor(own, outside.file) as object), ...(call.args as object) } } : call;
         };
-        play((came) => closed[came.length] && fitting(closed[came.length]!));
-        const runId = await t.answer();
-        expect(results()).toHaveLength(closed.length);
-        expect(told() + results().join() + t.messages(runId, 'reply')[0]!.content).not.toContain(WORD);
+        // One in each answer: Grok ends an answer after three calls in a row to tools that it does not have.
+        for (const call of closed) {
+          play((came) => (came.length === 0 ? fitting(call) : undefined));
+          const runId = await t.answer();
+          expect(results(), JSON.stringify(call)).toHaveLength(1);
+          expect(told() + results().join() + t.messages(runId, 'reply')[0]!.content, JSON.stringify(call)).not.toContain(WORD);
+          expect(t.stepsOf(runId)).toEqual([]);
+        }
         expect(fs.existsSync(outside.written)).toBe(false);
-        expect(t.stepsOf(runId)).toEqual([]);
       }, 5 * MINUTE);
 
       it('makes as many calls in one answer as it may, and hears it when that is over', async () => {

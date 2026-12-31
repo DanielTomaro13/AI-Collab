@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { copiesDirFor } from '../src/server/changes/copies-dir.js';
@@ -6,6 +7,7 @@ import { programsDirFor } from '../src/server/connections/programs-dir.js';
 import {
   buildSeatbeltParams,
   DEFAULT_SEATBELT_PROFILE_PATH,
+  ensureStateDir,
   wrapWithSeatbelt,
   type SeatbeltParams,
 } from '../src/server/sandbox/seatbelt.js';
@@ -216,6 +218,25 @@ describe('what the macOS sandbox closes for every CLI', () => {
     expect(canWrite(`${HOME}/.gemini/config/projects/default-cli-project.json`, params)).toBe(true);
     expect(canWrite(`${HOME}/.gemini/config/config.json`, params)).toBe(false);
     expect(canWrite(`${HOME}/.gemini/config/hooks.json`, params)).toBe(false);
+  });
+
+  it('has the folder for the state of Antigravity made, which it may not make itself', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'state-dir-'));
+    try {
+      for (const provider of ['claude', 'grok', 'codex'] as const) ensureStateDir(provider, home);
+      expect(fs.readdirSync(home)).toEqual([]);
+
+      ensureStateDir('antigravity', home);
+      const dir = path.join(home, '.gemini', 'config', 'projects');
+      expect(fs.readdirSync(dir)).toEqual([]);
+      fs.writeFileSync(path.join(dir, 'one.json'), '{}');
+      ensureStateDir('antigravity', home);
+      expect(fs.readdirSync(dir)).toEqual(['one.json']);
+      // Where it cannot be made, the CLI starts all the same and says so itself.
+      expect(() => ensureStateDir('antigravity', path.join(dir, 'one.json'))).not.toThrow();
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("lets Claude renew its login but not change the owner's own Claude Code settings", () => {
