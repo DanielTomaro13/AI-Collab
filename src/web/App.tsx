@@ -1009,8 +1009,11 @@ export function App() {
   const handleCheckAgain = useCallback(async (): Promise<boolean> => {
     const mayBeBack = providers.filter((one) => hasNoCredit(one) || one.linked?.state === 'away');
     await Promise.allSettled(mayBeBack.map(({ provider }) => api.resetProvider(provider)));
-    return refreshHealth();
-  }, [providers, refreshHealth]);
+    const hasAnswered = await refreshHealth();
+    // Nobody waits for the next look around to be told that the Mac is not there.
+    if (!hasAnswered) void refreshThreads();
+    return hasAnswered;
+  }, [providers, refreshHealth, refreshThreads]);
 
   const refreshAccess = useCallback(async () => {
     try {
