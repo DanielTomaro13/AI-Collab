@@ -9,7 +9,7 @@ import { Holder } from '../src/server/machines/holder.js';
 import { madeDirOf, offersDelete, tidyMachines } from '../src/server/machines/keeper.js';
 import { isElsewhere, lowerSetup, readSetup, writeSetup } from '../src/server/machines/setup.js';
 import { cut } from '../src/server/machines/store.js';
-import { isClosedOff, MACHINE_LIMITS, type WallCheck } from '../src/shared/machines.js';
+import { isClosedOff, MACHINE_LIMITS, wallWords, whyClosed, type WallCheck } from '../src/shared/machines.js';
 import { configOf, ground, later, setupOf, tempDir, type Ground } from './machines-holding.js';
 import { SIZE } from './machines-made-up.js';
 
@@ -90,16 +90,17 @@ describe('the set-up', () => {
 });
 
 describe('the wall', () => {
-  const wall = (o: Partial<WallCheck> & { lines: WallCheck['lines'] }): WallCheck => ({ at: 1, ...o });
+  const wall = (o: Partial<WallCheck> & { lines: WallCheck['lines'] }): WallCheck => ({ at: 1, checkedFor: 'home', ...o });
+  const online: WallCheck['lines'] = [{ to: 'internet', found: 'open' }, { to: 'this_mac', found: 'closed' }];
   it('is closed only when somebody has looked and nothing but the internet was open', () => {
     expect(isClosedOff(null)).toBe(false);
     expect(isClosedOff(wall({ lines: [] }))).toBe(false);
     expect(isClosedOff(wall({ lines: [{ to: 'internet', found: 'open' }, { to: 'home_network', found: 'not_tried' }] }))).toBe(false);
-    expect(isClosedOff(wall({ lines: [{ to: 'internet', found: 'open' }, { to: 'home_network', found: 'closed' }] }))).toBe(true);
-    expect(isClosedOff(wall({ lines: [{ to: 'this_mac', found: 'open' }] }))).toBe(false);
-    expect(isClosedOff(wall({ lines: [{ to: 'own_address', found: 'open' }] }))).toBe(false);
-    expect(isClosedOff(wall({ goOnAnyway: true, lines: [{ to: 'own_address', found: 'open' }, { to: 'home_network', found: 'closed' }] }))).toBe(true);
-    expect(isClosedOff(wall({ goOnAnyway: true, lines: [{ to: 'home_network', found: 'open' }] }))).toBe(false);
+    expect(isClosedOff(wall({ lines: [...online, { to: 'home_network', found: 'closed' }] }))).toBe(true);
+    expect(isClosedOff(wall({ lines: [{ to: 'internet', found: 'open' }, { to: 'this_mac', found: 'open' }] }))).toBe(false);
+    expect(isClosedOff(wall({ lines: [...online, { to: 'own_address', found: 'open' }] }))).toBe(false);
+    expect(isClosedOff(wall({ yesTo: ['home'], lines: [...online, { to: 'own_address', found: 'open', sign: 'home' }] }))).toBe(true);
+    expect(isClosedOff(wall({ yesTo: ['home'], lines: [...online, { to: 'home_network', found: 'open', sign: 'home' }] }))).toBe(false);
   });
 });
 
@@ -111,10 +112,8 @@ describe('a look at the wall', () => {
     writeSetup(g.db, config, { place: 'vm', agents: ['claude'], size: SIZE, wall: null }, 1);
     g.place.kind = 'vm';
     const onMeanwhile: string[][] = [];
-    const machines = createMachines({
-      ...g, config, publish: () => {},
-      checkWall: async () => (onMeanwhile.push(await g.areOn()), { at: g.clock.now(), lines: checked() }),
-    });
+    g.place.checkWall = async () => (onMeanwhile.push(await g.areOn()), { at: g.clock.now(), checkedFor: 'home', lines: [{ to: 'internet', found: 'open' }, ...checked()] });
+    const machines = createMachines({ ...g, config, publish: () => {} });
     later(() => machines.end());
     const threadId = g.thread('One');
     const { id } = g.store.claim(threadId, setupOf({ ...g, config })!.tag, 1);
@@ -123,14 +122,14 @@ describe('a look at the wall', () => {
 
   it('comes before anything real is switched on, and an open way keeps all of them closed', async () => {
     let found: 'open' | 'closed' = 'open';
-    const { g, machines, id, onMeanwhile } = await real(() => [{ to: 'internet', found: 'open' }, { to: 'home_network', found }]);
+    const { g, machines, id, onMeanwhile } = await real(() => [{ to: 'this_mac', found }]);
     const words = 'The workspace stays closed until you have looked at it on your Mac: npm run workspaces';
     await expect(machines.wake(id)).rejects.toThrow(words);
     await machines.check();
     await expect(machines.wake(id)).rejects.toThrow(words);
     expect(g.place.asked).toEqual([]);
     found = 'closed';
-    expect((await machines.check()).setup).toMatchObject({ wall: { lines: [{ to: 'internet' }, { to: 'home_network', found: 'closed' }] } });
+    expect((await machines.check()).setup).toMatchObject({ wall: { lines: [{ to: 'internet' }, { to: 'this_mac', found: 'closed' }] } });
     await machines.wake(id);
     expect(await g.areOn()).toHaveLength(1);
     // Nothing else is awake while the app looks again.
@@ -139,7 +138,7 @@ describe('a look at the wall', () => {
   });
 
   it('does not come in the middle of an answer', async () => {
-    const { machines, threadId } = await real(() => [{ to: 'home_network', found: 'closed' }]);
+    const { machines, threadId } = await real(() => [{ to: 'this_mac', found: 'closed' }]);
     await machines.check();
     const turn = await machines.openTurn({ threadId, runId: 'r', messageId: 'm', agent: 'claude', signal: new AbortController().signal });
     await expect(machines.check()).rejects.toThrow('The workspace is in use. Try again when it is done.');
@@ -152,6 +151,8 @@ describe('a look at the wall', () => {
     const { wall } = (await machines.check()).setup!;
     expect(wall!.lines.map(({ found }) => found)).toEqual(Array(8).fill('not_tried'));
     expect(isClosedOff(wall)).toBe(false);
+    expect(wallWords(wall!.lines[0]!)).toBe('Not tried.');
+    expect(whyClosed(wall)).toContain('Nobody has checked yet');
     await machines.end();
   });
 });

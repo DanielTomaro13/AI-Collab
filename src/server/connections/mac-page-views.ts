@@ -52,8 +52,18 @@ export function field({ name, label, hint, value, type = 'text', required, place
   ${hint ? html`<p class="small" id="${hintId}">${hint}</p>` : ''}</div>`;
 }
 
+export function select(name: string, label: string, options: readonly { value: string; words: string }[], chosen: string | undefined, o: { hint?: Html | string; empty?: string } = {}): Html {
+  return html`<div class="field"><label for="${name}">${label}</label>
+  <select id="${name}" name="${name}" ${o.hint ? html`aria-describedby="${name}-hint"` : ''} ${o.empty === undefined ? 'required' : ''}>
+  ${o.empty !== undefined ? html`<option value="">${o.empty}</option>` : options.some(({ value }) => value === chosen) ? '' : html`<option value="">Choose one</option>`}
+  ${options.map(({ value, words }) => html`<option value="${value}" ${value === chosen ? 'selected' : ''}>${words}</option>`)}</select>
+  ${o.hint ? html`<p class="small" id="${name}-hint">${o.hint}</p>` : ''}</div>`;
+}
+
 export const tick = (name: string, words: Html | string, checked = false, about: Html | string = '', box = false): Html => html`<label class="tick ${box ? 'box' : ''}">
   <input type="checkbox" name="${name}" value="yes" ${checked ? 'checked' : ''}><span>${words}${about ? html`<br><span class="small">${about}</span>` : ''}</span></label>`;
+
+export const WORKSPACES_ABOUT = 'A computer of their own for your AIs, inside this Mac and closed off from it.';
 
 // --- The start ---
 
@@ -77,6 +87,7 @@ ${connections.length === 0 ? nothingYet() : html`<ul class="rows">${connections.
   ${linkRow(`${base}/skills`, 'Skills and plugins', 'Instructions and roles that somebody else wrote for agents.')}
   ${linkRow(`${base}/phone`, 'Let a phone say yes', 'Answer the questions of your agents with Face ID, wherever you are.')}
   ${linkRow(`${base}/ais`, 'Other AIs', 'Ollama, LM Studio, DeepSeek, Qwen and others can answer too.')}
+  ${linkRow(`${base}/workspaces`, 'Workspaces', WORKSPACES_ABOUT)}
 </ul></section>
 <p class="small">Other apps call these connectors, MCP servers or plugins.</p>
 <div class="btns">${act(`${base}/close`, 'Close this page', 'ghost')}<span class="small">It also closes by itself after 30 minutes without use.</span></div>`,
@@ -392,5 +403,11 @@ export const waitSheet = (base: string, job: { id: string; title: string; hint: 
   body: html`<div class="head"><div class="turning" aria-hidden="true"></div><h1 role="status">${job.title}…</h1><p>${job.hint}</p></div>
 <div class="btns">${act(`${base}/wait/${job.id}/stop`, 'Stop')}</div>`,
 });
+
+/** Whoever comes here in the middle of the set-up of the app has nothing to open yet. */
+export type AppNow = 'runs' | 'stands_still' | 'not_set_up';
+export const notRunning = (app: AppNow): Html | '' => (app === 'runs' ? '' : html`<p class="note look">${app === 'stands_still'
+  ? 'AI-Collab is not running. Close this page, and then type “npm start” in the same window of the Terminal.'
+  : 'AI-Collab is not set up yet. Close this page and go on with step 2 of the README. Or, to use it only on this Mac for now, type “npm run build” and then “npm start” in the same window of the Terminal.'}</p>`);
 
 export const saySheet = (title: string, words: Html | string): Sheet => ({ title, body: html`<div class="head"><h1>${title}</h1><p>${words}</p></div>` });

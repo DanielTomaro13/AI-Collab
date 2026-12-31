@@ -43,6 +43,21 @@ function ownerOf(home: string, tag: string): string | null {
   }
 }
 
+const MARK = /^ai-collab-([\w-]+)\.json$/;
+/** Everybody who has set workspaces up in this folder. */
+function marksIn(home: string): { tag: string; database: string }[] {
+  const names = fs.existsSync(home) ? fs.readdirSync(home) : [];
+  return names.flatMap((name) => {
+    const tag = MARK.exec(name)?.[1];
+    const database = tag ? ownerOf(home, tag) : null;
+    return tag && database ? [{ tag, database }] : [];
+  });
+}
+
+/** Another AI-Collab on this Mac has workspaces in the same folder. */
+export const isShared = ({ paths }: SetupConfig): boolean =>
+  marksIn(paths.machinesDir).some(({ database }) => database !== paths.dbPath && fs.existsSync(database));
+
 const rowOf = (db: DbClient): SetupRow | undefined => db.get<SetupRow>('SELECT * FROM machine_setup WHERE id = 1');
 
 /** Null: nothing was set up, or not on this Mac. `isElsewhere` tells which. */
@@ -91,7 +106,9 @@ export function writeSetup(db: DbClient, config: SetupConfig, o: NewSetup, now: 
   const owner = known?.home === home ? ownerOf(home, known.tag) : null;
   // One that was moved keeps its machines. A copy gets a mark of its own, because the machines belong to the other one.
   const isOurs = owner !== null && (owner === dbPath || !fs.existsSync(owner));
-  const tag = isOurs ? known!.tag : randomBytes(4).toString('hex');
+  // An older backup does not know it, but the folder does. With another mark nobody would ever delete those that are there.
+  const left = marksIn(home).find(({ database }) => database === dbPath);
+  const tag = isOurs ? known!.tag : (left?.tag ?? randomBytes(4).toString('hex'));
   fs.writeFileSync(markOf(home, tag), `${JSON.stringify({ database: dbPath })}\n`, { mode: 0o600 });
   db.durably(() => {
     db.run(
@@ -116,6 +133,16 @@ export function lowerSetup(db: DbClient, o: { isOn?: false; withoutAgents?: read
     const agents = (JSON.parse(row.agents_json) as ProviderId[]).filter((id) => !o.withoutAgents?.includes(id));
     db.run('UPDATE machine_setup SET is_on = ?, agents_json = ? WHERE id = 1', o.isOn === false ? 0 : row.is_on, JSON.stringify(agents));
   });
+}
+
+/** After everything was deleted: nothing is set up any more, and no conversation has one switched on. */
+export function forgetSetup(db: DbClient, { tag, home }: Pick<SetupRecord, 'tag' | 'home'>): void {
+  db.durably(() => {
+    db.run('DELETE FROM machine_setup');
+    db.run('DELETE FROM machines');
+    db.run(`UPDATE threads SET machine_json = json_set(machine_json, '$.isOn', json('false')) WHERE json_extract(machine_json, '$.isOn') = 1`);
+  });
+  fs.rmSync(markOf(home, tag), { force: true });
 }
 
 /** What came out when somebody last tried the wall. */

@@ -58,7 +58,7 @@ async function programTrouble({ id, target }: ConnectionRecord, config: AppConfi
   const { code, state } = programDirs(config, id);
   if (!installedEntry(code, program.entry)) return 'is not installed on this Mac any more. Remove it, and connect it again';
   const { folder, internet } = program;
-  const why = await look({ codeDir: code, stateDir: state, internet, appDataDir: config.dataDir, ...(folder ? { folder } : {}) });
+  const why = await look({ codeDir: code, stateDir: state, internet, appDataDir: config.dataDir, machinesDir: config.paths.machinesDir, ...(folder ? { folder } : {}) });
   return why ? `does not work now: ${NO_SANDBOX.replace(/\.$/, '')} (${why})` : null;
 }
 

@@ -12,38 +12,42 @@ export const PRIVATE_NAME_ENDINGS = [
   '.lan',
 ] as const;
 
-function isPrivateIpv4(ip: string): boolean {
-  const parts = ip.split('.');
-  if (parts.length !== 4) return true;
-  const nums = parts.map((p) => Number(p));
-  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
-    return true;
+/**
+ * Every range of old addresses that is not the public internet, and the only list of them. Where the app may connect to is
+ * held against it, and a workspace is made with it.
+ */
+export const CLOSED_IPV4 = [
+  // Private networks
+  '10.0.0.0/8',
+  '172.16.0.0/12',
+  '192.168.0.0/16',
+  // Tailscale, and networks of providers
+  '100.64.0.0/10',
+  // One cable, and where a rented computer finds its keys
+  '169.254.0.0/16',
+  // This computer
+  '127.0.0.0/8',
+  // Tests of networks
+  '198.18.0.0/15',
+  // Between old and new addresses
+  '192.0.0.0/24',
+  // Many at once, and what nobody has
+  '224.0.0.0/4',
+  '240.0.0.0/4',
+  '0.0.0.0/8',
+] as const;
+
+const subnets = (all: readonly string[]): net.BlockList => {
+  const list = new net.BlockList();
+  for (const range of all) {
+    const [address = '', bits] = range.split('/');
+    list.addSubnet(address, Number(bits), net.isIPv6(address) ? 'ipv6' : 'ipv4');
   }
+  return list;
+};
+const CLOSED = subnets(CLOSED_IPV4);
 
-  const a = nums[0]!;
-  const b = nums[1]!;
-
-  // 0.0.0.0/8 (unspecified / "this network")
-  if (a === 0) return true;
-  // 10.0.0.0/8 (RFC1918)
-  if (a === 10) return true;
-  // 100.64.0.0/10 (CGNAT / Tailscale)
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  // 127.0.0.0/8 (loopback)
-  if (a === 127) return true;
-  // 169.254.0.0/16 (link-local / cloud metadata)
-  if (a === 169 && b === 254) return true;
-  // 172.16.0.0/12 (RFC1918)
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  // 192.168.0.0/16 (RFC1918)
-  if (a === 192 && b === 168) return true;
-  // 198.18.0.0/15 (RFC 2544 network benchmark / private interconnect)
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved / broadcast
-  if (a >= 224) return true;
-
-  return false;
-}
+const isPrivateIpv4 = (ip: string): boolean => !net.isIPv4(ip) || CLOSED.check(ip, 'ipv4');
 
 function expandIpv6ToHextets(ip: string): number[] | null {
   let normalized = ip.toLowerCase();
@@ -179,16 +183,11 @@ export function isPrivateAddress(ip: string): boolean {
 
 const failure = (message: string, code: string): NodeJS.ErrnoException => Object.assign(new Error(message), { code });
 
-const subnets = (...all: ReadonlyArray<readonly [address: string, bits: number]>): net.BlockList => {
-  const list = new net.BlockList();
-  for (const [address, bits] of all) list.addSubnet(address, bits, net.isIPv6(address) ? 'ipv6' : 'ipv4');
-  return list;
-};
-const TAILSCALE = subnets(['100.64.0.0', 10], ['fd7a:115c:a1e0::', 48]);
+const TAILSCALE = subnets(['100.64.0.0/10', 'fd7a:115c:a1e0::/48']);
 /** What routers and private networks give to the computers in them. */
-const HOME = subnets(['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['100.64.0.0', 10], ['fc00::', 7]);
+const HOME = subnets(['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10', 'fc00::/7']);
 /** Networks without old addresses write a public one behind this. */
-const TRANSLATED = subnets(['64:ff9b::', 96]);
+const TRANSLATED = subnets(['64:ff9b::/96']);
 
 const isIn = (list: net.BlockList, address: string): boolean =>
   net.isIP(address) !== 0 && list.check(address, net.isIPv6(address) ? 'ipv6' : 'ipv4');

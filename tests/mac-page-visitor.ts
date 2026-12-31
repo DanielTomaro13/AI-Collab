@@ -1,7 +1,6 @@
 import http from 'node:http';
 // @ts-expect-error jsdom has no types here
 import { JSDOM } from 'jsdom';
-import type { MacPageDeps } from '../src/server/connections/mac-page.js';
 import { startMac, type MacWorld } from './mac-page-world.js';
 
 export { askFor } from './mac-page-world.js';
@@ -114,7 +113,7 @@ export class Visitor {
 /** `visitor` has the start of the page open. */
 export type VisitedMac = MacWorld & { visitor: Visitor };
 
-export async function openMac(o: Partial<MacPageDeps> = {}): Promise<VisitedMac> {
+export async function openMac(o: Parameters<typeof startMac>[0] = {}): Promise<VisitedMac> {
   const mac = await startMac(o);
   return { ...mac, visitor: await new Visitor().open(mac.page.url) };
 }

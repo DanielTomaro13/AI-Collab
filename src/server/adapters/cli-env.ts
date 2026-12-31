@@ -19,6 +19,10 @@ const NETWORK_KEYS = [
   'SSL_CERT_DIR',
 ] as const;
 
+/** Of this only where the proxy is and whom to trust, for what the app itself loads. */
+export const networkEnvOf = (env: Readonly<Record<string, string>>): Record<string, string> =>
+  Object.fromEntries(NETWORK_KEYS.flatMap((key) => (env[key] ? [[key, env[key]]] : [])));
+
 /** Each provider's own sign-in and certificate settings. No other provider's CLI may see them. */
 const OWN_KEYS: AgentMap<readonly string[]> = {
   claude: [

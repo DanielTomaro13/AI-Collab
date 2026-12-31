@@ -105,7 +105,7 @@ const WRITE_DIRS: Record<BuiltInId, string> = {
 const CLIS = ['claude', 'antigravity', 'grok'] as const;
 const ALL = [...CLIS, 'codex'] as const;
 
-const paramsFor = (provider: BuiltInId, extra: { projectDir?: string; binary?: string; tmpDir?: string; sandboxDir?: string; appDataDir?: string } = {}) =>
+const paramsFor = (provider: BuiltInId, extra: { projectDir?: string; binary?: string; tmpDir?: string; sandboxDir?: string; appDataDir?: string; machinesDir?: string } = {}) =>
   buildSeatbeltParams({
     provider,
     homeDir: HOME,
@@ -417,6 +417,35 @@ describe('what belongs to connections, linked AIs and workspaces', () => {
   });
 });
 
+describe('the workspaces of the agents', () => {
+  const parts = (dir: string): string[] => [
+    dir, `${dir}/state.json`, `${dir}/program/bin/msb`, `${dir}/m`, `${dir}/m/db/msb.db`, `${dir}/m/sandboxes/w-1/logs/exec.log`, `${dir}/m/cache/layers/x.erofs`,
+  ];
+
+  it.each([
+    [undefined, `${HOME}/.ai-collab-vm`],
+    [`${HOME}/vm`, `${HOME}/vm`],
+    ['/private/var/folders/xy/T/vm', '/private/var/folders/xy/T/vm'],
+    [`${HOME}/.ai-collab/sandbox/vm`, `${HOME}/.ai-collab/sandbox/vm`],
+  ])('are closed for the program of every agent, wherever they lie (%s)', (machinesDir, dir) => {
+    for (const provider of ALL) {
+      for (const projectDir of [undefined, `${HOME}/Documents/shop`]) {
+        const params = paramsFor(provider, { machinesDir, projectDir });
+        expect(parts(dir).filter((file) => canRead(file, params) || canStat(file, params))).toEqual([]);
+        expect([...parts(dir), `${dir}/new`].filter((file) => canWrite(file, params))).toEqual([]);
+      }
+    }
+  });
+
+  it('stay closed where the owner has chosen another place: everybody who starts such a program says where', () => {
+    const files = (dir: string): string[] => fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.ts')).map((name) => path.join(dir, name));
+    const starts = [...files('src/server'), ...files('scripts')].flatMap((file) =>
+      [...fs.readFileSync(file, 'utf8').matchAll(/await wrapWithSeatbelt\(\{[\s\S]*?\n\s*\}\);/g)].map(([call]) => ({ file, call })));
+    expect(starts.length).toBeGreaterThanOrEqual(7);
+    expect(starts.filter(({ call }) => !/machinesDir: (this\.)?config\.paths\.machinesDir/.test(call)).map(({ file }) => file)).toEqual([]);
+  });
+});
+
 it('hands every parameter that the profile uses to sandbox-exec', async () => {
   const wrapped = await wrapWithSeatbelt({
     mode: 'strict',
@@ -438,6 +467,7 @@ it('hands every parameter that the profile uses to sandbox-exec', async () => {
   expect(given.filter((name) => !used.has(name!))).toEqual([]);
   expect(wrapped.args).toContain(`PROJECT_DIR=${HOME}/Documents/app`);
   expect(wrapped.args).toContain(`COPIES_DIR=${HOME}/.ai-collab/copies-sandbox`);
+  expect(wrapped.args).toContain(`MACHINES_DIR=${HOME}/.ai-collab-vm`);
   expect(wrapped.args).toContain(`PROGRAMS_DIR=${HOME}/.ai-collab/programs-sandbox`);
   expect(wrapped.args).toContain(`DENY_SIBLING_3=${WRITE_DIRS.codex}`);
 });

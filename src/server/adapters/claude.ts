@@ -771,6 +771,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         provider: 'claude',
         sandboxDir,
         appDataDir: this.config.paths.dataDir,
+        machinesDir: this.config.paths.machinesDir,
         grokHomeDir: this.config.paths.grokHomeDir,
         codexHomeDir: this.config.paths.codexHomeDir,
         repoDir: process.cwd(),

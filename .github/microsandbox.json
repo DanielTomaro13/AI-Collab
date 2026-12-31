@@ -1,0 +1,22 @@
+{
+  "newest": "0.8.7",
+  "notices": [
+    "GHSA-34hr-p9jc-cpqx",
+    "GHSA-3f94-vm6x-3jv3",
+    "GHSA-3mpp-52gc-935r",
+    "GHSA-4vq3-cjpp-v7fg",
+    "GHSA-89j4-256r-3pcq",
+    "GHSA-8pc9-8q9c-q89w",
+    "GHSA-cg9x-2vfm-3j58",
+    "GHSA-cvr8-2329-j4xw",
+    "GHSA-g2m7-jj77-gfvq",
+    "GHSA-gj24-29j2-3x78",
+    "GHSA-m8f5-rh7h-vgg3",
+    "GHSA-mcw9-9rf6-p4rm",
+    "GHSA-p3pm-rfp7-6h92",
+    "GHSA-rh2c-vm8j-5gg6",
+    "GHSA-v693-3rfr-6q3q",
+    "GHSA-x9gp-ghhx-g5rq",
+    "GHSA-xgg5-hjwq-2gw8"
+  ]
+}
