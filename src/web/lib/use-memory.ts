@@ -47,7 +47,7 @@ export interface MemoryState {
   remove: (line: MemoryLine) => Promise<void>;
   /** Everything that is remembered, and everything that waits. */
   clear: () => Promise<void>;
-  /** Answers a suggestion, with an undo. Resolves to a sentence for the owner when a changed one cannot be saved. */
+  /** Answers a suggestion, with an undo. Resolves to a sentence for the owner when that did not work and it still waits. */
   answer: (id: string, given: Exclude<AnswerSuggestion, { act: 'back' }>) => Promise<string | null>;
   setSuggests: (on: boolean) => Promise<void>;
   /** Forgets what the owner said no to. */
@@ -230,7 +230,7 @@ export function useMemory(opts: {
           const back = await memoryApi.saveLine(id, { text, agent, basedOn: null, was: { cameFrom, createdAt }, ...from });
           show((now) => withLine(now, back.line));
         };
-        onToast('Deleted.', undo(() => void attempt(bringBack)));
+        onToast('Deleted. Answers that were already written stay as they are.', undo(() => void attempt(bringBack)));
       });
 
     const clear = () =>
@@ -244,6 +244,7 @@ export function useMemory(opts: {
       attempt(async () => {
         const next = await memoryApi.askAgain();
         show(() => next);
+        onToast('The app may ask about them again.');
       });
 
     const answer: MemoryState['answer'] = async (id, given) => {
@@ -267,7 +268,7 @@ export function useMemory(opts: {
         onToast(said, now.state === given.act ? undo(() => void attempt(takeBack)) : {});
         return null;
       } catch (err) {
-        if (err instanceof ApiClientError && err.status === 422) return describe(err);
+        if (!(err instanceof ApiClientError) || err.status !== 404) return describe(err);
         onToast(describe(err));
         void refresh();
         return null;
