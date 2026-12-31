@@ -15,6 +15,12 @@ export const TOOL_FOLDERS: ReadonlySet<string> = new Set([
   '.gradle', '.terraform', '.serverless',
 ]);
 
+/** In these editors keep the login of a server. */
+const SERVER_LOGINS = /(?:^|\/)(?:\.ftpconfig|\.ftppass|sftp\.json|sftp-config\.json|\.remote-sync\.json)$/i;
+
+/** Closed to every copy of a project: what no agent may read in a folder, and what needs more care because a copy goes further. */
+export const isClosedToCopies = (name: string): boolean => isSecretPath(name) || SERVER_LOGINS.test(name);
+
 /** Folders and files with which programs of agents are set up. */
 const AGENT_SETTINGS = new Set([
   '.claude', '.claude.json', '.claudeignore', '.codex', '.agents', '.agent', '.grok', '.gemini', '.geminiignore',
@@ -114,7 +120,7 @@ export function nameProblem(relative: string, kind: 'file' | 'folder' = 'file'):
   const last = parts.length - 1;
   // An example holds no real values. Agents may add one, but `copyFolder` never copies one.
   const secret = parts[last] === '.env.example' ? parts.slice(0, last).join('/') : relative;
-  if (isSecretPath(secret) || isSecretPath(sameName(secret))) return 'secret_name';
+  if (isClosedToCopies(secret) || isClosedToCopies(sameName(secret))) return 'secret_name';
   // `.git` is a file in a worktree. A file called `build` or `target` is one of the owner's own.
   if (parts.some((part, i) => isToolFolder(part) && (i < last || kind === 'folder' || samePart(part) === '.git'))) {
     return 'tool_folder';

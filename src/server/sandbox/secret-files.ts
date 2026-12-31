@@ -81,12 +81,6 @@ export const SECRET_FILE_NAMES = [
   '.python_history',
   '.psql_history',
   '.mysql_history',
-  // Editors keep the login of a server in these.
-  '.ftpconfig',
-  '.ftppass',
-  'sftp.json',
-  'sftp-config.json',
-  '.remote-sync.json',
   '.git/config',
 ] as const;
 

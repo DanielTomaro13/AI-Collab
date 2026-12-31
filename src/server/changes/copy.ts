@@ -2,10 +2,9 @@ import type fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { CHANGE_LIMITS, type FileProblem } from '../../shared/changes.js';
-import { isSecretPath } from '../sandbox/secret-files.js';
 import { inParallel } from './parallel.js';
 import { codeOf, readRealFile } from './read.js';
-import { countReasons, nameProblem, sameName } from './rules.js';
+import { countReasons, isClosedToCopies, nameProblem, sameName } from './rules.js';
 import { isTemporaryName } from './swap.js';
 import type { CopyFolder, CopyResult, RemoveCopies, ShortList, WalkFolder } from './types.js';
 
@@ -17,7 +16,7 @@ function problemOf(relative: string, entry: fs.Dirent): FileProblem['why'] | nul
   if (isTemporaryName(entry.name)) return 'tool_folder';
   const byName = nameProblem(relative, entry.isDirectory() ? 'folder' : 'file');
   if (byName) return byName;
-  if (isSecretPath(relative)) return 'secret_name';
+  if (isClosedToCopies(relative)) return 'secret_name';
   if (entry.isSymbolicLink()) return 'link';
   return entry.isDirectory() || entry.isFile() ? null : 'not_a_file';
 }
