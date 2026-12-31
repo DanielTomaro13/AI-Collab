@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { MACHINE_LIMITS, type GivenFile, type MachineEnd, type MachineSize, type MachineStep, type MachineTool, type MadeFile, type StepState, type ThreadMachine } from '../../shared/machines.js';
+import { MACHINE_LIMITS, type AnswerProject, type GivenFile, type MachineEnd, type MachineSize, type MachineStep, type MachineTool, type MadeFile, type StepState, type ThreadMachine } from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
 import type { DbClient } from '../db/client.js';
+import type { UnseenAnswer } from './project/types.js';
 
 /** The machine of one conversation. */
 export interface MachineRecord {
@@ -72,6 +73,10 @@ export interface NewAnswer {
   runId: string;
   messageId: string;
   agent: ProviderId;
+  /** How the machine was right before the question: a state, `empty`, or why nobody can say. */
+  before?: string | null;
+  /** The project that is in the machine. */
+  project?: AnswerProject | null;
 }
 
 interface AnswerRow {
@@ -142,20 +147,36 @@ export class MachineStore {
     });
   }
 
+  /** A new one, and nothing is in it. The way back to how it was before that stays, and with it what has left it until then. */
   made(id: string, ref: string, size: MachineSize, now: number): void {
     this.db.transaction(() => {
       this.db.run('DELETE FROM machine_files WHERE machine_id = ?', id);
       this.db.run('DELETE FROM machine_results WHERE machine_id = ?', id);
       this.db.run(
-        'UPDATE machines SET ref = ?, size_json = ?, bytes = 0, sent_bytes = 0, made_at = ?, used_at = ? WHERE id = ?',
+        `UPDATE machines SET ref = ?, size_json = ?, bytes = 0, sent_bytes = CASE WHEN undo_state IS NULL THEN 0 ELSE sent_bytes END,
+           made_at = ?, used_at = ?, same_state = 'empty' WHERE id = ?`,
         ref, JSON.stringify(size), now, now, id,
       );
     });
   }
 
-  /** It is gone, and the conversation gets a new one with its next question. */
+  /** It is gone, and the conversation gets a new one with its next question. What the owner did before with going back is over with it. */
   unmade(id: string): void {
-    this.db.run('UPDATE machines SET ref = NULL, size_json = NULL, bytes = 0, sent_bytes = 0 WHERE id = ?', id);
+    this.db.run(
+      `UPDATE machines SET ref = NULL, size_json = NULL, bytes = 0, sent_bytes = 0,
+         same_state = 'empty', undo_state = NULL, went_back_at = NULL, last_answer = NULL WHERE id = ?`,
+      id,
+    );
+  }
+
+  /** Its place calls it something else than the row says, as after a restore. No state is known to be what is in it. */
+  moved(id: string, ref: string): void {
+    this.db.run('UPDATE machines SET ref = ?, same_state = NULL, undo_state = NULL, went_back_at = NULL WHERE id = ?', ref, id);
+  }
+
+  /** Before everything that writes into it, from an AI or from the app: from now on it is like none of its states. */
+  touched(id: string): void {
+    this.db.run('UPDATE machines SET same_state = NULL WHERE id = ?', id);
   }
 
   forget(id: string): void {
@@ -194,13 +215,27 @@ export class MachineStore {
 
   // Answers
 
-  /** A second try of the same message goes on with the same row. */
+  /**
+   * A second try of the same message goes on with the same row, and still knows how it was before the first one. All answers of a
+   * run lead back to before its question, so later ones take that over, also when nobody can say how it was.
+   */
   answerBegins(o: NewAnswer, now: number): void {
-    this.db.run(
-      `INSERT INTO machine_answers (message_id, thread_id, run_id, machine_id, agent_id, started_at) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (message_id) DO UPDATE SET machine_id = excluded.machine_id, agent_id = excluded.agent_id, ended_at = NULL, ended_by = NULL`,
-      o.messageId, o.threadId, o.runId, o.machineId, o.agent, now,
-    );
+    this.db.transaction(() => {
+      const first = this.db.get<{ before: string | null }>(
+        `SELECT before_state AS before FROM machine_answers WHERE run_id = ? AND machine_id = ? AND taken_back_at IS NULL
+         ORDER BY started_at, rowid LIMIT 1`, o.runId, o.machineId,
+      );
+      const told = this.db.get<{ json: string | null }>('SELECT project_json AS json FROM machine_answers WHERE message_id = ?', o.messageId)?.json;
+      const notes = told ? (JSON.parse(told) as AnswerProject).notes : [];
+      const project = o.project ? JSON.stringify({ ...o.project, notes: [...new Set([...notes, ...o.project.notes])] }) : null;
+      this.db.run(
+        `INSERT INTO machine_answers (message_id, thread_id, run_id, machine_id, agent_id, started_at, before_state, builds_on, project_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT last_answer FROM machines WHERE id = ?), ?)
+         ON CONFLICT (message_id) DO UPDATE SET machine_id = excluded.machine_id, agent_id = excluded.agent_id, ended_at = NULL, ended_by = NULL,
+           project_json = COALESCE(excluded.project_json, project_json)`,
+        o.messageId, o.threadId, o.runId, o.machineId, o.agent, now, first ? first.before : (o.before ?? null), o.machineId, project,
+      );
+    });
   }
 
   /** `by`: why the machine ended before the answer did. `more`: finished files that nobody will see a row of. */
@@ -223,14 +258,29 @@ export class MachineStore {
 
   // Steps
 
+  /**
+   * Written down before anything is done. In the same moment the machine is like none of its states, its last work is that of this
+   * answer, and what the answer changes in a project there is still to be looked at, also when nobody sees its end.
+   */
   startStep(o: NewStep, now: number): MachineStep {
     const id = newId('w');
-    this.db.run(
-      `INSERT INTO machine_steps (id, machine_id, thread_id, run_id, message_id, agent_id, tool, why, command, state, started_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)`,
-      id, o.machineId, o.threadId, o.runId, o.messageId, o.agent, o.tool, o.why.slice(0, MACHINE_LIMITS.whyChars),
-      cut(o.command, MACHINE_LIMITS.stepTailBytes, 'start'), now,
-    );
+    const unseen: UnseenAnswer = { runId: o.runId, messageId: o.messageId, agent: o.agent };
+    this.db.transaction(() => {
+      this.touched(o.machineId);
+      this.db.run('UPDATE machines SET last_answer = ? WHERE id = ?', o.messageId, o.machineId);
+      this.db.run(
+        `UPDATE machine_projects SET unseen_json = json_insert(unseen_json, '$[#]', json(?))
+         WHERE thread_id = ? AND state = 'in' AND made_at = (SELECT made_at FROM machines WHERE id = ?)
+           AND NOT EXISTS (SELECT 1 FROM json_each(unseen_json) WHERE json_extract(value, '$.messageId') = ?)`,
+        JSON.stringify(unseen), o.threadId, o.machineId, o.messageId,
+      );
+      this.db.run(
+        `INSERT INTO machine_steps (id, machine_id, thread_id, run_id, message_id, agent_id, tool, why, command, state, started_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)`,
+        id, o.machineId, o.threadId, o.runId, o.messageId, o.agent, o.tool, o.why.slice(0, MACHINE_LIMITS.whyChars),
+        cut(o.command, MACHINE_LIMITS.stepTailBytes, 'start'), now,
+      );
+    });
     return this.step(id)!;
   }
 
