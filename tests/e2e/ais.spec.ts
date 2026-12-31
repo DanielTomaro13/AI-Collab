@@ -3,7 +3,7 @@ import type { ProviderHealth } from '../../src/shared/types.js';
 import type { WorkloadOverview } from '../../src/shared/workload.js';
 import { aiRow, aisSheet, misfits, openAi, openAis } from './ais.js';
 import { FakeConnections, fakeConnection } from './connection-fakes.js';
-import { NOBODY_SET_UP, SIGNED_OUT, aisAre, atItsLimit, fakeJobsApi } from './fakes-ais.js';
+import { NOBODY_SET_UP, NOT_SET_UP, SIGNED_OUT, aisAre, atItsLimit, fakeJobsApi } from './fakes-ais.js';
 import { someMemory } from './fakes-memory.js';
 import { fakeRun, openFake, teamConversation } from './fakes.js';
 import { openList } from './list.js';
@@ -188,6 +188,25 @@ test('the list says how to begin while nobody is set up', async ({ page }) => {
   await expect(ais.getByText('npm run grok:login')).toBeVisible();
   await expect(ais.locator('.ai-row .agent-mark')).toHaveCount(0);
   expect(await misfits(page)).toEqual([]);
+});
+
+test('one of the four that is not set up is only offered at the end', async ({ page }) => {
+  await aisAre(page, { codex: NOT_SET_UP });
+  await page.goto('/');
+  const ais = await openAis(page);
+  await expect(ais.locator('.ai-row:has(.agent-mark) .option-card-title')).toHaveText(['Antigravity', 'Claude', 'Grok']);
+  await ais.locator('summary', { hasText: 'Add an AI' }).click();
+  await expect(ais.locator('.add-an-ai')).toContainText('npm run codex:login');
+  await expect(ais.locator('.add-an-ai')).not.toContainText('claude auth login');
+  for (const name of ['Antigravity', 'Claude', 'Grok']) {
+    await openAi(page, name);
+    await expect(ais.locator('.sheet-body:not([hidden])')).not.toContainText('ChatGPT');
+    await back(page).click();
+  }
+  await aiRow(page, 'Remembered').click();
+  await ais.getByRole('button', { name: 'Add something' }).click();
+  await expect(ais.getByRole('radio')).toHaveCount(4);
+  await expect(ais.locator('.sheet-body:not([hidden])')).not.toContainText('ChatGPT');
 });
 
 const SIZES = [

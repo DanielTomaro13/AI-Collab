@@ -1,6 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { GoesAlong, MemoryView } from '../../src/shared/memory.js';
-import { aiRow, aisSheet, openAi, openAis } from './ais.js';
+import { STUDY } from '../linked-harness.js';
+import { aiRow, aisSheet, misfits, openAi, openAis } from './ais.js';
+import { aisAre, NOBODY_SET_UP } from './fakes-ais.js';
+import { startLinkedMac } from './linked-mac.js';
 import { openList } from './list.js';
 import { startOwnServer, type OwnServer } from './servers.js';
 
@@ -12,18 +15,16 @@ import { startOwnServer, type OwnServer } from './servers.js';
 const EUROS = 'Please remember that our prices are in euros.';
 const MONDAYS = 'Please remember that we close on Mondays.';
 const CAKES = 'Please remember that Anna bakes the cakes.';
-const press = (page: Page | Locator, name: string): Locator => page.getByRole('button', { name, exact: true });
+const press = (page: Page | Locator, name: string | RegExp): Locator => page.getByRole('button', { name, exact: typeof name === 'string' });
 const card = (page: Page): Locator => page.locator('main .suggestion');
 const toast = (page: Page, text: string): Locator => page.locator('.toast-item').filter({ hasText: text });
 
 let server: OwnServer;
-test.beforeEach(async () => {
-  server = await startOwnServer();
-});
 test.afterEach(() => server.stop());
 
 /** The app with suggestions switched on by hand, and nothing asked yet. */
-async function open(page: Page) {
+async function open(page: Page, start: () => Promise<OwnServer> = startOwnServer) {
+  server = await start();
   const memory = async () => (await (await page.request.get(`${server.url}/api/memory`)).json()) as MemoryView;
   const footers = page.locator('main .message-card-footer');
   /** Asks one AI, and comes back when its answer is there. */
@@ -126,4 +127,24 @@ test('what waits goes with its conversation, and the number on the button too', 
   await list.getByRole('button', { name: 'Delete conversation' }).click();
   await expect.poll(async () => (await memory()).waiting, { timeout: 15_000 }).toEqual([]);
   await expect(button).toHaveText('Your AIs');
+});
+
+test('with only an AI of your own the way is the same', async ({ page }) => {
+  test.setTimeout(120_000);
+  await aisAre(page, NOBODY_SET_UP);
+  const { memory, ask, goesAlong } = await open(page, () => startLinkedMac([STUDY]));
+
+  await ask(`@study What do we put on the door? ${MONDAYS}`);
+  await expect(page.locator('main .agent-name-tag')).toHaveText('Study');
+  await press(card(page), 'Remember').click();
+  await expect(card(page)).toHaveCount(0);
+  expect((await memory()).lines).toMatchObject([{ text: MONDAYS, agent: null }]);
+  expect(await goesAlong(STUDY.id!)).toContain(MONDAYS);
+
+  await openAis(page);
+  await expect(aisSheet(page).locator('.ai-row .agent-mark')).toHaveCount(1);
+  const study = await openAi(page, 'Study');
+  await expect(study.locator('.ai-job')).toHaveCount(1);
+  await expect(press(study, /1 thing/)).toBeVisible();
+  expect(await misfits(page)).toEqual([]);
 });
