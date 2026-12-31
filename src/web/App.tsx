@@ -1747,8 +1747,10 @@ export function App() {
         }
 
         case 'machine.updated': {
-          const { machine = null, wait = null, project, hasMoments } = p as Partial<MachineNews>;
-          onWorkspaceNews(ev.threadId, { machine, wait, ...(project ? { project } : {}), ...(hasMoments ? { hasMoments } : {}) });
+          const { machine = null, wait = null, project, hasMoments, wentBackAt } = p as Partial<MachineNews>;
+          onWorkspaceNews(ev.threadId, {
+            machine, wait, ...(project ? { project } : {}), ...(hasMoments ? { hasMoments } : {}), ...(wentBackAt === undefined ? {} : { wentBackAt }),
+          });
           break;
         }
 
@@ -2878,16 +2880,22 @@ export function App() {
         pushToast(err instanceof Error ? err.message : 'Could not ask that agent. Try again.')
       );
 
+  /** A question that was asked again. False: another conversation is open now. */
+  const showRun = (raw: RunRecord): boolean => {
+    const run = normalizeRunRecord(raw);
+    if (activeThreadIdRef.current !== run.threadId) return false;
+    setRuns((prev) =>
+      prev.some((r) => r.id === run.id)
+        ? prev.map((r) => (r.id === run.id ? { ...r, ...run } : r))
+        : [...prev, run]
+    );
+    return true;
+  };
+
   /** Tries a run again, or asks its question of one other agent. `withoutProject`: without the one in the workspace. */
   const handleAskAgain = async (runId: string, agentId?: ProviderId, withoutProject = false) => {
     try {
-      const run = normalizeRunRecord((await api.askAgain(runId, agentId, withoutProject)).run);
-      if (activeThreadIdRef.current !== run.threadId) return;
-      setRuns((prev) =>
-        prev.some((r) => r.id === run.id)
-          ? prev.map((r) => (r.id === run.id ? { ...r, ...run } : r))
-          : [...prev, run]
-      );
+      if (!showRun((await api.askAgain(runId, agentId, withoutProject)).run)) return;
       pushToast(agentId ? `Asking ${agentName(agentId)}…` : 'Trying again…');
     } catch (err) {
       pushToast(
@@ -3498,12 +3506,13 @@ export function App() {
     }, 0);
   };
   /** What the answers of this conversation say about the workspace, and the pages about all of them. */
-  const lastRunMessage = lastRun && !isRunActive(lastRun.status) ? messages.findLast((m) => m.runId === lastRun.id && m.agentId) : undefined;
+  const lastAnswers = lastRun && !isRunActive(lastRun.status) ? messages.filter((m) => m.runId === lastRun.id && m.agentId).map(({ id }) => id).reverse() : [];
   const workspaceHere: WorkspaceHereState = {
     ...workspaces,
     online: canUseLiveSession && online,
     switched: machineHere,
-    tryAfter: lastRunMessage?.id ?? null,
+    tryAfter: lastAnswers[0] ?? null,
+    lastAnswers,
     triesAgain: workspaces.news?.project ? findStopped(runs, messages) : null,
     project,
     access,
@@ -3534,6 +3543,11 @@ export function App() {
       } catch (err) {
         return whatHappened(err);
       }
+    },
+    onGoBack: async (machineId, to) => {
+      const went = await workspaces.goBack(machineId, to);
+      if (typeof went !== 'string' && went.run) showRun(went.run);
+      return went;
     },
     onAskWithoutProject: (runId) => handleAskAgain(runId, undefined, true),
     onOpenAis: () => aisSheet.show(),

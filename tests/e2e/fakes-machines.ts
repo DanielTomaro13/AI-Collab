@@ -1,11 +1,12 @@
 import type { Page, Route } from '@playwright/test';
 import {
-  MACHINE_LIMITS, MACHINES_COMMAND, type GivenFile, type LowerMachines, type MachineAnswer, type MachineCode, type MachineDetail, type MachineNews, type MachineSetup,
-  type MachinesOverview, type MachineStep, type MachineView, type MachineWait, type MadeFile, type ThreadMachine, type WallCheck,
+  MACHINE_LIMITS, MACHINES_COMMAND, type GivenFile, type GoBack, type LowerMachines, type MachineAnswer, type MachineCode, type MachineDetail, type MachineNews,
+  type MachineSetup, type MachinesOverview, type MachineStep, type MachineView, type MachineWait, type MadeFile, type Moment, type ThreadMachine, type WallCheck,
+  type WentBack,
 } from '../../src/shared/machines.js';
 import type { InMachine } from '../../src/server/machines/types.js';
 import type { ThreadRecord } from '../../src/shared/types.js';
-import { emit, RUN_ID, THREAD_ID, type FakeConversation } from './fakes.js';
+import { emit, fakeRun, RUN_ID, THREAD_ID, type FakeConversation } from './fakes.js';
 
 /*
  * Workspaces for a page whose server has none. Nothing runs: a test says how things stand, and `tell` brings it to the page
@@ -58,6 +59,11 @@ export const fakeMade = (overrides: Partial<MadeFile> = {}): MadeFile => ({
   id: 'made-1', messageId: 'draft-s1', name: 'prices.pdf', bytes: 1.2 * MB, isHere: true, madeAt: Date.now() - MINUTE, ...overrides,
 });
 
+/** Before a question that was asked so many minutes ago. */
+export const fakeMoment = (to: string, minutesAgo: number, overrides: Partial<Moment> = {}): Moment => ({
+  to, title: 'Make a page for the trip', agent: 'claude', at: Date.now() - minutesAgo * MINUTE, answers: 1, steps: 7, ...overrides,
+});
+
 type Refusal = { status: number; message: string; problem?: MachineCode };
 const refuse = (status: number, message: string, problem?: MachineCode): never => {
   throw { status, message, problem } satisfies Refusal;
@@ -76,6 +82,12 @@ export class FakeMachines {
   /** Of files that a test sends, by name, for a browser that does not show what is in them. */
   sizes: Record<string, number> = {};
   given: GivenFile[] = [];
+  /** Going back is refused with this, as the server says it. */
+  notBack: string | null = null;
+  /** The question cannot be asked again after going back. */
+  cannotAskAgain = false;
+  /** How it was before the owner went back. */
+  private beforeBack: { answers: Record<string, MachineAnswer>; moments: MachineDetail['moments'] } | null = null;
   /** A folder or a connection that this conversation has used. */
   hasUsed: string | null = null;
   /** What the page asked for, oldest first, such as `POST /api/machines/m-1/stop`. Looking is not in it. */
@@ -84,7 +96,7 @@ export class FakeMachines {
   isAway = false;
 
   /** From then on `openFake` sends along how it stands with the workspace, as the server does where there ever was one. */
-  constructor(readonly conversation: Pick<FakeConversation, 'thread'>) {
+  constructor(readonly conversation: Pick<FakeConversation, 'thread'> & Partial<Pick<FakeConversation, 'runs'>>) {
     const whereItIs = <T>(read: () => T) => ({ enumerable: true, configurable: true, get: () => (this.thread.machine ? read() : undefined) });
     Object.defineProperties(conversation, {
       machine: whereItIs(() => this.newsOf(THREAD_ID)),
@@ -133,7 +145,11 @@ export class FakeMachines {
 
   newsOf(threadId: string): MachineNews {
     const machine = this.machines.find((one) => one.threadId === threadId);
-    return { machine: machine ? this.shown(machine) : null, wait: this.waits.find((one) => one.threadId === threadId) ?? null };
+    const { list = [], wentBackAt } = machine?.moments ?? {};
+    return {
+      machine: machine ? this.shown(machine) : null, wait: this.waits.find((one) => one.threadId === threadId) ?? null,
+      ...(list.length > 0 ? { hasMoments: true as const } : {}), ...(wentBackAt === undefined ? {} : { wentBackAt }),
+    };
   }
 
   /** What the server says after something is different with the workspace of the open conversation. */
@@ -223,7 +239,8 @@ export class FakeMachines {
     }
     if (method === 'GET' && !part) return { machine: { ...machine, state: this.stateOf(machine) } };
     if (part === 'stop') sleep(machine);
-    else if (part === 'fresh') Object.assign(sleep(machine), { bytes: 0, size: null });
+    else if (part === 'back') return this.goBack(machine, body as GoBack);
+    else if (part === 'fresh') Object.assign(sleep(machine), { bytes: 0, size: null, ...(machine.moments ? { moments: { list: [], bytes: 0 } } : {}) });
     else if (part === 'wake') {
       if (this.machines.some((one) => one !== machine && one.state === 'working')) refuse(409, 'Another workspace is in use. One is awake at a time.', 'machine_in_use');
       this.machines.filter(({ state }) => state === 'awake').forEach(sleep);
@@ -233,6 +250,40 @@ export class FakeMachines {
       return part === 'file' ? this.download(query.get('path') ?? '') : this.look(query.get('path') ?? '');
     }
     return this.overview;
+  }
+
+  /** Everything from that answer on is taken back. Undone, it is as if nobody had gone back. */
+  private goBack(machine: MachineDetail, to: GoBack): WentBack {
+    const state = this.stateOf(machine);
+    if (state === 'working') refuse(409, 'An answer is being written. Stop it or wait for it.', 'machine_in_use');
+    if (state === 'off') refuse(409, 'Switch the workspace on first.');
+    if (this.notBack) refuse(409, this.notBack);
+    const { moments } = machine;
+    if ('undo' in to) {
+      const at = moments?.undo?.at;
+      if (at === undefined || !this.beforeBack) return refuse(409, 'Going back to here is not possible any more.');
+      this.answers = this.beforeBack.answers;
+      machine.moments = this.beforeBack.moments;
+      this.beforeBack = null;
+      return { at };
+    }
+    const back = this.answers[to.to]?.back;
+    const moment = moments?.list.find((one) => one.to === to.to);
+    const at = moment?.at ?? (back && 'at' in back ? back.at : undefined);
+    if (at === undefined) return refuse(409, 'Going back to here is not possible any more.');
+    if (to.again && !(back && 'at' in back && back.canTryAgain)) refuse(409, 'Only the newest question can be asked again. Nothing was changed.');
+    this.beforeBack = { answers: this.answers, moments };
+    const now = Date.now();
+    const messages = Object.keys(this.answers);
+    // One of the page can be from before all that this conversation shows.
+    const taken = messages.slice(Math.max(messages.indexOf(to.to), 0));
+    const undo = { at: now, answers: 0 };
+    this.answers = Object.fromEntries(Object.entries(this.answers).map(([id, { back: way, ...answer }]) => [
+      id, taken.includes(id) ? { ...answer, takenBackAt: now, ...(id === taken.at(-1) ? { undo } : {}) } : { ...answer, ...(way ? { back: way } : {}) },
+    ]));
+    machine.moments = { bytes: moments?.bytes ?? 0, list: moments?.list.filter((one) => one.at < at) ?? [], wentBackAt: now, undo };
+    if (!to.again) return { at };
+    return { at, run: this.cannotAskAgain ? null : fakeRun({ ...this.conversation.runs?.[0], id: 'again', status: 'running', finishedAt: null, startedAt: now }) };
   }
 
   private look(at: string): InMachine {
@@ -300,7 +351,7 @@ export class FakeMachines {
 
   /** A row in the list has not what only the page of a workspace shows. */
   private shown = (machine: MachineDetail): MachineView => {
-    const { size: _size, sentBytes: _sent, lines: _lines, steps: _steps, ...view } = machine;
+    const { size: _size, sentBytes: _sent, lines: _lines, steps: _steps, moments: _moments, project: _project, ...view } = machine;
     return { ...view, state: this.stateOf(machine) };
   };
 

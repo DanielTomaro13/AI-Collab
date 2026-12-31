@@ -636,7 +636,8 @@ export type MachineEnd = 'stopped' | 'taken' | 'time' | 'mac_full' | 'all_full' 
 /** What a tap on "Go on" sends, to the AI that began. */
 export const GO_ON = 'Go on';
 
-const FILES_STAY = 'The files are still there.';
+/** Behind most reasons why a workspace ended. It is not true any more once the owner went back to before that answer. */
+export const FILES_STAY = 'The files are still there.';
 /** Whatever the reason, an answer that ended because of the project ends with this. By it the screen knows such an answer. */
 export const NOTHING_ASKED = 'Nothing was asked.';
 /** Read by the owner. */

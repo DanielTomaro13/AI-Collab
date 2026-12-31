@@ -401,6 +401,23 @@ describe('what is set up', () => {
     expect(store().switchOf(threadId)!.isOn).toBe(false);
   }, 20_000);
 
+  it('says what else goes with one that has a project and moments in it', async () => {
+    const v = await openSetUp();
+    const { id, threadId } = await used('Price list');
+    const goesToo = 'The copy of “shop” goes too. Your folder on the Mac stays as it is. The moments you can go back to go too.';
+    const both = async (): Promise<string[]> => [(await page(`/w/${id}`)).text, (await page('/delete')).text];
+    for (const text of await both()) expect(text).not.toMatch(/copy of|go back/);
+    const { madeAt } = store().get(id)!;
+    mac!.db.run(
+      `INSERT INTO machine_projects (thread_id, project_id, folder_path, folder_name, state, yes_at, made_at) VALUES (?, 'p1', '/shop', 'shop', 'in', 1, ?)`, threadId, madeAt,
+    );
+    mac!.db.run(
+      `INSERT INTO machine_states (id, machine_id, saved_at, bytes, made_at, size_json, files_json, results_json) VALUES (?, ?, 1, 1, 1, '{}', '[]', '[]')`, `${id}-s00000001`, id,
+    );
+    for (const text of await both()) expect(text).toContain(goesToo);
+    expect(v.title).toBe('Delete everything?');
+  }, 20_000);
+
   it('gets the program again when it is gone, and keeps the workspaces', async () => {
     const v = await openSetUp();
     fs.rmSync(path.join(vm.dir, 'program'), { recursive: true, force: true });

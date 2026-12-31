@@ -27,7 +27,7 @@ import { SourceList, UsedList } from './AnswerExtras.js';
 import { CopyIcon, ExpandIcon, RetryIcon, StarIcon, StopIcon } from './Icons.js';
 import { MarkdownView, type FullscreenContent } from './MarkdownView.js';
 import { ProjectNotes } from './machines/ProjectFound.js';
-import { StoppedBefore, WorkspaceDone, WorkspaceEnded, WorkspaceLines } from './machines/WorkspaceAnswer.js';
+import { StoppedBefore, WayBackInBox, WorkspaceDone, WorkspaceEnded, WorkspaceLines } from './machines/WorkspaceAnswer.js';
 import { WithCode } from './WithCode.js';
 
 /** The role from the library that the answers of this run were written in. */
@@ -284,17 +284,19 @@ export function MessageCard({
                 )}
               />
             </span>
-            {onRetry && (
+            {(onRetry || isInIt) && (
               <div className="error-box-actions">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => onRetry(message.id, false)}
-                >
-                  <RetryIcon />
-                  Retry
-                </button>
-                {canRetryViaApi && (
+                {onRetry && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => onRetry(message.id, false)}
+                  >
+                    <RetryIcon />
+                    Retry
+                  </button>
+                )}
+                {onRetry && canRetryViaApi && (
                   <button
                     type="button"
                     className="btn-primary"
@@ -303,6 +305,7 @@ export function MessageCard({
                     Retry via API ($)
                   </button>
                 )}
+                {isInIt && <WayBackInBox message={message} />}
               </div>
             )}
           </div>

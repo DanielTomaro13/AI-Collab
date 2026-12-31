@@ -8,10 +8,12 @@ import {
   describeCheck, describeState, describeUnused, formatMinutes, formatSize, isOn, plainLine, plainOutput, stepEnd, stepTitle, whyStaysClosed,
 } from '../../lib/machines.js';
 import type { Act } from '../../lib/use-workspaces.js';
+import { describeMoments, sayBaseTakes, sayDeleteToo, sayFreshToo, sayMomentsTake } from '../../lib/moments.js';
 import { formatCount } from '../../lib/work.js';
 import { CheckIcon, ChevronIcon, WarningIcon } from '../Icons.js';
 import { SecondTap } from '../SecondTap.js';
 import { WithCode } from '../WithCode.js';
+import { MomentList } from './GoBack.js';
 import { StepList } from './Steps.js';
 import { useAct } from './use-act.js';
 
@@ -89,13 +91,15 @@ export function WorkspacePage({ id, overview, online, isShown, act, onOpenFiles,
   }
 
   const now = Date.now();
-  const { threadId, title, work, bytes, size, sentBytes, steps, usedAt, offersDelete } = machine;
+  const { threadId, title, work, bytes, size, sentBytes, steps, usedAt, offersDelete, moments, project } = machine;
   const wall = overview?.setup?.wall ?? null;
   const areOn = overview?.setup?.isOn === true;
   const off = !online || busy !== null;
   const running = steps.find((step) => step.state === 'running');
   const lines = plainOutput(machine.lines);
   const most = size && size.diskGb * GB;
+  const freshToo = sayFreshToo(machine);
+  const deleteToo = sayDeleteToo(machine);
   const isFull = most !== null && bytes > most * 0.95;
   const change = (name: string, on: boolean) =>
     run(name, async () => {
@@ -194,6 +198,17 @@ export function WorkspacePage({ id, overview, online, isShown, act, onOpenFiles,
               {steps.length > 0 && <StepList steps={steps} now={now} />}
             </Fold>
           </li>
+          {moments && (
+            <li>
+              <Fold title="Go back" line={describeMoments(moments, now)}>
+                <MomentList machine={machine} moments={moments} now={now} isOff={busy !== null} after={look} />
+                <span className="option-card-desc">
+                  At most {MACHINE_LIMITS.statesKept} are kept, for at most {MACHINE_LIMITS.stateDays} days. If room runs out, the oldest goes first.
+                </span>
+                <span className="option-card-desc">If something in the workspace may have tricked an AI, do not go back. Start fresh.</span>
+              </Fold>
+            </li>
+          )}
           {overview?.setup?.place !== 'pretend' && (
             <li>
               <Fold title={wall && isClosedOff(wall) ? 'Closed off' : 'What it can reach'} line={describeCheck(wall, now).replace(/^Closed off · c/, 'C')}>
@@ -216,6 +231,8 @@ export function WorkspacePage({ id, overview, online, isShown, act, onOpenFiles,
           It takes {formatSize(bytes)}
           {size && `, and can grow to ${size.diskGb} GB`}.
         </span>
+        {moments && moments.bytes > 0 && <span className="option-card-desc">{sayMomentsTake(moments.bytes)}</span>}
+        {project && project.keptBytes > 0 && <span className="option-card-desc">{sayBaseTakes(project)}</span>}
         <span className="option-card-desc">Deleting files in it does not give your Mac the space back. Start fresh does.</span>
         <span className="option-card-desc">
           Sent out so far: {formatSize(sentBytes)}, counted on your Mac. An answer may work there for {MACHINE_LIMITS.answerMs / 60_000} minutes.
@@ -229,12 +246,15 @@ export function WorkspacePage({ id, overview, online, isShown, act, onOpenFiles,
           danger
           onYes={() => {
             setAsking(null);
-            void run('fresh', () => machinesApi.fresh(id), 'The next question starts with an empty workspace.');
+            void run('fresh', () => machinesApi.fresh(id), 'The next question starts with an empty workspace.').then(look);
           }}
           onNo={() => setAsking(null)}
         >
-          Deletes everything in it, also all programs the AIs installed, and gives your Mac the space back. Your conversation and the files made
-          for you stay.
+          <p>
+            Deletes everything in it, also all programs the AIs installed, and gives your Mac the space back. Your conversation and the files made
+            for you stay.
+          </p>
+          {freshToo && <p>{freshToo}</p>}
         </SecondTap>
       ) : asking === 'delete' ? (
         <SecondTap
@@ -247,8 +267,11 @@ export function WorkspacePage({ id, overview, online, isShown, act, onOpenFiles,
           }}
           onNo={() => setAsking(null)}
         >
-          Deletes everything in it, also all programs the AIs installed, and gives your Mac the space back. It is then off in this conversation.
-          Your conversation and the files made for you stay.
+          <p>
+            Deletes everything in it, also all programs the AIs installed, and gives your Mac the space back. It is then off in this conversation.
+            Your conversation and the files made for you stay.
+          </p>
+          {deleteToo && <p>{deleteToo}</p>}
         </SecondTap>
       ) : (
         <div className="machine-ends">
