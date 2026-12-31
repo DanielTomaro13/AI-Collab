@@ -221,6 +221,17 @@ test('the list that leads there has its room too, on a small phone with very lar
   }
 });
 
+test('a button beside a field in Settings stays beside it', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await open(page);
+  await page.getByRole('button', { name: 'Open Settings' }).click();
+  await page.getByRole('tab', { name: 'Shortcuts' }).click();
+  const field = (await page.getByRole('textbox', { name: 'Name for the new key' }).boundingBox())!;
+  const button = (await page.getByRole('button', { name: 'Make a key' }).boundingBox())!;
+  expect(button.x).toBeGreaterThan(field.x + field.width);
+  expect(button.y).toBe(field.y);
+});
+
 const SIZES = [
   { width: 360, height: 640, letters: '200%' },
   { width: 390, height: 844, letters: '100%' },
