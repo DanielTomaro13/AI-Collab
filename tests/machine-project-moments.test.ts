@@ -262,6 +262,96 @@ describe('a version of a file that is there again', () => {
     }
   });
 
+  it.each(['in this project', 'in another one'])('stays on the card when the same change was applied once before, %s', async (where) => {
+    const t = shopGround(SHOP);
+    await t.answer(cart('two\n'));
+    await t.apply();
+    if (where === 'in this project') {
+      await t.answer(cart('one\n'));
+      await t.apply();
+    } else {
+      const blog = t.addProject('blog', { [CART]: 'one\n' });
+      await t.project.choose(t.threadId, { project: blog.id, media: false, suggests: true });
+    }
+    await t.answer(cart('two\n'));
+    const card = t.card();
+    expect(textOnCard(t)).toBe('two\n');
+    const before = save(t);
+    await t.answer(() => {});
+    await goBack(t, before);
+    await t.answer(() => {});
+    expect(t.card()).toEqual(card);
+    await t.answer(cart('three\n'));
+    expect([textOnCard(t), t.file(CART)]).toMatchObject(['three\n', { state: 'ok', added: 1, removed: 1 }]);
+  });
+
+  it.each(['before', 'after'])('is no clash with the next change when it was undone on the Mac %s going back', async (when) => {
+    const t = shopGround(SHOP);
+    await t.answer(() => {});
+    const empty = save(t);
+    await t.answer(cart('two\n'));
+    if (when === 'before') {
+      const { id } = await t.apply();
+      const applied = save(t);
+      await t.changes.undo(id);
+      await goBack(t, applied);
+    } else {
+      const now = save(t);
+      await goBack(t, empty);
+      const { id } = await t.apply();
+      await goBack(t, now);
+      await t.changes.undo(id);
+    }
+    await t.answer(() => {});
+    expect([t.names(), t.project.of(t.threadId)!.look]).toMatchObject([[], { notTaken: 1 }]);
+    await t.answer(cart('three\n'));
+    expect([read(t.mac)[CART], t.file(CART)]).toMatchObject(['one\n', { state: 'ok', added: 1, removed: 1 }]);
+  });
+
+  it.each(['applied', 'thrown away'])('is known when it was %s while the project had not gone in yet', async (how) => {
+    const t = shopGround(SHOP, { isChosen: false });
+    await t.begin();
+    const empty = save(t);
+    await t.project.choose(t.threadId, { project: t.shop.id, media: false, suggests: true });
+    const second = await twice(t, 'two\n', 'three\n');
+    const now = save(t);
+    await goBack(t, empty);
+    expect(t.project.of(t.threadId)).toMatchObject({ state: 'wanted' });
+    if (how === 'applied') await t.apply();
+    else t.changes.discard(t.card()!.id);
+    for (const moment of how === 'applied' ? [now, second] : [now]) {
+      await goBack(t, moment);
+      await t.answer(() => {});
+      expect(t.names()).toEqual([]);
+    }
+  });
+
+  it.each([true, false])('is known when it came from a stopped answer that nobody had looked at then (thrown away: %s)', async (isOver) => {
+    const t = shopGround(SHOP);
+    await t.answer(cart('two\n'), { isStopped: true });
+    const before = save(t);
+    if (isOver) {
+      await t.answer(() => {});
+      expect(textOnCard(t)).toBe('two\n');
+      t.changes.discard(t.card()!.id);
+    }
+    await t.answer(cart('three\n'));
+    t.project.keep(t.threadId, [before.mark!]);
+    if (isOver) t.changes.discard(t.card()!.id);
+    await goBack(t, before);
+    await t.answer(() => {});
+    expect(textOnCard(t)).toBe(isOver ? undefined : 'three\n');
+  });
+
+  it('leaves the newer one on the card when the Mac has the same by chance', async () => {
+    const t = shopGround(SHOP);
+    const before = await twice(t, 'two\n', 'three\n');
+    await goBack(t, before);
+    write(t.mac, { [CART]: 'two\n' });
+    await t.answer(() => {});
+    expect(textOnCard(t)).toBe('three\n');
+  });
+
   it('is what both sides have in common when it was applied, before or after going back', async () => {
     for (const isBefore of [true, false]) {
       const t = shopGround(SHOP);

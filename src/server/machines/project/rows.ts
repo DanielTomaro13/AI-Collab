@@ -1,7 +1,7 @@
 import type { FileReason, NotCopied } from '../../../shared/changes.js';
 import type { ProjectLook } from '../../../shared/machines.js';
 import type { ProviderId } from '../../../shared/types.js';
-import { appliedOf } from '../../changes/store.js';
+import { decidedOf, placeOf, type Decided } from '../../changes/store.js';
 import type { DbClient } from '../../db/client.js';
 import type { ProjectRecord } from '../../db/repo.js';
 import type { OnTheWay, UnseenAnswer, VersionThere } from './types.js';
@@ -136,6 +136,8 @@ const FILE = 'path, why, digest, bytes, mode, at, stamp';
 const COUNTED = 'from_nr <= ? AND (to_nr IS NULL OR to_nr > ?)';
 
 const ON_THE_WAY = "fate = 'held' AND by_json = '[]'";
+/** One of these answers has made it, or had a part in it. */
+const IS_BY = "EXISTS (SELECT 1 FROM json_each(by_json) b, json_each(?) a WHERE b.value ->> 'messageId' = a.value ->> 'messageId')";
 
 const toFile = ({ path, why, digest, bytes, mode, at, stamp }: FileRow): BaseFile => ({
   path, why, digest: digest ?? '', bytes: bytes ?? 0, mode: mode ?? 0, at, stamp,
@@ -259,12 +261,15 @@ export class ProjectRows {
     });
   }
 
-  /** Rows of other times go. What an undo on the card goes back to stays as well. `there`: what the workspace can go back to. */
-  keepOnly(threadId: string, nrs: readonly number[], there: readonly VersionThere[]): void {
+  /**
+   * Rows of other times go. What an undo on the card goes back to stays as well. `there`: what the workspace can go back to.
+   * `unseen`: answers after which somebody would look once more then.
+   */
+  keepOnly(threadId: string, nrs: readonly number[], there: readonly VersionThere[], unseen: readonly UnseenAnswer[]): void {
     this.db.run(
       `DELETE FROM machine_project_versions WHERE thread_id = ? AND seen_at < 0
-         AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value ->> 'path' = machine_project_versions.path AND value ->> 'digest' = machine_project_versions.digest)`,
-      threadId, JSON.stringify(there),
+         AND (path, digest) NOT IN (SELECT value ->> 'path', value ->> 'digest' FROM json_each(?)) AND NOT ${IS_BY}`,
+      threadId, JSON.stringify(there), JSON.stringify(unseen),
     );
     this.db.run(
       `DELETE FROM machine_project_files WHERE thread_id = ? AND to_nr IS NOT NULL
@@ -309,11 +314,19 @@ export class ProjectRows {
     this.db.run('UPDATE machine_project_versions SET fate = ? WHERE thread_id = ? AND path = ? AND digest = ?', fate, threadId, path, digest);
   }
 
-  /** All that still count, the last one seen of each path at the end. */
-  versions(threadId: string): Version[] {
+  /** It is on the card now, unless the owner has decided about it meanwhile. */
+  cameOut(threadId: string, path: string, digest: string): void {
+    this.db.run("UPDATE machine_project_versions SET fate = 'offered' WHERE thread_id = ? AND path = ? AND digest = ? AND fate = 'held'", threadId, path, digest);
+  }
+
+  /**
+   * All that still count, the last one seen of each path at the end. `unseen`: answers after which somebody looks now. When the
+   * workspace went back, somebody has looked after them before, and what was said about their work then counts.
+   */
+  versions(threadId: string, unseen: readonly UnseenAnswer[] = []): Version[] {
     return this.db.all<VersionRow>(
       `SELECT path, digest, by_json AS "by", fate, bytes, at, seen_at AS seenAt FROM machine_project_versions
-         WHERE thread_id = ? AND seen_at >= 0 ORDER BY seen_at, path`, threadId,
+         WHERE thread_id = ? AND (seen_at >= 0 OR ${IS_BY}) ORDER BY seen_at, path`, threadId, JSON.stringify(unseen),
     ).map(toVersion);
   }
 
@@ -387,10 +400,24 @@ export class ProjectRows {
     this.db.run("UPDATE machine_project_versions SET fate = 'offered' WHERE thread_id = ? AND fate = 'no' AND seen_at >= 0", threadId);
   }
 
-  /** Whether the owner has once applied exactly this change of a file. */
-  wasApplied(threadId: string, path: string, baseDigest: string, insideDigest: string): boolean {
-    return appliedOf(this.db, threadId, path).some(({ base, inside }) => base === baseDigest && inside === insideDigest);
+  /** Whether the owner has once applied exactly this change of a file. `not`: in none of these sets. */
+  wasApplied(threadId: string, path: string, baseDigest: string, insideDigest: string, not: readonly string[] = []): boolean {
+    return decidedOf(this.db, threadId, 'applied', { path }).some(({ set, base, inside }) => base === baseDigest && inside === insideDigest && !not.includes(set));
   }
+
+  /** The sets of changes that are in the folder on the Mac now. */
+  appliedSets(threadId: string): string[] {
+    return this.db.all<{ id: string }>(
+      `SELECT s.id FROM change_sets s JOIN machine_projects p ON p.thread_id = s.thread_id AND p.folder_path = s.folder_path
+         WHERE s.thread_id = ? AND s.status = 'applied' ORDER BY s.number`, threadId,
+    ).map(({ id }) => id);
+  }
+
+  /** What those of these sets have changed that were taken back on the Mac since, in the order in which that was done. */
+  undoneOf = (threadId: string, sets: readonly string[]): Decided[] => decidedOf(this.db, threadId, 'undone', { sets });
+
+  /** Where the text of a version is kept. Undefined: nowhere. */
+  placeOf = (threadId: string, path: string, digest: string): { bytes: number; at: number } | undefined => placeOf(this.db, threadId, path, digest);
 
   // On the way from the Mac
 

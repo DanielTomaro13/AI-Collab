@@ -100,6 +100,11 @@ export function putOnCard(
       else rows.delete(path);
     };
 
+    const isBefore = (file: BroughtFile, known: StoredFile): boolean => {
+      const [its, that] = [store.lastOf(file.by), store.lastOf(known.by)];
+      return its < that || (its === that && file.wasThere === true);
+    };
+
     const found = new Set(judged.map(({ file }) => file.path));
     const others = [...rows.values()].filter((row) => row.before === null && !row.leftOut && !found.has(row.path));
     const newNames = knownNames({ files: new Map(others.map((row) => [row.path, { mode: 0 }])), notCopied: [] });
@@ -115,13 +120,14 @@ export function putOnCard(
       if (store.isUnwanted(o.threadId, path, file.insideDigest)) continue;
       if (isNew) newNames.add(path);
       const known = rows.get(path);
+      const isElsewhere = known !== undefined && known.insideDigest === null;
+      // The one that waits is newer than what the workspace went back to. It stays, and is not in there.
+      if (isElsewhere && (row ? known.digest !== row.digest : known.after !== file.after) && isBefore(file, known)) continue;
       if (!row) {
-        if (known) save(path, null);
+        if (known?.leftOut && known.after !== file.after) save(path, { ...known, baseDigest: null, insideDigest: null });
+        else if (known) save(path, null);
         continue;
       }
-      // Only what the workspace went back to. The one that waits stays, and is not in there.
-      const isElsewhere = known !== undefined && known.insideDigest === null;
-      if (isElsewhere && file.wasThere && known.digest !== row.digest) continue;
       const next = known ? onTopOf(known, row, file.by) : row;
       if (known && JSON.stringify(next) === JSON.stringify(known)) continue;
       save(path, next);

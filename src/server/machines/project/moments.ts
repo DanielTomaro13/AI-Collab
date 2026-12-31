@@ -10,7 +10,8 @@ import { NEW_FILE_MODE } from './way-back.js';
 
 /** Null only when nothing of a project was ever in the machine that is there now. */
 export function markOf(
-  row: ProjectRow | null, machineMadeAt: number | null, { onTheWay, there }: { onTheWay: readonly OnTheWay[]; there: readonly VersionThere[] },
+  row: ProjectRow | null, machineMadeAt: number | null,
+  { onTheWay, there, applied }: { onTheWay: readonly OnTheWay[]; there: readonly VersionThere[]; applied: readonly string[] },
 ): ProjectMark | null {
   if (!row || machineMadeAt === null || row.madeAt !== machineMadeAt) return null;
   const isIn = row.state === 'in';
@@ -19,6 +20,7 @@ export function markOf(
     putAt: isIn ? (row.put?.at ?? null) : null, unseen: isIn ? row.unseen : [], leaves: row.leaves,
     ...(isIn && onTheWay.length > 0 ? { onTheWay: [...onTheWay] } : {}),
     ...(isIn && there.length > 0 ? { there: there.map(({ path, digest }) => ({ path, digest })) } : {}),
+    ...(isIn && applied.length > 0 ? { applied: [...applied] } : {}),
   };
 }
 
@@ -40,19 +42,29 @@ export function afterGoingBack(rows: ProjectRows, threadId: string, mark: Projec
   };
 }
 
-/** What the owner has applied since is what both sides have in common, although the workspace went back to before that. */
-function withApplied(rows: ProjectRows, threadId: string, then: Map<string, BaseFile>, there: readonly VersionThere[]): Map<string, BaseFile> {
-  const known = new Map(rows.versions(threadId).map((one) => [`${one.digest} ${one.path}`, one]));
-  for (const { path, digest } of there) {
+/**
+ * What the owner has decided on the Mac since counts, although the workspace went back to before that. What was undone is not in
+ * common any more, but only there. What was applied is in common.
+ */
+function asDecided(rows: ProjectRows, threadId: string, then: Map<string, BaseFile>, mark: ProjectMark): { base: Map<string, BaseFile>; there: VersionThere[] } {
+  const { applied = [] } = mark;
+  const there = new Map((mark.there ?? []).map((one) => [one.path, one.digest]));
+  /** False: its text is not kept any more, or the file stayed out. */
+  const move = (path: string, digest: string): boolean => {
     const before = then.get(path);
-    const version = known.get(`${digest} ${path}`);
-    if (!version || (before && before.why !== null) || !rows.wasApplied(threadId, path, before?.digest ?? '', digest)) continue;
-    if (digest === '') then.delete(path);
-    else if (version.at !== null) {
-      then.set(path, { path, why: null, digest, bytes: version.bytes, at: version.at, mode: before?.mode || NEW_FILE_MODE, stamp: null });
-    }
+    const place = digest === '' ? null : rows.placeOf(threadId, path, digest);
+    if (place === undefined || (before && before.why !== null)) return false;
+    if (place === null) then.delete(path);
+    else then.set(path, { path, why: null, digest, ...place, mode: before?.mode || NEW_FILE_MODE, stamp: null });
+    return true;
+  };
+  for (const { path, base, inside } of rows.undoneOf(threadId, applied)) {
+    if ((then.get(path)?.digest ?? '') === inside && move(path, base) && !there.has(path)) there.set(path, inside);
   }
-  return then;
+  for (const [path, digest] of there) {
+    if (rows.wasApplied(threadId, path, then.get(path)?.digest ?? '', digest, applied)) move(path, digest);
+  }
+  return { base: then, there: [...there].map(([path, digest]) => ({ path, digest })) };
 }
 
 /**
@@ -74,8 +86,7 @@ export function goBackTo(
     }
     const then = mark && mark.nr !== null && isStillChosen(row, mark) ? rows.base(threadId, mark.nr) : null;
     if (mark && then && then.size > 0) {
-      const there = mark.there ?? [];
-      const base = withApplied(rows, threadId, then, there);
+      const { base, there } = asDecided(rows, threadId, then, mark);
       rows.startBase(threadId, base.values());
       rows.doubtVersions(threadId);
       rows.areThere(threadId, there, rows.nextSeen(threadId, now));
@@ -87,7 +98,7 @@ export function goBackTo(
       const { files, bytes } = rows.countBase(threadId);
       rows.set(threadId, {
         state: 'in', inside: mark.inside, madeAt, unseen: mark.unseen, leaves: mark.leaves, look: null, part: null, wish: null,
-        put: row.put && { ...row.put, at: mark.putAt ?? row.put.at, files, bytes, leftOut: shortList(outOf(then)) },
+        put: row.put && { ...row.put, at: mark.putAt ?? row.put.at, files, bytes, leftOut: shortList(outOf(base)) },
       });
       return;
     }

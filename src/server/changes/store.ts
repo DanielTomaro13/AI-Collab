@@ -149,13 +149,37 @@ const NEW_FILE_MODE = 0o644;
 /** SHA-256 of a file with this text. Empty: there is no such file. */
 const digestOfText = (text: string | null): string => (text === null ? '' : crypto.createHash('sha256').update(text).digest('hex'));
 
-/** Which version of a file the owner has applied, and on top of which one. A change that was in no workspace is told by its texts. */
-export function appliedOf(db: DbClient, threadId: string, path: string): Array<{ base: string; inside: string }> {
-  return db.all<{ base: string | null; inside: string | null; before: string | null; after: string | null }>(
-    `SELECT f.base_digest AS base, f.inside_digest AS inside, f.before_text AS before, f.after_text AS after
+/** One change of a file on which the owner has decided, by SHA-256 of both versions. */
+export interface Decided {
+  set: string;
+  path: string;
+  base: string;
+  inside: string;
+}
+/**
+ * What the owner has applied to the folder of the project in the workspace, or has undone there, the last decided at the end. A change
+ * that was in no workspace is told by its texts.
+ */
+export function decidedOf(db: DbClient, threadId: string, status: 'applied' | 'undone', { path = null, sets }: { path?: string | null; sets?: readonly string[] }): Decided[] {
+  const ids = sets ? JSON.stringify(sets) : null;
+  return db.all<{ set: string; path: string; base: string | null; inside: string | null; before: string | null; after: string | null }>(
+    `SELECT s.id AS "set", f.path, f.base_digest AS base, f.inside_digest AS inside, f.before_text AS before, f.after_text AS after
        FROM changed_files f JOIN change_sets s ON s.id = f.set_id
-       WHERE s.thread_id = ? AND s.status = 'applied' AND f.path = ? AND (f.inside_digest IS NOT NULL OR s.texts_removed_at IS NULL)`, threadId, path,
-  ).map(({ base, inside, before, after }) => ({ base: base ?? digestOfText(before), inside: inside ?? digestOfText(after) }));
+       WHERE s.thread_id = ? AND s.status = ? AND (? IS NULL OR f.path = ?) AND (? IS NULL OR s.id IN (SELECT value FROM json_each(?)))
+         AND (f.inside_digest IS NOT NULL OR s.texts_removed_at IS NULL)
+         AND s.folder_path = (SELECT p.folder_path FROM machine_projects p WHERE p.thread_id = s.thread_id)
+       ORDER BY s.decided_at`, threadId, status, path, path, ids, ids,
+  ).map(({ set, path: name, base, inside, before, after }) => ({ set, path: name, base: base ?? digestOfText(before), inside: inside ?? digestOfText(after) }));
+}
+
+/** Where the text of a version lies that was in the base once, or that was found in the workspace. */
+export function placeOf(db: DbClient, threadId: string, path: string, digest: string): { bytes: number; at: number } | undefined {
+  return db.get<{ bytes: number; at: number }>(
+    `SELECT bytes, at FROM machine_project_files WHERE thread_id = ? AND path = ? AND digest = ? AND at IS NOT NULL
+     UNION ALL SELECT bytes, at FROM machine_project_versions WHERE thread_id = ? AND path = ? AND digest = ? AND at IS NOT NULL
+     LIMIT 1`,
+    threadId, path, digest, threadId, path, digest,
+  );
 }
 
 /** page-2 comes before page-10. */
@@ -310,6 +334,12 @@ export class ChangeStore {
     }));
   }
 
+  /** When the last of these began to work in a workspace. 0: none of them ever did. */
+  lastOf(by: readonly { messageId: string }[]): number {
+    const names = JSON.stringify(by.map(({ messageId }) => messageId));
+    return Number(this.db.get<{ at: number | null }>('SELECT MAX(started_at) AS at FROM machine_answers WHERE message_id IN (SELECT value FROM json_each(?))', names)!.at ?? 0);
+  }
+
   /** Whether the owner did not want this version of a file in the workspace. */
   isUnwanted(threadId: string, path: string, insideDigest: string): boolean {
     return (
@@ -328,44 +358,44 @@ export class ChangeStore {
    */
   settle(set: Pick<StoredSet, 'id' | 'threadId' | 'folderPath'>, how: 'applied' | 'undone' | 'thrown_away'): void {
     if (set.threadId === null) return;
-    const project = this.db.get<{ nr: number }>(
-      "SELECT nr FROM machine_projects WHERE thread_id = ? AND state = 'in' AND folder_path = ?",
+    const project = this.db.get<{ nr: number; state: string }>(
+      "SELECT nr, state FROM machine_projects WHERE thread_id = ? AND state <> 'out' AND folder_path = ?",
       set.threadId, set.folderPath,
     );
     if (!project) return;
     const nr = Number(project.nr) + 1;
     let isMoved = false;
     for (const { path, mode, baseDigest, insideDigest } of this.infos(set.id)) {
+      const isInside = baseDigest !== null && insideDigest !== null;
+      const texts = isInside ? null : this.file(set.id, path)!;
+      const [base, inside] = texts ? [digestOfText(texts.before), digestOfText(texts.after)] : [baseDigest!, insideDigest!];
       if (how === 'applied') this.othersAreOver(set.threadId, path);
-      if (baseDigest === null || insideDigest === null) {
-        // It is not in there now, but it is again when the owner undoes going back.
-        if (how !== 'applied') this.unwanted(set.threadId, path, digestOfText(this.file(set.id, path)!.after));
-        continue;
-      }
-      if (this.baseOf(set.threadId, path) !== (how === 'undone' ? insideDigest : baseDigest)) continue;
-      if (how !== 'thrown_away') {
-        const digest = how === 'undone' ? baseDigest : insideDigest;
-        const text = digest === '' ? null : this.packed(set.threadId, path, digest);
-        if (text === undefined) continue;
+      // One that is not in there now can be there again when the workspace goes back once more.
+      const isKnown = (how === 'thrown_away' || (how === 'undone' && !isInside)) && this.unwanted(set.threadId, path, inside);
+      if (how === 'thrown_away' || project.state !== 'in' || (!isInside && !isKnown)) continue;
+      if (this.baseOf(set.threadId, path) !== (how === 'undone' ? inside : base)) continue;
+      const digest = how === 'undone' ? base : inside;
+      const text = digest === '' ? null : placeOf(this.db, set.threadId, path, digest);
+      if (text === undefined) continue;
+      this.db.run(
+        'UPDATE machine_project_files SET to_nr = ? WHERE thread_id = ? AND path = ? AND to_nr IS NULL',
+        nr, set.threadId, path,
+      );
+      if (text) {
         this.db.run(
-          'UPDATE machine_project_files SET to_nr = ? WHERE thread_id = ? AND path = ? AND to_nr IS NULL',
-          nr, set.threadId, path,
+          'INSERT INTO machine_project_files (thread_id, path, from_nr, digest, bytes, mode, at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          set.threadId, path, nr, digest, text.bytes, mode ?? NEW_FILE_MODE, text.at,
         );
-        if (text) {
-          this.db.run(
-            'INSERT INTO machine_project_files (thread_id, path, from_nr, digest, bytes, mode, at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            set.threadId, path, nr, digest, text.bytes, mode ?? NEW_FILE_MODE, text.at,
-          );
-        }
-        isMoved = true;
       }
-      if (how !== 'applied') this.unwanted(set.threadId, path, insideDigest);
+      isMoved = true;
+      if (how === 'undone') this.unwanted(set.threadId, path, inside);
     }
     if (isMoved) this.db.run('UPDATE machine_projects SET nr = ? WHERE thread_id = ?', nr, set.threadId);
   }
 
-  private unwanted(threadId: string, path: string, digest: string): void {
-    this.db.run("UPDATE machine_project_versions SET fate = 'no' WHERE thread_id = ? AND path = ? AND digest = ?", threadId, path, digest);
+  /** False: no such version was ever found in the workspace. */
+  private unwanted(threadId: string, path: string, digest: string): boolean {
+    return Number(this.db.run("UPDATE machine_project_versions SET fate = 'no' WHERE thread_id = ? AND path = ? AND digest = ?", threadId, path, digest).changes) > 0;
   }
 
   /**
@@ -378,7 +408,7 @@ export class ChangeStore {
            (SELECT MAX(seen_at) FROM machine_project_versions v WHERE v.thread_id = machine_project_versions.thread_id AND v.path = machine_project_versions.path)
          THEN seen_at ELSE -1 END
          WHERE thread_id = ? AND path = ? AND fate = 'offered' AND digest NOT IN (SELECT value FROM json_each(?))`,
-      threadId, path, JSON.stringify(appliedOf(this.db, threadId, path).map(({ inside }) => inside)),
+      threadId, path, JSON.stringify(decidedOf(this.db, threadId, 'applied', { path }).map(({ inside }) => inside)),
     );
   }
 
@@ -389,16 +419,6 @@ export class ChangeStore {
       threadId, path,
     );
     return row ? row.digest : '';
-  }
-
-  /** Where the text of a version lies that was in the base once, or that was found in the workspace. */
-  private packed(threadId: string, path: string, digest: string): { bytes: number; at: number } | undefined {
-    return this.db.get<{ bytes: number; at: number }>(
-      `SELECT bytes, at FROM machine_project_files WHERE thread_id = ? AND path = ? AND digest = ? AND at IS NOT NULL
-       UNION ALL SELECT bytes, at FROM machine_project_versions WHERE thread_id = ? AND path = ? AND digest = ? AND at IS NOT NULL
-       LIMIT 1`,
-      threadId, path, digest, threadId, path, digest,
-    );
   }
 
   /** The list of files stays, their texts go. */

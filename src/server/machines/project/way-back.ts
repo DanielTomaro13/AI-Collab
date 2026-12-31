@@ -99,7 +99,7 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
   const found = compared.found.filter(({ path }) => !ignored.has(path));
 
   // Who made it, and whether it may be suggested
-  const known = rows.versions(threadId);
+  const known = rows.versions(threadId, row.look === null ? answers : []);
   const now = rows.inside(threadId);
   const before = new Map(row.look?.stays.map((one) => [one.path, one]));
   const last = rows.lastAnswer(machineId);
@@ -117,7 +117,8 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
 
   const card = changes.list(threadId).find(({ status }) => status === 'open');
   const waiting = new Set(card?.files.map(({ path }) => path));
-  const isOnCard = ({ path, digest }: Found): boolean => waiting.has(path) && fateOf(path, digest) === 'offered';
+  /** It has come onto the card before, and nobody has written there since. */
+  const isOnCard = ({ path, digest }: Found): boolean => waiting.has(path) && fateOf(path, digest) === 'offered' && now.get(path)?.digest === digest;
   const pause = pausing(signal);
   const stays: Stays[] = compared.stays.map((one) => ({ ...one, by: namesFor(one.path, one.digest ?? '') }));
   const wanted: (Found & { by: By })[] = [];
@@ -160,7 +161,7 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
   }
   offered.sort(byPath);
   const older = new Set<string>();
-  for (const { path, digest } of offered) if (await isOlder(deps, project.path, base.get(path), { threadId, path, digest })) older.add(path);
+  for (const file of offered) if (!isOnCard(file) && (await isOlder(deps, project.path, base.get(file.path), { threadId, ...file }))) older.add(file.path);
   const texts = await beforeTexts(deps, threadId, row, base, offered);
 
   const seenAt = rows.nextSeen(threadId, clock.now());
@@ -184,7 +185,8 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
         stays.push({ path: file.path, why: 'unreadable', isNew: file.isNew, digest: file.digest, by: file.by });
         continue;
       }
-      version(file, 'offered', file.at);
+      // Until it is on the card nobody has seen it, and what the owner decides about another one says nothing about it.
+      version(file, isOnCard(file) ? 'offered' : 'held', file.at);
       const { path, digest, by, text: after, isNew } = file;
       const old = base.get(path);
       files.push({
@@ -218,7 +220,7 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
         if (why === 'not_allowed') rows.setFate(threadId, path, insideDigest, 'held');
         else rows.dropVersion(threadId, path, insideDigest);
       }
-    }
+    } else for (const { path, insideDigest } of files) rows.cameOut(threadId, path, insideDigest);
     for (const { path, why: reason } of result.failed) {
       const file = files.find((one) => one.path === path);
       if (!file) continue;

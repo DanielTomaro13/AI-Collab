@@ -358,7 +358,8 @@ export const createProject: CreateProject = (deps) => {
     lookNow,
 
     mark: (threadId) => markOf(
-      rows.get(threadId), machineOf(threadId), { onTheWay: rows.wereOnTheWay(threadId), there: [...rows.inside(threadId).values()] },
+      rows.get(threadId), machineOf(threadId),
+      { onTheWay: rows.wereOnTheWay(threadId), there: [...rows.inside(threadId).values()], applied: rows.appliedSets(threadId) },
     ),
     backTo(threadId, mark, madeAt) {
       goBackTo({ rows, changes }, threadId, mark, { madeAt, now: clock.now() });
@@ -366,7 +367,7 @@ export const createProject: CreateProject = (deps) => {
     },
     after: (threadId, mark) => afterGoingBack(rows, threadId, mark),
     keep: (threadId, marks) => rows.keepOnly(
-      threadId, marks.flatMap(({ nr }) => (nr === null ? [] : [nr])), marks.flatMap(({ there }) => there ?? []),
+      threadId, marks.flatMap(({ nr }) => (nr === null ? [] : [nr])), marks.flatMap(({ there }) => there ?? []), marks.flatMap(({ unseen }) => unseen),
     ),
     fresh(threadId) {
       const row = rows.get(threadId);

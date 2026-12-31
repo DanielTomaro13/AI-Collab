@@ -130,6 +130,8 @@ export interface ProjectMark {
   onTheWay?: OnTheWay[];
   /** What was another version than in the base there, as far as somebody had looked. Absent: nothing. */
   there?: VersionThere[];
+  /** The sets of changes that were applied to the folder on the Mac by then. Absent: none. */
+  applied?: string[];
 }
 
 /** A version that was found in the workspace. An empty `digest`: the file was deleted there. */

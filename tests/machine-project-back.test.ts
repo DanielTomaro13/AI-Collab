@@ -200,6 +200,36 @@ describe('who may suggest', () => {
     expect(t.project.of(t.threadId)?.look?.held).toEqual([{ agent: 'grok', files: 1, why: 'agent' }]);
   });
 
+  it('suggests what was held back as soon as it may, also when an older change was left out on the card', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+    t.changes.look(t.card()!.id, { path: 'src/cart.ts', digest: t.file('src/cart.ts')!.digest, keep: false });
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'one\n' }));
+    const old = t.file('src/cart.ts');
+    await t.project.change(t.threadId, { suggests: false });
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'three\n' }));
+    expect(t.file('src/cart.ts')).toEqual(old);
+    await t.project.change(t.threadId, { suggests: true });
+    expect(await t.find()).toEqual({ isNew: true });
+    expect(t.file('src/cart.ts')).toMatchObject({ leftOut: false, state: 'ok' });
+    expect(t.file('src/cart.ts')!.digest).not.toBe(old!.digest);
+    expect(t.project.of(t.threadId)).not.toHaveProperty('look');
+  });
+
+  it('suggests what was held back as soon as it may, also when the version on the card was applied', async () => {
+    const t = shopGround(SHOP);
+    for (const text of ['two\n', 'three\n']) await t.answer((folder) => write(folder, { 'src/cart.ts': text }));
+    await t.project.change(t.threadId, { suggests: false });
+    // It was on the card once, but nobody has seen that it is there again.
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+    expect(t.project.of(t.threadId)?.look?.held).toEqual([{ agent: 'claude', files: 1, why: 'off' }]);
+    await t.apply();
+    expect(t.project.of(t.threadId)?.look).toMatchObject({ notTaken: 0 });
+    await t.project.change(t.threadId, { suggests: true });
+    await t.find();
+    expect([read(t.mac)['src/cart.ts'], t.file('src/cart.ts')]).toMatchObject(['three\n', { state: 'ok', added: 1, removed: 1 }]);
+  });
+
   it('holds back everything as long as the folder is closed for changes', async () => {
     const t = shopGround(SHOP);
     await t.begin();
@@ -330,6 +360,43 @@ describe('what the owner did not take', () => {
     await t.project.change(t.threadId, { again: true });
     await t.find();
     expect(t.names()).toEqual(['src/cart.ts']);
+  });
+
+  it('does not come by itself either when the one before it was undone on the Mac', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+    const { id } = await t.apply();
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'three\n' }));
+    await t.changes.undo(id);
+    t.changes.discard(t.card()!.id);
+    await t.answer(() => {});
+    expect([t.names(), t.project.of(t.threadId)?.look]).toMatchObject([[], { notTaken: 1 }]);
+  });
+
+  it('is only what was on the card: what a look found that was stopped is suggested by the next one', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'three\n' }), { isStopped: true });
+    const stop = new AbortController();
+    t.tried = () => {
+      stop.abort();
+      return null;
+    };
+    await expect(t.project.lookNow({ threadId: t.threadId, ...(await t.machine()), signal: stop.signal })).rejects.toThrow();
+    t.tried = () => null;
+    await t.apply();
+    await t.answer(() => {});
+    expect([read(t.mac)['src/cart.ts'], t.file('src/cart.ts')]).toMatchObject(['two\n', { state: 'ok', added: 1, removed: 1 }]);
+  });
+
+  it('can still be wanted when it was only left out, and an AI writes the same as the owner', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+    const { digest } = t.file('src/cart.ts')!;
+    t.changes.look(t.card()!.id, { path: 'src/cart.ts', digest, keep: false });
+    write(t.mac, { 'src/cart.ts': 'by the owner\n' });
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'by the owner\n' }));
+    expect(t.file('src/cart.ts')).toMatchObject({ leftOut: true });
   });
 
   it('comes by itself when it is another version', async () => {
@@ -485,4 +552,16 @@ it('lets Git in the workspace do what it wants, and looks only at files', async 
     fs.rmSync(path.join(folder, '.git'), { recursive: true });
   });
   expect(t.names()).toEqual(['src/cart.ts']);
+});
+
+it('tells a change that was applied before in another project, also when that file was changed on the Mac', async () => {
+  const t = shopGround({ LICENSE: '2026\n' });
+  await t.answer((folder) => write(folder, { LICENSE: '2027\n' }));
+  await t.apply();
+  const blog = t.addProject('blog', { LICENSE: '2026\n' });
+  await t.project.choose(t.threadId, { project: blog.id, media: false, suggests: true });
+  await t.answer(() => {});
+  write(blog.path, { LICENSE: 'MIT\n' });
+  await t.answer((folder) => write(folder, { LICENSE: '2027\n' }));
+  expect(t.file('LICENSE')).toMatchObject({ state: 'clash' });
 });
