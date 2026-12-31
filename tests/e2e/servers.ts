@@ -6,18 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { freePort } from '../free-port.js';
 import { NO_ENV_FILE } from '../no-env-file.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const TSX = ['tsx', '--disable-warning=ExperimentalWarning'];
-
-async function freePort(): Promise<number> {
-  const probe = http.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
-  const { port } = probe.address() as AddressInfo;
-  await new Promise((resolve) => probe.close(resolve));
-  return port;
-}
 
 export interface OwnServer {
   url: string;

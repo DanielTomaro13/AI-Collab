@@ -2,10 +2,10 @@ import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { freePort } from './free-port.js';
 import { NO_ENV_FILE } from './no-env-file.js';
 import { parseEnvFile } from '../src/server/config.js';
 import { programsDirFor } from '../src/server/connections/programs-dir.js';
@@ -109,12 +109,7 @@ describe('installing on a Mac', () => {
       fs.chmodSync(path.join(app, 'scripts', name), 0o755);
     }
     fs.copyFileSync(path.resolve('.env.example'), path.join(app, '.env.example'));
-    port = await new Promise<number>((resolve) => {
-      const probe = http.createServer().listen(0, '127.0.0.1', () => {
-        const { port: free } = probe.address() as AddressInfo;
-        probe.close(() => resolve(free));
-      });
-    });
+    port = await freePort();
     fs.writeFileSync(path.join(app, '.env'), `PORT=${port}\nTAILSCALE_ALLOWED_LOGINS=owner@example.invalid\n`);
 
     program('uname', 'echo Darwin');
