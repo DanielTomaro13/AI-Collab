@@ -294,6 +294,24 @@ describe('it is refused, and nothing changes', { timeout: 60_000 }, () => {
     expect(takenBack(at)).toEqual([]);
   });
 
+  it('for lack of room, and then nothing that was kept is gone, here or elsewhere', async () => {
+    const at = moments();
+    const [one, other] = [await shop(at), await shop(at)];
+    const [target] = one.states;
+    at.db.run('UPDATE machine_states SET bytes = ?', 2 * GB);
+    at.place.sizes.set(at.store.get(one.id)!.ref!, 1 * GB);
+    at.store.measured(one.id, 1 * GB);
+    const kept = (): string[] => at.states.list().map(({ id }) => id).sort();
+    const before = [allOf(at, one), allOf(at, other), kept()];
+    // Too little to begin, for how it is now, and for how it was then.
+    for (const [free, bytes, why] of [[4, 2, { why: 'mac_full' }], [5.5, 0, { message: NOT_BACK.noRoom }], [7, 6, { message: NOT_BACK.noRoom }]] as const) {
+      at.free = free * GB;
+      at.db.run('UPDATE machine_states SET bytes = ? WHERE id = ?', bytes * GB, target!);
+      await expect(at.holder.goBack(one.id, { to: one.messages[1]! })).rejects.toMatchObject(why);
+      expect([allOf(at, one), allOf(at, other), kept()]).toEqual(before);
+    }
+  });
+
   it('when it was kept with an older version, or the program does not know it any more', async () => {
     const at = moments();
     const one = await shop(at);

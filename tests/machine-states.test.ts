@@ -342,6 +342,22 @@ describe('room', { timeout: 60_000 }, () => {
     expect(there(at)).toHaveLength(2);
   });
 
+  it('none goes for another one, and for work it ends when the first gave back next to nothing', async () => {
+    const at = moments();
+    const a = await withStates(at, 2, 5 * GB);
+    const b = await withStates(at, 2, 5 * GB);
+    // They share their files with the machines.
+    const drop = at.place.states!.drop;
+    at.instead.drop = async (state) => (await drop(state), void (at.free += GB / 50));
+    at.free = 6 * GB;
+    at.place.sizes.set(at.store.get(a.id)!.ref!, 2 * GB);
+    expect((await at.ask({ threadId: a.threadId })).before).toBe('no_room');
+    expect(there(at)).toHaveLength(4);
+    at.free = 1 * GB;
+    expect(await at.states.makeRoom({ free: 5 * GB })).toBe('mac_full');
+    expect(there(at).sort()).toEqual([a.ids[1], ...b.ids].sort());
+  });
+
   it('of one workspace with its states there are never more than 20 GB', async () => {
     const at = moments();
     const other = await withStates(at, 1, 1 * GB);

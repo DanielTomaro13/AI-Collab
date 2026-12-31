@@ -244,7 +244,7 @@ export class MachineStates extends StateRows {
     if (bytes > MACHINE_LIMITS.stateBytes) return 'too_large';
     const failedAt = this.failedAt.get(machineId);
     if (!isAsked && failedAt !== undefined && clock.now() - failedAt < MACHINE_LIMITS.saveAgainMs) return 'failed';
-    return (await this.makeRoom({ of: { machineId, more: bytes }, free: MACHINE_LIMITS.leastFreeBytes + bytes, keep })) ? 'no_room' : null;
+    return (await this.makeRoom({ of: { machineId, more: bytes }, free: MACHINE_LIMITS.leastFreeBytes + bytes, keep, isForState: true })) ? 'no_room' : null;
   }
 
   // Room
@@ -252,9 +252,14 @@ export class MachineStates extends StateRows {
   /**
    * States go before work does: those that nobody has needed for the longest time first, from all workspaces, and what Undo
    * needs last. Nothing is deleted when all of it would not be enough. `free`: on the Mac. `of`: for a workspace that is about to
-   * take so much more. Null: there is room.
+   * take so much more. `isForState`: only to keep a state or to go back to one. Null: there is room.
+   *
+   * A state shares its files with the machine and with other states, so deleting it can give back next to nothing. That is why no
+   * state goes from the disk of the Mac for another state, and why it ends for work when the rest would not be enough either.
    */
-  async makeRoom({ free = 0, of, keep = [] }: { free?: number; of?: { machineId: string; more: number }; keep?: readonly string[] }): Promise<NoRoom | null> {
+  async makeRoom(
+    { free = 0, of, keep = [], isForState = false }: { free?: number; of?: { machineId: string; more: number }; keep?: readonly string[]; isForState?: boolean },
+  ): Promise<NoRoom | null> {
     const { store, freeBytes } = this.deps;
     const { workspaceBytes, allBytes } = MACHINE_LIMITS;
     let left = await freeBytes();
@@ -273,12 +278,15 @@ export class MachineStates extends StateRows {
     const inOrder = [...mayGo.filter(({ id }) => !isForUndo.has(id)), ...mayGo.filter(({ id }) => isForUndo.has(id))];
     if (own - sum(inOrder.filter(isOwn)) > workspaceBytes) return 'workspace_full';
     if (all - sum(inOrder) > allBytes) return 'all_full';
-    if (left + sum(inOrder) < free) return 'mac_full';
+    if (left + (isForState ? 0 : sum(inOrder)) < free) return 'mac_full';
 
     const gone: StateRecord[] = [];
+    const before = left;
+    /** By what those that are gone have given back. */
+    const isUseless = (): boolean => (left - before) * sum(inOrder) < (free - left) * sum(gone);
     while (own > workspaceBytes || all > allBytes || left < free) {
       const one = own > workspaceBytes ? inOrder.find(isOwn) : inOrder[0];
-      if (!one) break;
+      if (!one || (own <= workspaceBytes && all <= allBytes && isUseless())) break;
       inOrder.splice(inOrder.indexOf(one), 1);
       await this.drop(one.id);
       gone.push(one);

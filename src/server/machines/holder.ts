@@ -389,10 +389,10 @@ export class Holder {
   }
 
   /** The gates before every start, also before one that only goes back. Gives how much is free on the Mac. */
-  private async assertMayStart(keep: readonly string[] = []): Promise<number> {
+  private async assertMayStart({ isForState = false } = {}): Promise<number> {
     let free = await this.deps.freeBytes();
     if (free < MACHINE_LIMITS.leastFreeBytes && this.deps.states) {
-      await this.deps.states.makeRoom({ free: MACHINE_LIMITS.leastFreeBytes, keep });
+      await this.deps.states.makeRoom({ free: MACHINE_LIMITS.leastFreeBytes, isForState });
       free = await this.deps.freeBytes();
     }
     if (free < MACHINE_LIMITS.leastFreeBytes) throw new MachineEnded('mac_full', macFullWords(free));
@@ -501,8 +501,12 @@ export class Holder {
     const { state: target, at } = states.target(id, to);
     if (states.now(id)?.same === target) return { at };
     const keep = [target];
-    await this.assertMayStart(keep);
+    const hasNoRoom = async (): Promise<boolean> => target !== EMPTY
+      && (await states.makeRoom({ free: MACHINE_LIMITS.leastFreeBytes + states.get(target)!.bytes, keep, isForState: true })) !== null;
+    await this.assertMayStart({ isForState: true });
     if (target !== EMPTY) await states.look(target);
+    // Before how it is now is kept, because older ones can go for that.
+    if (await hasNoRoom()) throw notBack('noRoom');
     signal.throwIfAborted();
 
     await this.off();
@@ -517,7 +521,7 @@ export class Holder {
     try {
       let fresh: string | null = null;
       if (target !== EMPTY) {
-        if (await states.makeRoom({ free: MACHINE_LIMITS.leastFreeBytes + states.get(target)!.bytes, keep })) throw notBack('noRoom');
+        if (await hasNoRoom()) throw notBack('noRoom');
         signal.throwIfAborted();
         fresh = await states.back(target, signal);
         signal.throwIfAborted();
