@@ -398,13 +398,14 @@ export class MemoryStore {
     return { state: 'yes', line: this.line(row.id)! };
   }
 
-  /** After three noes in a row the app stops by itself. */
+  /** After three noes in a row the app stops by itself. They count only while it suggests, or once it has stopped. */
   private refuseWords(row: SuggestionRow): SuggestionAnswer {
     this.db.run('INSERT OR IGNORE INTO memory_refusals (digest, refused_at) VALUES (?, ?)', digestOf(row.text), this.now());
     this.decide(row.id, 'no');
     const { suggests, noes_in_row: noes } = this.state();
     const stops = suggests === 1 && noes + 1 >= MEMORY_LIMITS.noesUntilOff;
-    this.db.run('UPDATE memory_state SET noes_in_row = noes_in_row + 1, suggests = ?', stops ? 0 : suggests);
+    const counts = suggests === 1 || noes >= MEMORY_LIMITS.noesUntilOff;
+    this.db.run('UPDATE memory_state SET noes_in_row = ?, suggests = ?', noes + Number(counts), stops ? 0 : suggests);
     return { state: 'no', ...(stops ? { stopped: true as const } : {}) };
   }
 
@@ -413,6 +414,9 @@ export class MemoryStore {
     if (row.state === 'waiting') return;
     if (row.text === '' || (row.decided_at ?? 0) <= this.now() - HOUR_MS) {
       throw refuse('This can no longer be undone. You can change what is remembered under Your AIs.', 409);
+    }
+    if (row.state === 'yes' && (this.line(row.id)?.updatedAt ?? 0) > row.decided_at!) {
+      throw refuse('The words were changed since, so they stay. You can delete them under Your AIs.', 409);
     }
     this.decide(row.id, 'waiting');
     if (row.state === 'yes') {
