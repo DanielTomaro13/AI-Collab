@@ -1,5 +1,5 @@
 import { useContext, useState, type ReactNode } from 'react';
-import type { LinkedId, ProviderId } from '../../../shared/types.js';
+import { isBuiltIn, type LinkedId, type ProviderId } from '../../../shared/types.js';
 import { countThings } from '../../../shared/memory.js';
 import { agentName } from '../../../shared/wording.js';
 import { aiLine, aiState, atWorkOn, fullestLimit, limitWords, listAis } from '../../lib/ais.js';
@@ -31,6 +31,8 @@ export function AiList({ week, onShowAi, onShowMemory, onShowMachines, ...app }:
   const { overview } = useContext(WorkspaceHere);
   const ids = listAis(providers, usage);
   const noneYet = providers.length > 0 && ids.length === 0;
+  // A linked AI and a paid API cannot use a workspace, so nobody who has only these is told of it.
+  const couldUseOne = providers.some(({ provider, transport }) => isBuiltIn(provider) && ids.includes(provider) && transport !== 'api');
   const isOff = (id: ProviderId): id is LinkedId => providers.find(({ provider }) => provider === id)?.linked?.state === 'off';
   return (
     <>
@@ -70,7 +72,7 @@ export function AiList({ week, onShowAi, onShowMemory, onShowMachines, ...app }:
       {online && overview && <TheirComputer overview={overview} onOpen={onShowMachines} />}
       {online && <ProjectFolders access={app.access} failed={app.accessFailed} onRetry={app.onReloadAccess} />}
       {online && !noneYet && <AddAnAi providers={providers} isFirst={false} />}
-      {online && overview && !overview.setup && !overview.isElsewhere && <GiveThemOne />}
+      {online && couldUseOne && overview && !overview.setup && !overview.isElsewhere && <GiveThemOne />}
     </>
   );
 }

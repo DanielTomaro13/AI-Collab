@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccessOverview, AgentAccess } from '../src/shared/access.js';
 import type { ConnectionsOverview, ConnectionView, ToolView } from '../src/shared/connections.js';
 import type { LinkedView } from '../src/shared/linked.js';
+import type { MachinesOverview } from '../src/shared/machines.js';
 import { EMPTY_MEMORY, type MemoryLine, type MemoryView } from '../src/shared/memory.js';
 import { PROVIDER_IDS, type LinkedId, type ProfileRecord, type ProviderHealth, type ProviderId } from '../src/shared/types.js';
 import type { UsageOverview, UsageWindow } from '../src/shared/usage.js';
@@ -20,6 +21,7 @@ import { readProviders } from '../src/web/lib/linked.js';
 import type { ConnectionsState } from '../src/web/lib/use-connections.js';
 import { useAisSheet, type AisSheetState } from '../src/web/lib/use-ais-sheet.js';
 import { NO_MEMORY_STATE } from '../src/web/lib/use-memory.js';
+import { NO_WORKSPACE_HERE, WorkspaceHere } from '../src/web/lib/use-workspaces.js';
 import { CLOUD, GARAGE, STUDY, linkedAi } from './linked-harness.js';
 
 const HOUR = 3_600_000;
@@ -97,8 +99,8 @@ const note = (kind: ProfileRecord['kind'], contentMd: string): ProfileRecord =>
 const roots: Root[] = [];
 const nothing = async () => {};
 
-async function open(news: Partial<AisSheetProps> & { memory?: Partial<MemoryView> | null } = {}, page?: ProviderId | 'memory') {
-  const { memory = {}, ...changed } = news;
+async function open(news: Partial<AisSheetProps> & { memory?: Partial<MemoryView> | null; machines?: MachinesOverview } = {}, page?: ProviderId | 'memory') {
+  const { memory = {}, machines = null, ...changed } = news;
   const place = document.createElement('div');
   document.body.append(place);
   const root = createRoot(place);
@@ -118,7 +120,8 @@ async function open(news: Partial<AisSheetProps> & { memory?: Partial<MemoryView
     act(async () => {
       const props = { ...app, ...more };
       const state = { ...NO_MEMORY_STATE, online: props.online, loaded: memory !== null, view: { ...EMPTY_MEMORY, ...memory } };
-      root.render(createElement(MemoryHere.Provider, { value: state }, createElement(App, props)));
+      const all = createElement(MemoryHere.Provider, { value: state }, createElement(App, props));
+      root.render(createElement(WorkspaceHere.Provider, { value: { ...NO_WORKSPACE_HERE, overview: machines } }, all));
     });
   await draw();
   await act(async () => (page === 'memory' ? sheet.showMemory() : page ? sheet.showAi(page) : sheet.show()));
@@ -190,6 +193,16 @@ describe('the list of all AIs', () => {
     expect(list.rows()).toEqual(['Study. Ready. This Mac, costs nothing.', 'Garage. Ready. Your computer, costs nothing.', 'Cloud Example. Ready. Cloud Example, about 12 cents in 7 days.']);
     expect(list.text()).not.toMatch(/No AI is set up/);
     expect(list.seen().querySelector<HTMLDetailsElement>('.add-an-ai')!.open).toBe(false);
+  });
+
+  it('tells of workspaces only somebody who has an AI that could use one', async () => {
+    const machines: MachinesOverview = { setup: null, machines: [], waits: [], bytes: 0 };
+    const fold = async (providers: ProviderHealth[]) => (await open({ providers, machines })).seen().querySelector('.give-them-one') !== null;
+    expect(await fold(THE_FOUR)).toBe(true);
+    expect(await fold(mac(PROVIDER_IDS.map((id) => (id === 'grok' ? health(id) : health(id, MISSING))), linkedViewsOf()))).toBe(true);
+    expect(await fold(mac(NOBODY, linkedViewsOf()))).toBe(false);
+    expect(await fold([health('claude', { transport: 'api', hasApiFallback: true })])).toBe(false);
+    expect(await fold(NOBODY)).toBe(false);
   });
 
   it('switches a linked AI on again right there', async () => {
