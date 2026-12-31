@@ -202,7 +202,6 @@ export interface VmPlace extends Place {
   prepared(): Prepared | null;
   /** Loads what is missing and tries it. Can be done again at any time. After an abort nothing stays that was not there before. */
   prepare(say?: (step: MakeStep) => void, signal?: AbortSignal): Promise<Prepared>;
-  /** Tries the wall from a new machine and deletes that. `before`: whose yes still counts. */
   checkWall(before?: WallCheck | null, signal?: AbortSignal): Promise<WallCheck>;
   /**
    * Belongs before each start. Looks whether this version is still allowed, and tries the wall again when something about it

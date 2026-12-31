@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import type { MachinePlace, MachineSize } from '../../../shared/machines.js';
+import type { MachinePlace, MachineSize, WallCheck } from '../../../shared/machines.js';
 
 export interface MachineSpec {
   /**
@@ -74,4 +74,13 @@ export interface Place {
    * whoever holds the machine opens one, and only between `wake` and `off`.
    */
   line(ref: string): ChildProcess;
+  /**
+   * Tries every way out from inside a new machine, which is deleted again. `before`: whose yes still counts. A place without
+   * it has nothing to try, and nothing there gets a tick.
+   */
+  checkWall?(before?: WallCheck | null, signal?: AbortSignal): Promise<WallCheck>;
+  /** Asked before each start. `words`: why nothing may start now, for the owner. `wall`: what to keep from now on. */
+  mayStart?(wall: WallCheck | null): Promise<{ words: string | null; wall: WallCheck | null }>;
+  /** Whether the program is still allowed. It asks the internet at most once a day, however often this is called. */
+  lookAtVersion?(): Promise<unknown>;
 }

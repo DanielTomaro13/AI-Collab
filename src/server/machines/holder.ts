@@ -6,7 +6,7 @@ import type { Clock } from '../clock.js';
 import type { Logger } from '../logger.js';
 import { MachineEnded, WithoutMachine } from './ended.js';
 import { MachineLine, type LineOptions } from './line.js';
-import type { MachineFolders, Place } from './places/types.js';
+import { PlaceTrouble, type MachineFolders, type Place } from './places/types.js';
 import type { SetupRecord } from './setup.js';
 import type { MachineStore } from './store.js';
 
@@ -325,7 +325,9 @@ export class Holder {
       // Why nobody wants it any more says more than what came of that.
       check();
       if (error instanceof MachineEnded) throw error;
-      logger.warn('workspace_not_awake', { machine: id, error: String(error) });
+      logger.warn('workspace_not_awake', { machine: id, error: String(error), cause: error instanceof PlaceTrouble ? String(error.cause) : undefined });
+      // The place knows what stands in the way, and says it to the owner.
+      if (error instanceof PlaceTrouble) throw new MachineEnded('closed', error.message);
       throw new MachineEnded('away');
     } finally {
       this.opening = null;

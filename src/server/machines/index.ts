@@ -15,7 +15,7 @@ import { Holder, type Hold, type HolderDeps } from './holder.js';
 import { madeDirOf, offersDelete, tidyMachines, tidyMade } from './keeper.js';
 import { LineEnded, Refused, type MachineLine } from './line.js';
 import { placeFor } from './places/index.js';
-import type { Place } from './places/types.js';
+import { PlaceTrouble, type Place } from './places/types.js';
 import { isElsewhere, lowerSetup, readSetup, shownSetup, writeWall, type SetupRecord } from './setup.js';
 import { MachineStore, shownMade, type MachineRecord } from './store.js';
 import { machineParagraph } from './texts.js';
@@ -35,10 +35,6 @@ export interface MachinesDeps {
   place?: Place;
   /** On the disk where the machines are. */
   freeBytes?(): Promise<number>;
-  /** Words for the owner when none may start now, because something on the Mac has to be looked at first. */
-  mayWake?: HolderDeps['mayWake'];
-  /** Tries every way out from inside. Without it there is nothing to try, and nothing gets a tick. */
-  checkWall?(setup: SetupRecord): Promise<WallCheck>;
   lineOptions?: HolderDeps['lineOptions'];
   answerMs?: TurnDeps['answerMs'];
   tools?: TurnDeps['tools'];
@@ -80,15 +76,19 @@ export function createMachines(deps: MachinesDeps): Machines {
     const ready = setup();
     if (!ready) return null;
     if (known) return known;
-    const place = deps.place ?? placeFor(ready.place, ready.home, config);
-    if (!place) return null;
+    const place = deps.place ?? placeFor(ready.place, ready.home, config, logger);
     const holder = new Holder({
       place, store, clock, logger, setup,
       freeBytes: deps.freeBytes ?? (place.kind === 'pretend' ? async () => Infinity : async () => {
         const { bavail, bsize } = await fs.promises.statfs(machinesDir);
         return bavail * bsize;
       }),
-      mayWake: deps.mayWake,
+      mayWake: async () => {
+        const before = setup()?.wall ?? null;
+        const now = await place.mayStart?.(before);
+        if (now?.wall && now.wall !== before) writeWall(db, now.wall);
+        return now?.words ?? null;
+      },
       lineOptions: deps.lineOptions,
       changed: (threadIds) => {
         for (const threadId of threadIds) tell(threadId);
@@ -316,7 +316,15 @@ export function createMachines(deps: MachinesDeps): Machines {
     async check() {
       const now = setup();
       if (!now) throw needsMac();
-      writeWall(db, (await deps.checkWall?.(now)) ?? { at: clock.now(), checkedFor: '', lines: [] });
+      const nothing: WallCheck = { at: clock.now(), checkedFor: '', lines: [] };
+      try {
+        writeWall(db, (await here()!.place.checkWall?.(now.wall)) ?? nothing);
+      } catch (error) {
+        if (!(error instanceof PlaceTrouble)) throw error;
+        logger.warn('workspace_not_checked', { why: error.why, cause: String(error.cause) });
+        writeWall(db, nothing);
+        throw refuse(error.message);
+      }
       return overview();
     },
     switchOn(threadId, { knowsYou }) {
@@ -389,6 +397,7 @@ export function createMachines(deps: MachinesDeps): Machines {
     },
     tidy() {
       store.forgetOldSteps(clock.now());
+      if (setup()?.isOn) void here()?.place.lookAtVersion?.().catch((error: unknown) => logger.warn('workspace_version_not_looked_at', { error: String(error) }));
       void dropOldGiven({ store, madeDir }, clock.now()).catch((error: unknown) => logger.warn('workspace_files_not_tidy', { error: String(error) }));
     },
     async end() {
