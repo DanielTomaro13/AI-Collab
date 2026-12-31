@@ -31,12 +31,12 @@ export interface Machines {
 
   /** Who may work in the workspace of this conversation now. Nobody: it is not set up, or it is off, or off here. */
   agentsFor(threadId: string): ProviderId[];
+  /** What an AI is told about the workspace of a conversation, before anybody knows what will be there. */
+  told(threadId: string): string;
   /**
    * The workspace of the conversation for one answer, awake. The run that asks first has it until `endRun`, and others wait.
    * Null: the owner chose not to wait for it. Rejects with a `MachineEnded`, or with the reason of `signal`.
    */
-  /** What an AI is told about the workspace of a conversation, before anybody knows what will be there. */
-  told(threadId: string): string;
   openTurn(turn: { threadId: string; runId: string; messageId: string; agent: ProviderId; signal: AbortSignal }): Promise<MachineTurnOpen | null>;
   /** No answer of this run needs it any more. After a stop it goes off at once, otherwise it stays awake for a while. */
   endRun(runId: string, o?: { isStopped?: boolean }): Promise<void>;
