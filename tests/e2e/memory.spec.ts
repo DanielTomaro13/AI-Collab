@@ -149,12 +149,13 @@ test.describe('The line below an answer', () => {
       page.locator('main.feed-container').evaluate((feed) => {
         const line = feed.querySelector('.suggestion')!;
         const below = line.getBoundingClientRect().bottom - line.previousElementSibling!.getBoundingClientRect().bottom;
-        return Math.round(feed.scrollHeight - feed.clientHeight - feed.scrollTop - below);
+        return Math.abs(feed.scrollHeight - feed.clientHeight - feed.scrollTop - below);
       });
-    await expect.poll(left).toBeCloseTo(0, 0);
+    // Safari scrolls by whole pixels only, and heights have fractions.
+    await expect.poll(left).toBeLessThan(1.5);
     // Also when the box grows with what is typed into it.
     await page.getByRole('textbox', { name: 'Message prompt' }).fill('One\ntwo\nthree');
-    await expect.poll(left).toBeCloseTo(0, 0);
+    await expect.poll(left).toBeLessThan(1.5);
   });
 
   test('another device answers it, and what is typed on this one is not lost', async ({ page, browser }) => {
