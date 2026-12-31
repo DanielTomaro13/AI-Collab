@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
+import type { Moment } from '../src/shared/machines.js';
 import { FakeMachines, SETUP } from './e2e/fakes-machines.js';
 import { fakeMessage, fakeRun, fakeThread } from './e2e/fakes.js';
 import { closeAll } from './engine-harness.js';
@@ -53,10 +54,14 @@ it('answers like the real server', async () => {
   await t.finish(asked.id);
   real = t.store.ofThread(thread)!.id;
   const step = t.steps(thread)[0]!;
+  const before: Moment = { to: step.messageId, title: 'Price list', agent: 'claude', at: step.startedAt, answers: 1, steps: 1 };
   fake.add({ state: 'awake', steps: [step], title: 'Price list', size: SETUP.size });
   fake.files = { 'results/prices.pdf': '1\n' };
   await both('GET /api/machines');
+  // Only its own page tells how it was before.
+  fake.machines[0]!.moments = { list: [before], bytes: 0 };
   await both('GET /api/machines/MACHINE');
+  delete fake.machines[0]!.moments;
   await both('GET /api/machines/MACHINE/files', undefined, 'path=results');
   await both('GET /api/machines/MACHINE/files', undefined, 'path=results/prices.pdf');
   await both('GET /api/machines/MACHINE/files', undefined, 'path=nothing');

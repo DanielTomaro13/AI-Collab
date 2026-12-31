@@ -1,4 +1,5 @@
 import type { FileProblem } from '../../../shared/changes.js';
+import type { BackTo } from '../../../shared/machines.js';
 import { shortList } from '../../changes/copy.js';
 import type { WorkspaceChanges } from '../../changes/types.js';
 import type { BaseFile, ProjectRow, ProjectRows } from './rows.js';
@@ -19,6 +20,21 @@ export function markOf(row: ProjectRow | null, machineMadeAt: number | null): Pr
 const outOf = (base: ReadonlyMap<string, BaseFile>): FileProblem[] => [...base.values()].flatMap(({ path, why }) => (why === null ? [] : [{ path, why }]));
 export const once = (names: readonly (string | null)[]): string[] => [...new Set(names.filter((name) => name !== null))];
 
+/** The project of the mark is the one that is chosen now. */
+const isStillChosen = (row: ProjectRow | null, mark: ProjectMark): boolean =>
+  row !== null && row.yesAt !== null && row.project === mark.project && row.path === mark.path;
+
+/** What `goBackTo` would make of it, in the words of the question that the owner is asked before. */
+export function afterGoingBack(rows: ProjectRows, threadId: string, mark: ProjectMark | null): Pick<BackTo, 'project' | 'deletes'> {
+  const row = rows.get(threadId);
+  const isSame = mark !== null && isStillChosen(row, mark);
+  const countsAgain = isSame && mark.nr !== null && rows.hasBase(threadId, mark.nr);
+  return {
+    ...(row && row.yesAt !== null ? { project: { name: row.name, isAnew: !countsAgain } } : {}),
+    ...(mark && mark.inside !== null && !isSame ? { deletes: mark.name } : {}),
+  };
+}
+
 /**
  * The workspace is as it was at the time of the mark. The base of then counts again, under a new number, when the project is still
  * chosen and is the same. Otherwise its folder of then has to go, and the project goes in anew if the yes still counts.
@@ -37,7 +53,7 @@ export function goBackTo(
       rows.set(threadId, { madeAt, leaves: once([...mark.leaves, mark.inside]) });
       return;
     }
-    const then = mark?.nr == null || row.yesAt === null || row.project !== mark.project || row.path !== mark.path ? null : rows.base(threadId, mark.nr);
+    const then = mark && mark.nr !== null && isStillChosen(row, mark) ? rows.base(threadId, mark.nr) : null;
     if (mark && then && then.size > 0) {
       rows.startBase(threadId, then.values());
       rows.doubtVersions(threadId);

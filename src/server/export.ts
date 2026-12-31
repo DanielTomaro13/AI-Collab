@@ -293,7 +293,7 @@ function describeProject({ project }: MachineAnswer): string {
   return `Project in the workspace: a copy of ${oneLine(name)}, ${files.toLocaleString('en-US')} ${files === 1 ? 'file' : 'files'}.`;
 }
 
-/** What was finished for the owner, and every step on the way there. The app forgets the steps after 90 days. */
+/** Whether it is still in the workspace, what was finished for the owner, and every step on the way there. The app forgets the steps after 90 days. */
 function formatWorkspace(answer: MachineAnswer | null | undefined): string[] {
   if (!answer) return [];
   const made = answer.made.map(({ name, isHere }) => `- ${oneLine(name)}${isHere ? '' : ' (only in the workspace)'}`);
@@ -304,6 +304,7 @@ function formatWorkspace(answer: MachineAnswer | null | undefined): string[] {
     return `- ${[oneLine(why), short && asCode(short)].filter(Boolean).join(': ')} (${STEP_ENDS[state]})`;
   });
   return [
+    ...(answer.takenBackAt === undefined ? [] : ['Taken back: the workspace was set back to before this answer.']),
     ...(made.length > 0 ? ['Files made in the workspace:', made.join('\n')] : []),
     ...(steps.length > 0 ? ['What was done in the workspace:', steps.join('\n')] : []),
   ];

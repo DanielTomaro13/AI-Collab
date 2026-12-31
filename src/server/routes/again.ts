@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { choiceOf, type RunAccessSnapshot } from '../../shared/access.js';
 import { endedEarly } from '../../shared/again.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
+import type { GoBack, WentBack } from '../../shared/machines.js';
 import type { ThreadTeam } from '../../shared/saved-teams.js';
 import {
   ProviderIdSchema,
@@ -23,12 +24,16 @@ const AskAgainSchema = z.object({
   withoutProject: z.literal(true).optional(),
 });
 type AskAgain = z.infer<typeof AskAgainSchema>;
+const GoBackSchema = z.union([
+  z.strictObject({ to: z.string().min(1).max(200), again: z.literal(true).optional() }),
+  z.strictObject({ undo: z.literal(true) }),
+]) satisfies z.ZodType<GoBack>;
 
 interface AgainDeps {
   config: AppConfig;
   repo: Repository;
   engine: OrchestrationEngine;
-  machines: Pick<Machines, 'giveAgain' | 'takeBack'>;
+  machines: Pick<Machines, 'giveAgain' | 'takeBack' | 'goBack' | 'answerOf'>;
 }
 
 function refuse(message: string, status = 409): AppError {
@@ -90,6 +95,25 @@ async function askAgain(deps: AgainDeps, run: RunRecord, { agentId, withoutProje
 }
 
 /**
+ * Sets a workspace back. With `again` the question of that answer is asked once more after that, and whether that can be done is
+ * clear before anything is changed. If it fails all the same, the workspace is still as it was then.
+ */
+async function goBack(deps: AgainDeps, machineId: string, wish: GoBack): Promise<WentBack> {
+  const { repo, machines } = deps;
+  if ('undo' in wish) return machines.goBack(machineId, { undo: true });
+  const { to, again } = wish;
+  if (!again) return machines.goBack(machineId, { to });
+  const run = repo.getRun(repo.getMessage(to)?.runId ?? '');
+  const back = machines.answerOf(to)?.back;
+  if (!run || !back || 'why' in back) throw refuse('Going back to here is not possible any more.');
+  if (!back.canTryAgain) throw refuse('Only the newest question can be asked again. Nothing was changed.');
+  const { at } = await machines.goBack(machineId, { to });
+  return { at, run: await askAgain(deps, run, {}).catch(() => null) };
+}
+
+/**
+ * `POST /api/machines/:id/back`: sets a workspace back to before an answer, or undoes that. Two equal taps are one.
+ *
  * `POST /api/runs/:id/again`: tries a run again that ended early, or asks its question of another
  * agent (`agentId`). A Relay with finished steps goes on after the last one. `withoutProject`: this time the project of the
  * conversation does not go into its workspace.
@@ -99,6 +123,17 @@ export function registerAgainRoutes<E extends Env>(
   authed: MiddlewareHandler,
   deps: AgainDeps,
 ): void {
+  const goingBack = new Map<string, Promise<WentBack>>();
+  app.post('/api/machines/:id/back', authed, async (c) => {
+    const id = c.req.param('id')!;
+    const body = GoBackSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw refuse('There is no such moment to go back to.', 400);
+    const wish = JSON.stringify([id, body.data]);
+    const going = goingBack.get(wish) ?? goBack(deps, id, body.data).finally(() => goingBack.delete(wish));
+    goingBack.set(wish, going);
+    return c.json(await going);
+  });
+
   app.post('/api/runs/:id/again', authed, async (c) => {
     const run = deps.repo.getRun(c.req.param('id'));
     if (!run) {

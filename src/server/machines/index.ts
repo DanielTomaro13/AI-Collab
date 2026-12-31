@@ -6,7 +6,7 @@ import {
   type ProjectHere, type WallCheck,
 } from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
-import type { ChangeResult } from '../changes/types.js';
+import type { ChangeResult, ChangeService } from '../changes/types.js';
 import type { Clock } from '../clock.js';
 import type { AppConfig } from '../config.js';
 import { GatewayServer } from '../connections/gateway.js';
@@ -26,10 +26,12 @@ import { NO_PROJECTS } from './project/none.js';
 import type { CreateProject, Project, ProjectDeps, ProjectDoors, ToldProject } from './project/types.js';
 import { isElsewhere, lowerSetup, readSetup, shownSetup, writeWall, type SetupRecord } from './setup.js';
 import { stateOf } from './state.js';
+import { MachineStates } from './states.js';
 import { MachineStore, shownMade, type MachineRecord } from './store.js';
 import { machineParagraph } from './texts.js';
 import { MachineTurn, type TurnDeps } from './turn.js';
 import type { Machines, MachineTurnOpen } from './types.js';
+import { backAt, momentsOf, type WaysBackDeps } from './ways-back.js';
 import { tellingWrites } from './writes.js';
 
 export { NO_MACHINES, type Machines, type MachineTurnOpen } from './types.js';
@@ -42,7 +44,7 @@ export interface MachinesDeps {
   /** Tells the open screens of a conversation. */
   publish(event: { threadId: string; type: 'machine.updated'; payload: MachineNews } | { threadId: string; type: 'machine_step.updated'; payload: { step: MachineStep } }): void;
   /** What a copy of a project in a workspace needs. Without it no conversation can have one. */
-  project?: Pick<ProjectDeps, 'repo' | 'changes' | 'triedOf'> & { create: CreateProject };
+  project?: Pick<ProjectDeps, 'repo' | 'triedOf'> & { create: CreateProject; changes: ProjectDeps['changes'] & Pick<ChangeService, 'assertMayDelete'> };
   /** Another one than the set-up says, for tests. */
   place?: Place;
   /** On the disk where the machines are. */
@@ -56,10 +58,19 @@ export interface MachinesDeps {
 const STEPS_SHOWN = 100;
 /** A look at what runs now is for a screen that asks again soon. */
 const LINES_MS = 2_000;
+/** So often the app looks which of the moments to go back to are too old. */
+const TIDY_STATES_MS = 60 * 60_000;
 /** So many of the newest commands the next AI is told of. */
 const COMMANDS_TOLD = 5;
 /** Stands in the place of a run while the app itself looks what has changed in a project. */
 const LOOKING = 'look';
+
+interface Known {
+  holder: Holder;
+  place: Place;
+  /** How the workspaces were before. Null: this place cannot keep that. */
+  states: MachineStates | null;
+}
 
 const refuse = (message: string, problem?: MachineCode, status = 409): AppError =>
   new AppError({ code: status === 404 ? ERROR_CODES.NOT_FOUND : ERROR_CODES.VALIDATION_ERROR, message, status, problem });
@@ -83,22 +94,24 @@ export function createMachines(deps: MachinesDeps): Machines {
   const gateway = new GatewayServer();
   /** What a run holds. The step that tells it to go on with another answer gets the same one. */
   const holds = new Map<string, Hold>();
-  let known: { holder: Holder; place: Place } | null = null;
+  let known: Known | null = null;
+  let tidiedAt = 0;
 
   const setup = (): SetupRecord | null => readSetup(db, config);
 
   /** From the first moment on in which there is a set-up. Whatever was left over is tidied up before anything else. */
-  function here(): { holder: Holder; place: Place } | null {
+  function here(): Known | null {
     const ready = setup();
     if (!ready) return null;
     if (known) return known;
     const place = deps.place ?? placeFor(ready.place, ready.home, config, logger);
+    const freeBytes = deps.freeBytes ?? (place.kind === 'pretend' ? async () => Infinity : async () => {
+      const { bavail, bsize } = await fs.promises.statfs(machinesDir);
+      return bavail * bsize;
+    });
+    const states = place.states ? new MachineStates({ db, store, place, clock, logger, setup, freeBytes, project: project ?? undefined }) : null;
     const holder = new Holder({
-      place, store, clock, logger, setup,
-      freeBytes: deps.freeBytes ?? (place.kind === 'pretend' ? async () => Infinity : async () => {
-        const { bavail, bsize } = await fs.promises.statfs(machinesDir);
-        return bavail * bsize;
-      }),
+      place, store, clock, logger, setup, freeBytes, states: states ?? undefined,
       mayWake: async () => {
         const before = setup()?.wall ?? null;
         const now = await place.mayStart?.(before);
@@ -113,11 +126,19 @@ export function createMachines(deps: MachinesDeps): Machines {
         for (const step of store.leaveSteps(machineId, 'stopped', clock.now())) stepChanged(store.threadOfStep(step.id), step);
       },
     });
-    known = { holder, place };
+    known = { holder, place, states };
     void holder.inRow(() => tidyMachines({ place, store, setup: ready, logger })).catch((error: unknown) => {
       logger.warn('workspaces_not_tidy', { error: String(error) });
     });
+    tidyStates(known);
     return known;
+  }
+
+  /** After the machines, because a state without one is of no use. */
+  function tidyStates({ holder, states }: Known): void {
+    if (!states) return;
+    tidiedAt = clock.now();
+    void holder.inRow(() => states.tidy()).catch((error: unknown) => logger.warn('workspace_states_not_tidy', { error: String(error) }));
   }
 
   const holder = (): Holder => here()?.holder ?? raise(needsMac());
@@ -144,6 +165,11 @@ export function createMachines(deps: MachinesDeps): Machines {
   const projectIn = (threadId: string): { project?: ProjectHere } => {
     const it = project?.of(threadId);
     return it ? { project: it } : {};
+  };
+  /** Null: where the workspaces are nobody can go back. */
+  const waysBack = (): WaysBackDeps | null => {
+    const states = here()?.states;
+    return states ? { store, states, project } : null;
   };
   /** Whoever is at work now in a conversation with a project, each until it is done there. */
   const inProject = new Set<{ threadId: string }>();
@@ -197,7 +223,16 @@ export function createMachines(deps: MachinesDeps): Machines {
       machine: record ? viewOf({ ...record, threadId }) : null,
       wait: waits().find((wait) => wait.threadId === threadId) ?? null,
       ...projectIn(threadId),
+      ...(record ? momentsIn(record.id) : {}),
     };
+  }
+
+  function momentsIn(machineId: string): Pick<MachineNews, 'hasMoments' | 'wentBackAt'> {
+    const states = known?.states;
+    if (!states) return {};
+    const wentBackAt = states.now(machineId)?.wentBackAt ?? null;
+    const isInOne = states.list(machineId).some(({ project: mark }) => mark !== null && (mark.inside !== null || mark.leaves.length > 0));
+    return { ...(isInOne ? { hasMoments: true } : {}), ...(wentBackAt === null ? {} : { wentBackAt }) };
   }
 
   function overview(): MachinesOverview {
@@ -235,7 +270,9 @@ export function createMachines(deps: MachinesDeps): Machines {
     const put = await putIn({ store, attachmentsDir, madeDir }, { machineId, threadId, line, signal, begins: () => hold.doing('Putting in what you sent') });
     const question = store.questionOf(runId);
     const { madeAt } = recordOf(machineId);
+    const wentBack = typeof known?.states?.now(machineId)?.wentBackAt === 'number';
     const state = await stateOf(line, {
+      ...(wentBack ? { wentBack } : {}),
       isEmptyAgain: found === 'lost', put, signal,
       sentNow: store.sentIn(threadId).filter(({ messageId }) => messageId === question),
       // Those of an earlier one say nothing about this one.
@@ -276,13 +313,15 @@ export function createMachines(deps: MachinesDeps): Machines {
     const { machineId, signal: ended } = hold;
     const over = AbortSignal.any([ended, signal]);
     const woken = await whileWanted(hold.wake(), over);
+    // Before anything goes in, and not before the workspace was made: how it was then is what this answer stands on.
+    const begunAt = clock.now();
     const app = forApp(woken, machineId);
     const of = { threadId, runId, messageId, agent };
     const letGo = workIn(threadId);
     /** What of the project is in there. Null: none. */
     let inside: Awaited<ReturnType<Project['begin']>> = null;
     let furnished: Awaited<ReturnType<typeof furnish>>;
-    const writeDown = (): void => store.answerBegins({ ...of, machineId, project: inside?.here }, clock.now());
+    const writeDown = (): void => store.answerBegins({ ...of, machineId, before: woken.before, project: inside?.here }, begunAt);
     // This can take a while before there is any step, so the screens are told of it.
     const doing = (words: string): void => {
       hold.doing(words);
@@ -414,6 +453,26 @@ export function createMachines(deps: MachinesDeps): Machines {
     }
   }
 
+  /**
+   * How the workspace was before a question, or before the owner went back. Nothing is written to the folder of a project
+   * meanwhile, because what is written there counts for the copy that is in the workspace at that moment.
+   */
+  async function goBack(id: string, to: Parameters<Machines['goBack']>[1]): Promise<{ at: number }> {
+    const { threadId } = recordOf(id);
+    if (threadId === null) throw gone();
+    if (!setup()?.isOn) throw needsMac();
+    const now = holder();
+    if (!project?.of(threadId)) return now.goBack(id, to);
+    const { changes } = deps.project!;
+    const letGo = changes.hold(threadId);
+    try {
+      changes.assertMayDelete(threadId);
+      return await now.goBack(id, to);
+    } finally {
+      letGo();
+    }
+  }
+
   function assertOnIn(threadId: string): void {
     if (!setup()?.isOn) throw needsMac();
     if (!store.switchOf(threadId)?.isOn) throw refuse('Switch the workspace on first.');
@@ -489,7 +548,11 @@ export function createMachines(deps: MachinesDeps): Machines {
       // The look may have taken a moment.
       const now = recordOf(id);
       if (now.threadId === null) throw gone();
-      return { ...viewOf({ ...now, threadId: now.threadId }), size: now.size, sentBytes: now.sentBytes, lines, steps, ...projectIn(now.threadId) };
+      const ways = waysBack();
+      return {
+        ...viewOf({ ...now, threadId: now.threadId }), size: now.size, sentBytes: now.sentBytes, lines, steps, ...projectIn(now.threadId),
+        ...(ways ? { moments: momentsOf(ways, id) } : {}),
+      };
     },
     async stop(id) {
       if (id !== null) recordOf(id);
@@ -510,7 +573,7 @@ export function createMachines(deps: MachinesDeps): Machines {
       holder();
       await remove(record);
     },
-    goBack: async () => raise(refuse('Going back did not work. Nothing was changed.')),
+    goBack,
     async wake(id) {
       const { threadId } = recordOf(id);
       if (!setup()?.isOn) throw needsMac();
@@ -605,9 +668,11 @@ export function createMachines(deps: MachinesDeps): Machines {
       const answer = store.answer(messageId);
       if (!answer) return null;
       const { sentBytes, endedBy, moreMade, project: went } = answer;
+      const ways = waysBack();
       return {
         steps: store.stepsOf(messageId), made: store.madeIn(messageId).map(shownMade), sentBytes,
         ...(endedBy ? { endedBy } : {}), ...(moreMade > 0 ? { moreMade } : {}), ...(went ? { project: went } : {}),
+        ...(ways ? backAt(ways, messageId) : {}),
       };
     },
     countMade: (runId) => store.countMade(runId),
@@ -628,6 +693,7 @@ export function createMachines(deps: MachinesDeps): Machines {
     tidy() {
       store.forgetOldSteps(clock.now());
       if (setup()?.isOn) void here()?.place.lookAtVersion?.().catch((error: unknown) => logger.warn('workspace_version_not_looked_at', { error: String(error) }));
+      if (known && clock.now() - tidiedAt >= TIDY_STATES_MS) tidyStates(known);
       void dropOldGiven({ store, madeDir }, clock.now()).catch((error: unknown) => logger.warn('workspace_files_not_tidy', { error: String(error) }));
     },
     async end() {

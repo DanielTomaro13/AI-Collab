@@ -190,6 +190,11 @@ export class ProjectRows {
     return new Map(rows.map((row) => [row.path, toFile(row)]));
   }
 
+  /** Whether anybody still knows the base of that time. */
+  hasBase(threadId: string, nr: number): boolean {
+    return this.db.get(`SELECT 1 FROM machine_project_files WHERE thread_id = ? AND ${COUNTED} LIMIT 1`, threadId, nr, nr) !== undefined;
+  }
+
   /** Every file that is in the base or was in it, such as one that was deleted since. */
   everInBase(threadId: string): Set<string> {
     return new Set(this.db.all<{ path: string }>(

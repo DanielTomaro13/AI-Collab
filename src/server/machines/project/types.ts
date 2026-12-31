@@ -1,5 +1,5 @@
 import type { FileReason, NotCopied, Tried } from '../../../shared/changes.js';
-import type { AnswerProject, ChangeProject, ProjectChoice, ProjectFound, ProjectHere, ProjectOffer, RefusalCode } from '../../../shared/machines.js';
+import type { AnswerProject, BackTo, ChangeProject, ProjectChoice, ProjectFound, ProjectHere, ProjectOffer, RefusalCode } from '../../../shared/machines.js';
 import type { ProviderId } from '../../../shared/types.js';
 import type { ChangeResult, ChangeService, WorkspaceChanges } from '../../changes/types.js';
 import type { Clock } from '../../clock.js';
@@ -71,6 +71,8 @@ export interface Project extends Omit<ProjectDoors, 'choose' | 'lookNow' | 'tell
   mark(threadId: string): ProjectMark | null;
   /** The workspace is as it was then. `madeAt`: of that machine. Belongs into the transaction in which that is written down. */
   backTo(threadId: string, mark: ProjectMark | null, madeAt: number): void;
+  /** How it would stand with the project after that, for whoever is about to do it. */
+  after(threadId: string, mark: ProjectMark | null): Pick<BackTo, 'project' | 'deletes'>;
   /** The marks of all states that this conversation still has. The base of no other time is needed any more. */
   keep(threadId: string, marks: readonly ProjectMark[]): void;
   /** The next question gets a new workspace. The yes still counts, so the project goes into that one. */

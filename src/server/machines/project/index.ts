@@ -14,7 +14,7 @@ import { afterAnEnd, bringIn } from './bring-in.js';
 import { firstNames } from './compare.js';
 import { deleteFolders, inTime } from './inside.js';
 import { lookAtFolder, type MacChanges } from './look-at-mac.js';
-import { goBackTo, markOf, once } from './moments.js';
+import { afterGoingBack, goBackTo, markOf, once } from './moments.js';
 import { OnMac } from './on-mac.js';
 import { baseDirOf, bytesOfPack } from './pack.js';
 import { ProjectRows, type ProjectRow, type StoredLook } from './rows.js';
@@ -358,6 +358,7 @@ export const createProject: CreateProject = (deps) => {
       goBackTo({ rows, changes }, threadId, mark, madeAt);
       onMac.forget(threadId);
     },
+    after: (threadId, mark) => afterGoingBack(rows, threadId, mark),
     keep: (threadId, marks) => rows.keepOnly(threadId, marks.flatMap(({ nr }) => (nr === null ? [] : [nr]))),
     fresh(threadId) {
       const row = rows.get(threadId);

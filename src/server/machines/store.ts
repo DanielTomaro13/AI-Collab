@@ -87,6 +87,19 @@ interface AnswerRow {
   project: AnswerProject | null;
 }
 
+/** What going back has to know of an answer. */
+export interface AnswerPlace {
+  messageId: string;
+  machineId: string;
+  runId: string;
+  agent: ProviderId;
+  /** How the machine was before its question: a state, `empty`, or why nobody can say. Null: nobody kept anything then. */
+  before: string | null;
+  takenBackAt: number | null;
+  isRelay: boolean;
+  hadSteps: boolean;
+}
+
 type MachineRow = Omit<MachineRecord, 'size'> & { size: string | null };
 type MadeRow = Omit<MadeRecord, 'isHere'>;
 
@@ -94,6 +107,11 @@ const MACHINE = `SELECT m.id, m.thread_id AS threadId, COALESCE(t.title, '') AS 
   m.sent_bytes AS sentBytes, m.made_at AS madeAt, m.used_at AS usedAt FROM machines m LEFT JOIN threads t ON t.id = m.thread_id`;
 const STEP = `SELECT id, message_id AS messageId, agent_id AS agent, tool, why, command, state, exit_code AS exitCode, tail,
   started_at AS startedAt, ended_at AS endedAt FROM machine_steps`;
+const ANSWER_PLACE = `SELECT a.message_id AS messageId, a.machine_id AS machineId, a.run_id AS runId, a.agent_id AS agent, a.before_state AS before,
+    a.taken_back_at AS takenBackAt, COALESCE(r.mode = 'relay', 0) AS isRelay, EXISTS (SELECT 1 FROM machine_steps s WHERE s.message_id = a.message_id) AS hadSteps
+  FROM machine_answers a LEFT JOIN runs r ON r.id = a.run_id`;
+const toPlace = (row: Omit<AnswerPlace, 'isRelay' | 'hadSteps'> & { isRelay: number; hadSteps: number }): AnswerPlace =>
+  ({ ...row, isRelay: row.isRelay === 1, hadSteps: row.hadSteps === 1 });
 const MADE = `SELECT id, thread_id AS threadId, message_id AS messageId, name, bytes, stored, made_at AS madeAt FROM made_files`;
 
 /** A message can wait for days, and its files wait with it. */
@@ -259,6 +277,36 @@ export class MachineStore {
     return row ? { ...row, project: row.project ? (JSON.parse(row.project) as AnswerProject) : null } : null;
   }
 
+  /** Null: this answer had no workspace. */
+  placeOf(messageId: string): AnswerPlace | null {
+    const row = this.db.get<Parameters<typeof toPlace>[0]>(`${ANSWER_PLACE} WHERE a.message_id = ?`, messageId);
+    return row ? toPlace(row) : null;
+  }
+
+  /** The answers that a machine still has in it, the oldest first. */
+  standing(machineId: string): AnswerPlace[] {
+    return this.db.all<Parameters<typeof toPlace>[0]>(
+      `${ANSWER_PLACE} WHERE a.machine_id = ? AND a.taken_back_at IS NULL ORDER BY a.started_at, a.rowid`, machineId,
+    ).map(toPlace);
+  }
+
+  /** The newest of those that were taken back at this time. */
+  lastTakenBack(machineId: string, at: number): string | null {
+    return this.db.get<{ id: string }>(
+      'SELECT message_id AS id FROM machine_answers WHERE machine_id = ? AND taken_back_at = ? ORDER BY started_at DESC, rowid DESC LIMIT 1', machineId, at,
+    )?.id ?? null;
+  }
+
+  /** The newest question of its conversation, when one AI has answered it and nobody is at it any more. */
+  canAskAgain(runId: string): boolean {
+    return this.db.get(
+      `SELECT 1 FROM runs r JOIN messages q ON q.id = r.trigger_msg_id
+       WHERE r.id = ? AND r.mode = 'parallel' AND json_array_length(r.selected_agents) = 1
+         AND r.status NOT IN ('queued', 'running', 'waiting_steer', 'paused_on_error')
+         AND r.id = (SELECT id FROM runs WHERE thread_id = r.thread_id ORDER BY started_at DESC, rowid DESC LIMIT 1)`, runId,
+    ) !== undefined;
+  }
+
   // Steps
 
   /**
@@ -309,10 +357,12 @@ export class MachineStore {
     return this.db.all<MachineStep>(`${STEP} WHERE machine_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?`, machineId, most);
   }
 
-  /** The newest first, without those before `since`. */
+  /** The newest first, without those before `since` and those that were taken back by going back. */
   lastCommands(machineId: string, since: number, most: number): MachineStep[] {
     return this.db.all<MachineStep>(
-      `${STEP} WHERE machine_id = ? AND started_at >= ? AND tool = 'workspace_run' ORDER BY started_at DESC, rowid DESC LIMIT ?`, machineId, since, most,
+      `${STEP} AS s WHERE machine_id = ? AND started_at >= ? AND tool = 'workspace_run'
+         AND NOT EXISTS (SELECT 1 FROM machine_answers a WHERE a.message_id = s.message_id AND a.taken_back_at >= s.started_at)
+       ORDER BY started_at DESC, rowid DESC LIMIT ?`, machineId, since, most,
     );
   }
 
@@ -371,6 +421,10 @@ export class MachineStore {
   /** The message that a run answers. */
   questionOf(runId: string): string | null {
     return this.db.get<{ id: string | null }>('SELECT trigger_msg_id AS id FROM runs WHERE id = ?', runId)?.id ?? null;
+  }
+  /** What the owner wrote there. Empty when it was only a picture or a file. */
+  textOf(runId: string): string {
+    return this.db.get<{ text: string }>('SELECT q.content AS text FROM runs r JOIN messages q ON q.id = r.trigger_msg_id WHERE r.id = ?', runId)?.text ?? '';
   }
 
   /** What each of them is called in the machine, as far as it is there. */

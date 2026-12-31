@@ -6,6 +6,8 @@ import type { ProviderId } from '../src/shared/types.js';
 export interface MachinesNow {
   agents: ProviderId[];
   machines: number;
+  /** What the program that runs them calls each. Going back gives it another name. */
+  refs: { id: string; ref: string }[];
 }
 
 const hasTable = (db: DbClient, name: string): boolean => Boolean(db.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", name));
@@ -15,8 +17,8 @@ const hasColumn = (db: DbClient, table: string, name: string): boolean => Boolea
 export function readMachines(db: DbClient): MachinesNow | null {
   const row = hasTable(db, 'machine_setup') ? db.get<{ agents: string }>('SELECT agents_json AS agents FROM machine_setup') : undefined;
   if (!row) return null;
-  const { machines } = db.get<{ machines: number }>('SELECT COUNT(*) AS machines FROM machines WHERE ref IS NOT NULL')!;
-  return { agents: JSON.parse(row.agents) as ProviderId[], machines };
+  const refs = db.all<{ id: string; ref: string }>('SELECT id, ref FROM machines WHERE ref IS NOT NULL');
+  return { agents: JSON.parse(row.agents) as ProviderId[], machines: refs.length, refs };
 }
 
 /**
@@ -28,7 +30,11 @@ export function keepMachinesOff(backup: DbClient, now: MachinesNow | null): stri
   const before = readMachines(backup);
   if (!before) return now ? [`Workspaces were not set up yet when this backup was made. Set them up again: ${MACHINES_COMMAND}\n`] : [];
   const agents = now ? before.agents.filter((agent) => now.agents.includes(agent)) : before.agents;
-  backup.run('UPDATE machine_setup SET is_on = 0, agents_json = ?', JSON.stringify(agents));
+  backup.transaction(() => {
+    backup.run('UPDATE machine_setup SET is_on = 0, agents_json = ?', JSON.stringify(agents));
+    // By its older name nobody would find it, and it would be deleted as one that belongs to nobody.
+    for (const { id, ref } of now?.refs ?? []) backup.run('UPDATE machines SET ref = ? WHERE id = ? AND ref IS NOT NULL', ref, id);
+  });
   return [`Workspaces are switched off. Look at them on your Mac: ${MACHINES_COMMAND}\n`];
 }
 

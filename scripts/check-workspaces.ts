@@ -12,6 +12,7 @@ import { vmPlaceOf } from '../src/server/machines/places/index.js';
 import type { VmPlace } from '../src/server/machines/places/vm.js';
 import { whyNotHere } from '../src/server/machines/prepare.js';
 import { isElsewhere, readSetup, type SetupRecord } from '../src/server/machines/setup.js';
+import { otherName } from '../src/server/machines/states.js';
 import { MachineStore, type MachineRecord } from '../src/server/machines/store.js';
 import { bytesOnDisk, folderProblem } from '../src/server/machines/vm-folder.js';
 import type { CliCheck } from './check-clis.js';
@@ -73,7 +74,10 @@ export async function checkWorkspaces(config: AppConfig, registry: AdapterRegist
   if (!place.isReady()) return checks;
   try {
     const own = (await place.list()).filter(({ ref }) => ref.includes(setup.tag));
-    const unknown = own.filter(({ ref }) => !machines.some((one) => one.ref === ref)).length;
+    const refs = own.map(({ ref }) => ref);
+    // After a restore the app finds one under another name, which it got by going back since the backup.
+    const known = new Set(machines.map((one) => otherName(one, refs) ?? one.ref));
+    const unknown = refs.filter((ref) => !known.has(ref)).length;
     const bytes = inGb(await bytesOnDisk(place.folder.dir));
     const used = own.length - unknown;
     checks.push(pass('Workspaces, space', `${used === 0 ? 'no conversation has' : used === 1 ? 'one conversation has' : `${used} conversations have`} one. All of it takes ${bytes}`));

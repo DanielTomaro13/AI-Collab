@@ -116,6 +116,7 @@ export function projectStandIn() {
       },
       mark: () => null,
       backTo: () => {},
+      after: () => ({}),
       keep: () => {},
       fresh: () => void s.asked.push('fresh'),
       gone(threadId) {
@@ -125,7 +126,8 @@ export function projectStandIn() {
       tidy: () => void s.asked.push('tidy'),
     };
   };
-  const changes: Pick<ProjectDeps['changes'], 'hold'> = {
+  const changes: Pick<NonNullable<MachinesDeps['project']>['changes'], 'hold' | 'assertMayDelete'> = {
+    assertMayDelete: () => {},
     hold(threadId) {
       s.held.push(threadId);
       let isOver = false;
