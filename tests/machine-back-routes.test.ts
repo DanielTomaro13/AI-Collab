@@ -1,11 +1,10 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineAnswer } from '../src/shared/machines.js';
 import { closeAll } from './engine-harness.js';
-import { isWay, note, Talk } from './going-back.js';
+import { isWay, note, placeWithoutStates, Talk } from './going-back.js';
 import { bootMachines, run, type MachineEngine } from './machines-engine.js';
 import { until } from './machines-holding.js';
+import { newRoot, removeRoots } from './restore-harness.js';
 
 /** What a phone is told about going back in a workspace, and what comes of its taps. */
 
@@ -184,13 +183,9 @@ describe('a tap that is refused', { timeout: 60_000 }, () => {
 
   it('is one where nobody could go back, and then there is nothing to say about it', async () => {
     await closeAll();
-    const { pretendPlace } = await import('../src/server/machines/places/pretend.js');
-    const { loadConfig } = await import('../src/server/config.js');
-    const root = fs.mkdtempSync(path.join(fs.realpathSync(t.root + '/..'), 'ai-collab-plain-'));
+    const root = newRoot();
     try {
-      const config = loadConfig({ AI_COLLAB_DEFAULT_TRANSPORT: 'mock', AI_COLLAB_DATA_DIR: path.join(root, 'app/data') }, { envFilePath: null, baseEnv: {} });
-      const { states: _none, ...place } = pretendPlace({ dir: config.paths.machinesDir, config });
-      t = await bootMachines({ root, machines: { place } });
+      t = await bootMachines({ root, machines: { place: placeWithoutStates(root) } });
       talk = await Talk.in(t);
       const one = await talk.ask(note('one'));
       const answer: MachineAnswer = await talk.answer(one);
@@ -200,7 +195,7 @@ describe('a tap that is refused', { timeout: 60_000 }, () => {
       await expectRefused(() => talk.back({ to: one }), 409, 'Going back did not work. Nothing was changed.');
       await closeAll();
     } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+      removeRoots();
     }
   });
 });

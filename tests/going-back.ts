@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { BackHere, BackTo, GoBack, MachineAnswer, MachineDetail, MachineNews, WentBack } from '../src/shared/machines.js';
 import type { ProviderId } from '../src/shared/types.js';
+import { loadConfig } from '../src/server/config.js';
+import { pretendPlace } from '../src/server/machines/places/pretend.js';
+import type { Place } from '../src/server/machines/places/types.js';
 import { run, type MachineEngine } from './machines-engine.js';
 import { read } from './project-ground.js';
 
@@ -52,3 +55,13 @@ export class Talk {
 }
 
 export const isWay = (back: BackHere | undefined): (BackTo & { canTryAgain: boolean }) | null => (back && 'at' in back ? back : null);
+
+/** Like the one that an app with this root would have, but nobody can go back there. */
+export function placeWithoutStates(root: string): Place {
+  // Without this setting its folder would be in the home of whoever runs the tests.
+  const env = { AI_COLLAB_PRETEND_WORKSPACES: 'true', AI_COLLAB_DEFAULT_TRANSPORT: 'mock', AI_COLLAB_DATA_DIR: path.join(root, 'app/data') };
+  const config = loadConfig(env, { envFilePath: null, baseEnv: {} });
+  if (!config.paths.machinesDir.startsWith(root)) throw new Error('This would be outside of the folder of the test.');
+  const { states: _none, ...place } = pretendPlace({ dir: config.paths.machinesDir, config });
+  return place;
+}
