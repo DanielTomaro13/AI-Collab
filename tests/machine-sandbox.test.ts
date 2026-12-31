@@ -37,8 +37,8 @@ describe('the second lock', () => {
   });
 
   it('closes it also where the folders are elsewhere', () => {
-    const params = lockParams(vmFolder('/opt/vm'), { homeDir: '/srv/tester', repoDir: '/opt/app', appDataDir: '/var/lib/app' });
-    expect(readable(['/srv/tester/.ssh/id', '/opt/app/.env', '/var/lib/app/ai-collab.db'], params)).toEqual([]);
+    const params = lockParams(vmFolder('/opt/vm'), { homeDir: '/srv/tester', repoDir: '/opt/app', appDataDir: '/srv/data' });
+    expect(readable(['/srv/tester/.ssh/id', '/opt/app/.env', '/srv/data/ai-collab.db'], params)).toEqual([]);
     expect(readable(['/opt/vm/m/db/msb.db'], params)).toHaveLength(1);
   });
 

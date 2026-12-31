@@ -73,6 +73,8 @@ export class FakeMachines {
   files: Record<string, string> = { 'from-you/prices.xlsx': 'PK', 'results/prices.pdf': '%PDF-1.7', 'list.py': 'print("prices")\n' };
   /** What answers did, by their message. */
   answers: Record<string, MachineAnswer> = {};
+  /** Of files that a test sends, by name, for a browser that does not show what is in them. */
+  sizes: Record<string, number> = {};
   given: GivenFile[] = [];
   /** A folder or a connection that this conversation has used. */
   hasUsed: string | null = null;
@@ -161,7 +163,9 @@ export class FakeMachines {
     if (!isFile && type !== 'application/json' && !['GET', 'DELETE'].includes(request.method())) {
       return route.fulfill({ status: 415, json: { error: { code: 'CSRF_REJECTED', message: 'Cross-site or malformed mutating request rejected.', retryable: false } } });
     }
-    const body: unknown = isFile ? { name: decodeURIComponent(request.headers()['x-file-name'] ?? ''), bytes: request.postDataBuffer()?.length ?? 0 } : request.postDataJSON();
+    const name = decodeURIComponent(request.headers()['x-file-name'] ?? '');
+    // Safari's engine does not show a test what is in a file that is sent. `workspaces-whole-way.spec.ts` looks at what arrives.
+    const body: unknown = isFile ? { name, bytes: request.postDataBuffer()?.length ?? this.sizes[name] } : request.postDataJSON();
     if (request.method() !== 'GET') this.sent.push({ what, body });
     try {
       const answer = this.answer(what, body, searchParams);

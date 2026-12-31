@@ -246,6 +246,8 @@ test('it waits for the workspace, wakes it, and can go on without', async ({ pag
 });
 
 test('what was made can be opened and saved, and the steps are below the answer', async ({ page }) => {
+  // Without a sheet for sharing, which would cover the page, it goes to the downloads.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'canShare', { value: undefined }));
   const conversation = askedInWorkspace();
   const machines = new FakeMachines(conversation).switchOn({}, { state: 'asleep' });
   machines.files['results/film.mp4'] = 'a long film';
@@ -450,6 +452,7 @@ test('one AI loses it on its own page, and only the Mac gives it back', async ({
 test('files of any kind go with a message, and only into the workspace', async ({ page }) => {
   const conversation = askedInWorkspace();
   const machines = new FakeMachines(conversation).switchOn({}, {});
+  machines.sizes = { 'prices.xlsx': 84_000, 'house.png': PNG.length };
   await machines.serve(page);
   const asked: { prompt: string; givenFiles?: string[]; attachments?: unknown[] }[] = [];
   let failing = true;
