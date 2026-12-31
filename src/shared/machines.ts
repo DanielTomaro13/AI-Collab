@@ -111,9 +111,12 @@ export const MACHINE_STATE_WORDS: Record<MachineState, string> = {
 export const MACHINE_PLACES = ['vm', 'pretend'] as const;
 export type MachinePlace = (typeof MACHINE_PLACES)[number];
 
-/** One way out of the machine, tried from inside. */
+/** The ways out of a machine. All but the first have to be closed. */
+export const WALL_WAYS = ['internet', 'this_mac', 'home_network', 'tailnet', 'own_address', 'metadata', 'ipv6', 'mail'] as const;
+
+/** One of them, tried from inside. */
 export interface WallLine {
-  to: 'internet' | 'this_mac' | 'home_network' | 'tailnet' | 'own_address' | 'metadata' | 'ipv6' | 'mail';
+  to: (typeof WALL_WAYS)[number];
   /** `not_tried` never gets a tick. */
   found: 'open' | 'closed' | 'not_tried';
   /** The address that was tried. */
@@ -129,10 +132,11 @@ export interface WallCheck {
 
 /**
  * Whether what the wall has to keep closed was closed when somebody last tried. What answers under the home's own address
- * may be passed over by the owner. Nothing else may.
+ * may be passed over by the owner. Nothing else may, and a look that could try nothing says nothing.
  */
 export const isClosedOff = (wall: WallCheck | null): boolean =>
   wall !== null &&
+  wall.lines.some(({ to, found }) => to !== 'internet' && found === 'closed') &&
   wall.lines.every(({ to, found }) => to === 'internet' || found !== 'open' || (to === 'own_address' && wall.goOnAnyway === true));
 
 /** What was set up once on the Mac. Without it no conversation can have a machine. */
@@ -311,6 +315,8 @@ export const LINE_END_WORDS: Record<LineEnd, string> = {
  */
 export type MachineEnd = 'stopped' | 'taken' | 'time' | 'mac_full' | 'all_full' | 'away' | 'closed' | 'app';
 
+/** What the owner types on the Mac to set workspaces up. */
+export const MACHINES_COMMAND = 'npm run workspaces';
 const FILES_STAY = 'The files are still there.';
 /** Read by the owner. */
 export const MACHINE_END_WORDS: Record<MachineEnd, string> = {
@@ -320,10 +326,8 @@ export const MACHINE_END_WORDS: Record<MachineEnd, string> = {
   mac_full: `Your Mac is nearly full. The workspace needs ${MACHINE_LIMITS.leastFreeBytes / GB} GB of free space.`,
   all_full: `Your workspaces take up all of the ${MACHINE_LIMITS.allBytes / GB} GB they may. Delete one that you do not need any more.`,
   away: `The workspace does not answer. ${FILES_STAY}`,
-  closed: 'The workspace stays closed.',
+  closed: `The workspace stays closed until you have looked at it on your Mac: ${MACHINES_COMMAND}`,
   app: `The workspace was switched off, because AI-Collab stopped on your Mac. ${FILES_STAY}`,
 };
 export const macFullWords = (freeBytes: number): string =>
   `Your Mac has ${Math.max(0, Math.floor(freeBytes / GB))} GB left. The workspace needs ${MACHINE_LIMITS.leastFreeBytes / GB}.`;
-/** What the owner types on the Mac to set workspaces up. */
-export const MACHINES_COMMAND = 'npm run workspaces';

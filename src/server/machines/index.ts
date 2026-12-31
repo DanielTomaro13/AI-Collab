@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
-import type { MachineCode, MachineNews, MachineStep, MachinesOverview, MachineView, MachineWait, WallCheck } from '../../shared/machines.js';
+import {
+  WALL_WAYS, type MachineCode, type MachineNews, type MachineStep, type MachinesOverview, type MachineView, type MachineWait, type WallCheck,
+} from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
 import type { Clock } from '../clock.js';
 import type { AppConfig } from '../config.js';
@@ -37,7 +39,7 @@ export interface MachinesDeps {
   freeBytes?(): Promise<number>;
   /** Words for the owner when none may start now, because something on the Mac has to be looked at first. */
   mayWake?: HolderDeps['mayWake'];
-  /** Tries every way out from inside. Without it there is nothing to try, and nothing gets a tick. */
+  /** Tries every way out from inside one that it makes for that. Nothing else is awake meanwhile. Without it nothing is tried. */
   checkWall?(setup: SetupRecord): Promise<WallCheck>;
   lineOptions?: HolderDeps['lineOptions'];
   answerMs?: TurnDeps['answerMs'];
@@ -316,7 +318,10 @@ export function createMachines(deps: MachinesDeps): Machines {
     async check() {
       const now = setup();
       if (!now) throw needsMac();
-      writeWall(db, (await deps.checkWall?.(now)) ?? { at: clock.now(), lines: [] });
+      const at = holder();
+      if (at.using()) throw refuse('The workspace is in use. Try again when it is done.', 'machine_in_use');
+      const nothing: WallCheck = { at: clock.now(), lines: WALL_WAYS.map((to) => ({ to, found: 'not_tried' })) };
+      writeWall(db, await at.alone(async () => (await deps.checkWall?.(now)) ?? nothing));
       return overview();
     },
     switchOn(threadId, { knowsYou }) {
