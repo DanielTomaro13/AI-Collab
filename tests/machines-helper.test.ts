@@ -208,6 +208,23 @@ for (const way of ['groups', 'marks'] as const) {
       for (const job of ['w_1', 'w_2', 'w_4']) expect(await m.line.look(job)).toMatchObject({ state: 'stopped' });
     });
 
+    it('waits for the output of a command that has ended, also when the computer is too busy to hand it on', async () => {
+      const m = await open();
+      const at = path.join(tempDir(), 'number');
+      // What hands the output on is stopped for a while, as if it had no turn.
+      const stop = [
+        `own="$(ps -o pgid= -p $$ | tr -d ' ')"`,
+        `number="$(ps -ax -o pid= -o pgid= -o comm= | awk -v own="$own" '$2 == own && $3 ~ /(^|\\/)cat$/ { print $1 }')"`,
+        `kill -STOP "$number" && echo "$number" > '${at}.new' && mv '${at}.new' '${at}'; echo there`,
+      ];
+      const answer = m.line.run('w_1', stop.join('\n'));
+      await until(() => fs.existsSync(at));
+      const number = Number(fs.readFileSync(at, 'utf8'));
+      await sleep(600);
+      process.kill(number, 'SIGCONT');
+      expect(await answer).toMatchObject({ state: 'ended', code: 0, head: 'there\n', goesOn: false });
+    });
+
     it('answers thousands of quick commands, each with its own output, and keeps nothing of them', { timeout: 180_000 }, async () => {
       const m = await open();
       const opened = (): number => fs.readdirSync(`/proc/${m.child.pid}/fd`).length;

@@ -9,6 +9,7 @@ import { loadConfig } from '../src/server/config.js';
 import type { TurnAccess } from '../src/shared/access.js';
 import type { AdapterEvent } from '../src/shared/types.js';
 import { passesOnChanges } from './long-change-answer.js';
+import { askedAgain } from './real-programs.js';
 import { argumentsFor, startStandInGemini } from './stand-in-gemini.js';
 
 /**
@@ -89,19 +90,22 @@ describe.runIf(program)('the real agy inside our limits', () => {
   });
 
   async function turn(access?: TurnAccess, using = adapter): Promise<{ events: AdapterEvent[]; raw: string }> {
-    const events: AdapterEvent[] = [];
-    for await (const event of using.streamTurn({
-      runId: 'run',
-      threadId: 'thread',
-      provider: 'antigravity',
-      systemPrompt: 'Answer briefly.',
-      prompt: `Hello ${MARKER}`,
-      quality: 'fast',
-      signal: new AbortController().signal,
-      ...(access ? { access } : {}),
-    })) {
-      events.push(event);
-    }
+    const events = await askedAgain(async () => {
+      const seen: AdapterEvent[] = [];
+      for await (const event of using.streamTurn({
+        runId: 'run',
+        threadId: 'thread',
+        provider: 'antigravity',
+        systemPrompt: 'Answer briefly.',
+        prompt: `Hello ${MARKER}`,
+        quality: 'fast',
+        signal: new AbortController().signal,
+        ...(access ? { access } : {}),
+      })) {
+        seen.push(event);
+      }
+      return seen;
+    });
     return { events, raw: fs.readFileSync(path.join(process.env.TMPDIR ?? '/tmp', 'agy-events.txt'), 'utf8') };
   }
 
