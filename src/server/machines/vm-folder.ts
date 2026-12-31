@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -138,7 +139,6 @@ const DEEPEST = 120;
 export async function bringUp(top: string): Promise<void> {
   if (!isItself(top)) return;
   const longest = Buffer.byteLength(top) + DEEPEST;
-  let nr = 0;
   for (const folders = [top]; folders.length > 0; ) {
     const folder = folders.pop()!;
     const entries = await fs.promises.opendir(folder).catch(() => null);
@@ -146,7 +146,8 @@ export async function bringUp(top: string): Promise<void> {
       if (!entry.isDirectory()) continue;
       let at = path.join(folder, entry.name);
       if (Buffer.byteLength(at) > longest) {
-        const up = path.join(top, `up-${(nr += 1)}`);
+        // Never the name of one that an earlier try has left.
+        const up = path.join(top, `up-${randomUUID()}`);
         await fs.promises.rename(at, up);
         at = up;
       }

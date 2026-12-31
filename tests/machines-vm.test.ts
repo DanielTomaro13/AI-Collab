@@ -381,6 +381,8 @@ describe('when the program goes wrong', () => {
     const vm = await withMachine();
     const own = path.dirname(logsOf(vm, vm.ref));
     deep(own);
+    // From a try that did not come to its end.
+    fs.mkdirSync(path.join(own, 'up-1', 'down'), { recursive: true });
     await vm.place.remove(vm.ref);
     expect(await vm.place.list()).toEqual([]);
     expect(fs.existsSync(own)).toBe(false);
