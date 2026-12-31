@@ -145,6 +145,27 @@ describe('a workspace is kept as it is', { timeout: 60_000 }, () => {
     await hold.release();
   });
 
+  it('with the look every few seconds in the middle of switching it off', async () => {
+    const at = moments();
+    const threadId = at.thread('The shop');
+    const first = await at.ask({ threadId, does: write('note.txt', 'one') });
+    const id = at.idOf(threadId);
+    const off = at.place.off;
+    // It is off already, and the program that did it is not through yet.
+    at.place.off = async (ref) => {
+      await off(ref);
+      at.clock.pass(MACHINE_LIMITS.lookAtSpaceMs);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    };
+    const second = await at.ask({ threadId, does: write('note.txt', 'two') });
+    expect(second.before).toMatch(/-s[0-9a-f]{8}$/);
+    expect(read(at.work(threadId))).toBe('two');
+    await at.holder.goBack(id, { to: second.messageId });
+    expect(read(at.work(threadId))).toBe('one');
+    expect(at.states.now(id)!.same).toBe(second.before);
+    expect(first.found).toBe('new');
+  });
+
   it('is not needed for the owner who only looks at the files', async () => {
     const at = moments();
     const threadId = at.thread('The shop');

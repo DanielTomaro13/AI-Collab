@@ -105,6 +105,8 @@ interface Awake {
   idleSince: number | null;
   /** By the counter outside, which begins again each time. */
   sent: number;
+  /** The app switches it off just now, so nobody has to look why it does not answer. */
+  goesOff?: true;
 }
 
 /** The last chance of what was written to reach the disk. A machine that hangs does not get more. */
@@ -626,6 +628,7 @@ export class Holder {
     const at = this.awake;
     if (!at) return;
     const { line } = at;
+    at.goesOff = true;
     await within(SYNC_MS, Promise.allSettled([line && !line.ended ? line.sync() : null, this.measure(at)]));
     await this.offFor(at.ref, at.id);
     void line?.close();
@@ -734,6 +737,7 @@ export class Holder {
       this.stopLooking = null;
       return;
     }
+    if (at.goesOff) return;
     if (at.line?.ended) return this.stop(at.id, new MachineEnded('away'));
     if (!this.deps.setup()?.isOn) return this.stop(at.id, new MachineEnded('taken'));
     let free = await this.deps.freeBytes();
