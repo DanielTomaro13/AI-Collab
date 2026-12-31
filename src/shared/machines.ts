@@ -172,8 +172,8 @@ export function wallWords({ to, found, tried, why }: WallLine, mac: MacWords = '
     if (found === 'open') return 'Reaches the internet';
     if (found === 'not_tried' && !why) return 'Not tried.';
     if (why === 'offline') return `${mac === 'this Mac' ? 'This' : 'Your'} Mac does not reach the internet directly, so nothing was proven.`;
-    if (why === 'names') return 'It finds no name server, so it does not reach the internet. Networks of companies, schools and hotels sometimes close this.';
-    return 'It does not reach the internet.';
+    if (why === 'names') return 'The workspace finds no name server, so it does not reach the internet. Networks of companies, schools and hotels sometimes close this.';
+    return 'The workspace does not reach the internet.';
   }
   if (to === 'vpn') return found === 'open' ? 'A VPN is on. The workspace would be inside that network too.' : `No VPN takes the traffic of ${mac}`;
   if (to === 'own_address') {
@@ -182,7 +182,7 @@ export function wallWords({ to, found, tried, why }: WallLine, mac: MacWords = '
   }
   // An app from before the last update may be told of a way that it does not know.
   const what = names[to] ?? 'a place that has to stay closed';
-  if (found === 'open') return `It can reach ${what}${at}, so it stays closed.`;
+  if (found === 'open') return `The workspace can reach ${what}${at}, so it stays closed.`;
   if (found === 'closed') return `Cannot reach ${what}${at}`;
   const nobody: Partial<Record<WallLine['to'], string>> = {
     this_mac: `Not tried: ${mac} is in no network.`, home_network: `Not tried: your router does not answer ${mac} either.`, tailnet: 'Not tried: Tailscale is off.',
@@ -212,18 +212,18 @@ export const wallMarks = ({ lines, yesTo = [] }: WallCheck, mac?: MacWords): Wal
 
 /**
  * Why nothing may start. Null when it is closed off. For whoever reads it in the app it says what to do about it. The page on
- * the Mac has buttons for that, so it takes `this Mac` and nothing to `allow`.
+ * the Mac has a button for a yes, so it takes `this Mac` and no way to `allow` it.
  */
 export function whyClosed(
-  wall: WallCheck | null, { mac = 'your Mac', allow = ` Allow it on your Mac: \`${MACHINES_COMMAND}\`` }: { mac?: MacWords; allow?: string } = {},
+  wall: WallCheck | null, { mac = 'your Mac', allow = `allow it on your Mac: \`${MACHINES_COMMAND}\`` }: { mac?: MacWords; allow?: string } = {},
 ): string | null {
   if (isClosedOff(wall)) return null;
-  if (!wall?.checkedFor) return `Nobody has checked yet whether the workspace is closed off.${allow}`;
+  if (!wall?.checkedFor) return 'Nobody has checked yet whether the workspace is closed off.';
   const hole = wall.lines.find(({ to, found }) => found === 'open' && !['internet', 'vpn', 'own_address'].includes(to)) ?? wall.lines.find((line) => line.to === 'internet' && !isGood(line));
   if (hole) return wallWords(hole, mac);
   const [asks] = needsYes(wall);
-  if (asks?.to === 'vpn') return `A VPN is on, so the workspace stays closed.${allow}`;
-  if (asks) return `Your router answers on your internet address, so the workspace stays closed.${allow}`;
+  if (asks?.to === 'vpn') return `A VPN is on, so the workspace stays closed. Switch it off${allow ? `, or ${allow}` : ' and check again.'}`;
+  if (asks) return `Your router answers on your internet address, so the workspace stays closed.${allow ? ` A${allow.slice(1)}` : ''}`;
   return wallWords({ to: 'this_mac', found: 'not_tried' }, mac);
 }
 
@@ -307,7 +307,7 @@ export interface MachineAnswer {
   moreMade?: number;
   /** What left the workspace while the answer was written, counted outside. Null: not counted. */
   sentBytes: number | null;
-  /** The workspace ended before the answer did. After `time` the next message goes on: `GO_ON`. */
+  /** The workspace ended before the answer did. After `time` a tap goes on: `goOnText`. */
   endedBy?: MachineEnd;
 }
 
@@ -407,7 +407,7 @@ export const LINE_END_WORDS: Record<LineEnd, string> = {
  */
 export type MachineEnd = 'stopped' | 'taken' | 'time' | 'mac_full' | 'all_full' | 'away' | 'closed' | 'app';
 
-/** What a tap on "Go on" sends. */
+/** What a tap on "Go on" sends, to the AI that began. */
 export const GO_ON = 'Go on';
 
 const FILES_STAY = 'The files are still there.';

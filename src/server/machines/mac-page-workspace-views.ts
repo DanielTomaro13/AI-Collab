@@ -59,13 +59,13 @@ export function startWorkspacesSheet(base: string, { able, update, missing, size
 ${noteBox(note)}
 ${isElsewhere ? html`<p class="note look">Workspaces were set up before, but not on this Mac or not in this folder. Make them again here.</p>` : ''}
 <div class="card"><h2>On this Mac</h2>
-${missing ? html`<p><span class="state look">Not possible now</span></p><p>${missing.words}</p>` : html`<p><span class="state good">Ready</span></p>
+${missing ? html`<p><span class="state look">${missing.canChange ? 'Not possible now' : 'Not possible'}</span></p><p>${missing.words}</p>` : html`<p><span class="state good">${isPossible ? 'Ready' : 'This Mac can do it'}</span></p>
 <dl class="values">
   ${value('Loads once', `About ${Math.ceil(loadsBytes / 1e7) * 10} MB. Unpacked it takes 1.3 GB.`)}
   ${value('Space', `Each conversation that uses one gets its own, with up to ${size.diskGb} GB. All of them together take at most ${ALL_GB} GB.`)}
   ${value('Memory', `${gbOfMemory(size)}, only while one works. One works at a time.`)}
   ${value('Money', 'It costs nothing.')}</dl>`}</div>
-${missing || able.length > 0 ? '' : html`<p class="note look">${update ?? 'None of your AIs is set up on this Mac yet. The README shows how, in step 1.'}</p>`}
+${missing || able.length > 0 ? '' : html`<p class="note look">${update ?? 'None of the AIs that can use one is set up on this Mac yet. The README shows how, in step 1.'}</p>`}
 ${isPossible ? html`<div class="btns wide">${act(`${base}/workspaces/make`, `Make it for ${nameAgents(able)}`, 'main', Object.fromEntries(able.map((id) => [`agent.${id}`, 'yes'])))}
   <a class="btn" href="${base}/workspaces/choose">Choose who, and how big</a></div>${update ? html`<p class="small">${update}</p>` : ''}`
     : missing?.canChange === false ? '' : html`<div class="btns wide">${checkAgain(base, 'main')}</div>`}
@@ -214,7 +214,7 @@ export function wallSheet(base: string, { wall, secondLock, canGoOn, note }: Wal
 <p>${isClosed ? `Tried ${whenWords(wall!.at)}, from inside a new one that was deleted again.` : `${stateOfWall(wall)} Nothing was given to an AI.`}</p></div>
 ${noteBox(note)}
 ${wall?.checkedFor ? wallMarks(wall, secondLock) : ''}
-${canGoOn ? html`<p class="quiet">If you know this and want it, go on anyway. That counts for ${wall!.lines.some(({ to, found }) => to === 'vpn' && found === 'open') ? 'this VPN' : 'this router'}, and not for another one.</p>` : ''}
+${canGoOn ? html`<p class="quiet">If you know this and want it, you can go on anyway. That counts for ${wall!.lines.some(({ to, found }) => to === 'vpn' && found === 'open') ? 'this VPN' : 'this router'}, and not for another one.</p>` : ''}
 <div class="btns wide">${act(`${base}/workspaces/check`, 'Check again', isClosed ? '' : 'main')}
 ${canGoOn ? act(`${base}/workspaces/wall/yes`, 'Go on anyway') : ''}
 ${hasYes ? act(`${base}/workspaces/wall/no`, 'Do not go on with it any more') : ''}
@@ -284,7 +284,7 @@ export function workspacesSheet(base: string, { stand, isOn, missing, agents, up
   const helps: Record<Stand, Html | string> = {
     on: '',
     off: html`<p>No AI can use one. What is in them stays.</p><div class="btns">${act(`${at}/on`, 'Switch on', 'main')}</div>`,
-    closed: html`<p>${stateOfWall(wall)}</p><div class="btns"><a class="btn main" href="${at}/wall">Look at it</a></div>`,
+    closed: html`<p>${stateOfWall(wall)}</p><div class="btns">${act(`${at}/check`, 'Check again', 'main')}<a class="btn" href="${at}/wall">Look at it</a></div>`,
     load: html`<p>The program that runs them is missing, or this version of AI-Collab wants a newer one. Your workspaces stay as they are.</p><div class="btns">${act(`${at}/update`, 'Get it', 'main')}</div>`,
     old_app: html`<p>${OLD_APP}</p>`,
     not_possible: html`<p>${missing}</p><div class="btns">${checkAgain(base, 'main')}</div>`,
@@ -299,7 +299,7 @@ ${noteBox(note)}
 <ul class="rows">
   ${linkRow(`${at}/who`, 'Who may use one', html`${agents.length > 0 ? nameAgents(agents) : 'Nobody'}${update ? html`<br>${update}` : ''}`)}
   ${linkRow(`${at}/size`, 'How big', sizeWords(size))}
-  ${linkRow(`${at}/wall`, 'Closed off', wall && isClosedOff(wall) ? `Yes. Tried ${whenWords(wall.at)}` : stateOfWall(wall))}</ul>
+  ${linkRow(`${at}/wall`, 'Closed off', wall && isClosedOff(wall) ? `Yes. Tried ${whenWords(wall.at)}` : stand === 'closed' ? 'What was tried' : stateOfWall(wall))}</ul>
 <section class="part"><h2>In your conversations</h2>
 ${machines.length > 0 ? html`<ul class="rows">${machines.map(row)}</ul>` : html`<p class="quiet">No conversation has one yet. It gets its own with the first question that uses it.</p>`}
 <p class="small">All of it takes ${inGb(bytes)} on this Mac, with Linux and the program. Deleting files in one does not give your Mac the space back. Deleting the workspace does.</p></section>

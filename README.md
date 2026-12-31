@@ -574,8 +574,8 @@ npm run workspaces
 ```
 
 1. This opens a page in your browser. It says whether your Mac can do it, and what is missing if not. The button **Make it for …** names your agents that can use one. **Choose who, and how big** lets you pick.
-2. It loads about 470 MB, once. Then it starts a first workspace and tries from the inside whether that is closed off. A list shows each step, and **Stop** leaves nothing behind.
-3. When it says **Closed off**, you are done. Workspaces are still off in every conversation. When something can be reached that should not be, nothing starts; the page says what it is and what to do.
+2. It loads about 460 MB, once. Then it starts a first workspace and tries from the inside whether that is closed off. A list shows each step, and **Stop** leaves nothing behind.
+3. When it says **Your workspaces are ready**, you are done. They are still off in every conversation. When something can be reached that should not be, nothing starts, and the page says what it is. [What to do then](docs/troubleshooting.md#they-stay-closed).
 
 ### Work with one
 

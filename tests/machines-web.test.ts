@@ -10,7 +10,9 @@ import type { AccessOverview } from '../src/shared/access.js';
 import { PROVIDER_IDS, type ProviderHealth, type ProviderId, type RunRecord } from '../src/shared/types.js';
 import { AiWorkspace } from '../src/web/components/machines/AiWorkspace.js';
 import { GivenFiles } from '../src/web/components/machines/GivenFiles.js';
+import { openMade } from '../src/web/lib/open-made.js';
 import { WorkspaceDone, WorkspaceEnded } from '../src/web/components/machines/WorkspaceAnswer.js';
+import { WorkspaceList } from '../src/web/components/machines/WorkspaceList.js';
 import { MessageCard } from '../src/web/components/MessageCard.js';
 import { api } from '../src/web/lib/api.js';
 import { machinesApi, typeOfFile } from '../src/web/lib/api-machines.js';
@@ -76,6 +78,7 @@ describe('the words', () => {
   it('every reason for the end of an answer is known by its words', () => {
     for (const [why, words] of Object.entries(MACHINE_END_WORDS) as [MachineEnd, string][]) expect([why, endOf(words)]).toEqual([why, why]);
     expect(endOf(macFullWords(3 * 1024 ** 3))).toBe('mac_full');
+    expect(endOf('Your workspaces take up nearly all of the 40 GB they may. Delete one that you do not need any more.')).toBe('all_full');
     expect(endOf(`Update first on your Mac: ${MACHINES_COMMAND}`)).toBe('closed');
     expect(endOf(wallWords({ to: 'internet', found: 'closed', why: 'offline' }, 'your Mac'))).toBe('closed');
     expect([endOf(null), endOf('The model is overloaded.')]).toEqual([null, null]);
@@ -93,11 +96,11 @@ describe('the words', () => {
     expect(wallMarks({ ...WALL, lines, yesTo: ['vpn-1'] }, 'your Mac')).toEqual([
       { mark: 'none', words: 'Not tried.' },
       { mark: 'none', words: 'Not tried: your Mac is in no network.' },
-      { mark: 'bad', words: 'It can reach your home network (tried 192.168.1.1), so it stays closed.' },
+      { mark: 'bad', words: 'The workspace can reach your home network (tried 192.168.1.1), so it stays closed.' },
       { mark: 'none', words: 'Not tried: Tailscale is off.' },
       { mark: 'look', words: 'A VPN is on. The workspace would be inside that network too. You said to go on with it.' },
       { mark: 'look', words: 'Your router answers on your internet address.' },
-      { mark: 'bad', words: 'It can reach a place that has to stay closed, so it stays closed.' },
+      { mark: 'bad', words: 'The workspace can reach a place that has to stay closed, so it stays closed.' },
     ]);
   });
 
@@ -107,9 +110,9 @@ describe('the words', () => {
     expect([whyStaysClosed(null), why(WALL)]).toEqual([null, null]);
     // A made-up one has no wall, and a real one that nobody has looked at stays closed.
     expect([why(null, 'pretend'), why(null)]).toEqual([null, expect.stringContaining('Nobody has checked yet')]);
-    expect(why(open)).toBe('It can reach your Mac, so it stays closed.');
+    expect(why(open)).toBe('The workspace can reach your Mac, so it stays closed.');
     const asks = (line: WallLine) => why({ ...WALL, lines: [...WALL.lines.filter(({ to }) => to !== line.to), line] });
-    expect(asks({ to: 'vpn', found: 'open', sign: 'vpn-1' })).toBe(`A VPN is on, so the workspace stays closed. Allow it on your Mac: \`${MACHINES_COMMAND}\``);
+    expect(asks({ to: 'vpn', found: 'open', sign: 'vpn-1' })).toBe(`A VPN is on, so the workspace stays closed. Switch it off, or allow it on your Mac: \`${MACHINES_COMMAND}\``);
     expect(asks({ to: 'own_address', found: 'open', sign: 'router' })).toMatch(/^Your router answers on your internet address/);
     expect(describeCheck(open)).toBe('Stays closed');
     expect(describeCheck(null)).toBe('Not checked yet');
@@ -253,7 +256,8 @@ describe('below an answer', () => {
     await show(createElement(WorkspaceDone, { message }), { answers: answered({ endedBy: 'time' }), tryAfter: 'm', onSay });
     expect(place.textContent).toContain(MACHINE_END_WORDS.time);
     await tap('Go on');
-    expect(onSay).toHaveBeenCalledWith('Go on');
+    // Auto would choose anew, and another AI would get what this one has begun.
+    expect(onSay).toHaveBeenCalledWith('@claude Go on');
     await show(createElement(WorkspaceDone, { message }), { answers: answered({ endedBy: 'time' }), tryAfter: 'another', onSay });
     expect(button('Go on')).toBeUndefined();
   });
@@ -291,6 +295,11 @@ describe('below an answer', () => {
     expect(await buttonsFor('closed')).toEqual(['Check again']);
     expect(place.querySelector('code')).toBeNull();
     expect(await buttonsFor('app')).toEqual(['Go on']);
+    const onSay = vi.fn();
+    const ended = fakeMessage({ id: 'm', agentId: 'grok', status: 'error', errorCode: 'MACHINE_ENDED', errorDetail: MACHINE_END_WORDS.time });
+    await show(createElement(WorkspaceEnded, { message: ended }), { answers: answered(), onSay });
+    await tap('Go on');
+    expect(onSay).toHaveBeenCalledWith('@grok Go on');
     // The Mac says why, whatever the words are.
     expect(await buttonsFor('closed', 'Something that nobody has heard before.', { endedBy: 'closed' })).toEqual(['Check again']);
     // After an update of the app only "Start fresh" helps, and that is on the page of the workspace.
@@ -310,6 +319,41 @@ describe('below an answer', () => {
     expect(await rowFor('claude')).toContain('workspaces are switched off');
     machines.setup = null;
     expect(await rowFor('claude')).toBe('');
+  });
+});
+
+describe('a finished file', () => {
+  it('that is a web page is shown as text, and says how to see the page', async () => {
+    vi.spyOn(machinesApi, 'made').mockImplementation(async (_id, name) => new File(['<h1>Prices</h1>'], name));
+    expect(await openMade(fakeMade({ name: 'site/index.html' }), 'text')).toEqual({
+      kind: 'file', title: 'index.html', codeText: '<h1>Prices</h1>', note: 'This is a web page, shown as text. Save the file to see it as a page.',
+    });
+    expect(await openMade(fakeMade({ name: 'prices.csv' }), 'text')).not.toHaveProperty('note');
+  });
+});
+
+describe('the list of workspaces', () => {
+  it('says why they stay closed, and tries it again with one tap, also before there is a workspace', async () => {
+    const check = vi.spyOn(machinesApi, 'check').mockResolvedValue(fakes().overview);
+    const machines = fakes();
+    const list = (over: object = {}) =>
+      show(createElement(WorkspaceList, {
+        overview: { ...machines.overview, ...over }, providers: FOUR, online: true, act: async (what) => (await what(), null), onOpen: () => {}, onToast: () => {},
+      }), {});
+    await list();
+    expect(button('Check again')).toBeUndefined();
+    const wall: WallCheck = { ...WALL, lines: [...WALL.lines, { to: 'vpn', found: 'open', sign: 'work' }] };
+    machines.setup = { ...SETUP, wall };
+    await list();
+    expect(place.textContent).toContain('A VPN is on, so the workspace stays closed. Switch it off, or allow it on your Mac:');
+    await tap('Check again');
+    expect(check).toHaveBeenCalledOnce();
+    // Whoever is at work in one would be in the way.
+    await list({ machines: someMachines({ thread: fakeThread() }).overview.machines });
+    expect(button('Check again')!.disabled).toBe(true);
+    machines.setup = { ...SETUP, wall, isOn: false };
+    await list();
+    expect(button('Check again')).toBeUndefined();
   });
 });
 

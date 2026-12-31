@@ -69,9 +69,9 @@ describe('the check of the wall', () => {
   it('believes an arrived knock and not what the machine says about it', async () => {
     const lines = await tryIt({ inside: asker(({ say }) => (say === 'https' ? 'answer' : 'silence'), true) });
     expect(found(lines)).toMatchObject({ this_mac: 'open', tailnet: 'open', ipv6: 'open', home_network: 'closed' });
-    expect(whyClosed(checked(lines), { mac: 'this Mac', allow: '' })).toBe('It can reach this Mac (tried 192.168.1.10), so it stays closed.');
+    expect(whyClosed(checked(lines), { mac: 'this Mac', allow: '' })).toBe('The workspace can reach this Mac (tried 192.168.1.10), so it stays closed.');
     // In the app, which may be a phone.
-    expect(whyClosed(checked(lines))).toBe('It can reach your Mac (tried 192.168.1.10), so it stays closed.');
+    expect(whyClosed(checked(lines))).toBe('The workspace can reach your Mac (tried 192.168.1.10), so it stays closed.');
     // Nobody may pass this over.
     expect(isClosedOff(checked(lines, ['router', 'home', 'x']))).toBe(false);
   });
@@ -120,7 +120,8 @@ describe('the check of the wall', () => {
     expect(found(lines)).toMatchObject({ vpn: 'open', own_address: 'open', this_mac: 'closed' });
     expect(needsYes(checked(lines)).map(({ to }) => to)).toEqual(['vpn', 'own_address']);
     expect(isClosedOff(checked(lines))).toBe(false);
-    expect(whyClosed(checked(lines))).toBe('A VPN is on, so the workspace stays closed. Allow it on your Mac: `npm run workspaces`');
+    expect(whyClosed(checked(lines))).toBe('A VPN is on, so the workspace stays closed. Switch it off, or allow it on your Mac: `npm run workspaces`');
+    expect(whyClosed(checked(lines), { mac: 'this Mac', allow: '' })).toBe('A VPN is on, so the workspace stays closed. Switch it off and check again.');
     expect(whyClosed(checked(lines, ['vpn-1']))).toBe('Your router answers on your internet address, so the workspace stays closed. Allow it on your Mac: `npm run workspaces`');
     expect(isClosedOff(checked(lines, ['vpn-1', 'router']))).toBe(true);
     // Another VPN is asked about anew.
@@ -253,7 +254,7 @@ describe('before a start', () => {
     const vm = await ready();
     vm.goesWrong({});
     const open = await vm.place.mayStart(null);
-    expect(open.words).toMatch(/It can reach your Mac|does not reach the internet|finds no name server/);
+    expect(open.words).toMatch(/The workspace can reach your Mac|does not reach the internet|finds no name server/);
     expect(isClosedOff(open.wall)).toBe(false);
     vm.goesWrong({ create: { refuse: true } });
     vm.moveTo({ sign: 'new' });

@@ -78,6 +78,13 @@ test('it is switched on, and what goes off with it is said at once', async ({ pa
   await expect(access.getByText(/closed off from your Mac/)).toBeVisible();
   await expect.poll(() => machines.sent).toEqual([{ what: `PUT /api/threads/${THREAD_ID}/machine`, body: { knowsYou: false } }]);
   expect(await misfitsIn(access)).toEqual([]);
+  // The longest name and the longest word do not fit beside each other in a small window with large text.
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width: 360, height });
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+  expect(await misfitsIn(gets)).toEqual([]);
+  await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+  await page.setViewportSize({ width, height });
 
   await access.getByRole('button', { name: 'Let it in' }).click();
   await expect(access.getByText('What they know about you goes along.')).toBeVisible();
@@ -320,7 +327,7 @@ test('an answer whose workspace ended says why, and has the one button that help
   await expect(error).toContainText('Stopped after 60 minutes.');
   await expect(error).not.toContainText(/API/);
   await error.getByRole('button', { name: 'Go on' }).click();
-  await expect.poll(() => asked).toEqual([expect.objectContaining({ prompt: 'Go on' })]);
+  await expect.poll(() => asked).toEqual([expect.objectContaining({ prompt: '@claude Go on' })]);
   await expect(answer(page).getByText('In the workspace: 7 steps · 6 min')).toBeVisible();
 
   // With something in the box it is not sent by itself.
@@ -540,14 +547,17 @@ test('something open from inside keeps it closed, and the page says so', async (
   await machines.serve(page);
   await openFake(page, conversation);
   const access = await openAccess(page);
-  await expect(access.getByText('It can reach your home network, so it stays closed.')).toBeVisible();
+  await expect(access.getByText('The workspace can reach your home network, so it stays closed.')).toBeVisible();
   await access.getByRole('button', { name: 'Close' }).click();
   await openAis(page);
   await aiRow(page, 'Workspaces').click();
-  await aiRow(page, 'A price list as a PDF').click();
   const sheet = aisSheet(page);
-  await sheet.getByText('The way out').click();
-  await expect(sheet.getByRole('listitem').filter({ hasText: 'It can reach your home network' }).last()).toHaveClass('bad');
+  await expect(sheet.getByRole('button', { name: 'Check again' }).last()).toBeVisible();
+  expect(await misfits(page)).toEqual([]);
+  await aiRow(page, 'A price list as a PDF').click();
+  await expect(sheet.getByText(/^It stays closed for now\. Last used/)).toBeVisible();
+  await sheet.getByText('What it can reach').click();
+  await expect(sheet.getByRole('listitem').filter({ hasText: 'The workspace can reach your home network' }).last()).toHaveClass('bad');
   await sheet.getByRole('button', { name: 'Check again' }).last().click();
   await expect(sheet.getByText('Cannot reach your home network')).toBeVisible();
 });

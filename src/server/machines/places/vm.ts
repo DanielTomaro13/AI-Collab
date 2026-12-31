@@ -562,4 +562,4 @@ export function vmPlace(options: VmOptions): VmPlace {
   return place;
 }
 
-const OLD_PROGRAM = 'The program that runs the workspace needs an update first: `npm run workspaces`';
+const OLD_PROGRAM = 'The program that runs the workspace needs an update first. On your Mac: `npm run workspaces`';

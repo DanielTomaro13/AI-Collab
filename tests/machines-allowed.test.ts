@@ -115,7 +115,7 @@ describe('from which version on', () => {
     await vm.place.prepare();
     const ref = await vm.place.make({ id: 'a1', size: { processors: 2, memoryMb: 2_048, diskGb: 5 } });
     version = '0.8.8';
-    expect(await vm.place.mayStart(null)).toEqual({ words: 'The program that runs the workspace needs an update first: `npm run workspaces`', wall: null });
+    expect(await vm.place.mayStart(null)).toEqual({ words: 'The program that runs the workspace needs an update first. On your Mac: `npm run workspaces`', wall: null });
     await expect(vm.place.wake(ref)).rejects.toMatchObject({ why: 'old_program' });
     await expect(vm.place.make({ id: 'b2', size: { processors: 2, memoryMb: 2_048, diskGb: 5 } })).rejects.toMatchObject({ why: 'old_program' });
     // Off and away with it still works.

@@ -104,6 +104,9 @@ const within = <T>(ms: number, what: Promise<T>): Promise<T | undefined> => {
   return Promise.race([what, sleep(ms, undefined, { ref: false, signal: limit.signal }).catch(() => undefined)]).finally(() => limit.abort());
 };
 
+/** Those that are there may go on, so not all of it is taken. */
+const TOO_LITTLE_LEFT = `Your workspaces take up nearly all of the ${MACHINE_LIMITS.allBytes / GB} GB they may. Delete one that you do not need any more.`;
+
 /** A disk never promises more than there is room for on the Mac and in what all of them may take. */
 export function sizeFor(most: MachineSize, freeBytes: number, othersBytes: number): MachineSize {
   const { allBytes, leastFreeBytes } = MACHINE_LIMITS;
@@ -111,7 +114,7 @@ export function sizeFor(most: MachineSize, freeBytes: number, othersBytes: numbe
   const onMac = Math.floor((freeBytes - leastFreeBytes) / GB);
   const diskGb = Math.min(most.diskGb, forAll, onMac);
   if (diskGb >= 5) return { ...most, diskGb };
-  if (forAll < onMac) throw new MachineEnded('all_full');
+  if (forAll < onMac) throw new MachineEnded('all_full', TOO_LITTLE_LEFT);
   throw new MachineEnded('mac_full', `Your Mac has too little free space for a new workspace. It needs ${(leastFreeBytes / GB) + 5} GB.`);
 }
 
@@ -301,9 +304,16 @@ export class Holder {
     if (this.isOver) throw new MachineEnded('app');
     check();
     const old = this.awake;
-    if (old?.id === id && old.line && !old.line.ended && clock.now() - old.since < MACHINE_LIMITS.startAgainMs) {
-      old.idleSince = null;
-      return { line: old.line, folders: place.folders(old.ref), found: 'awake' };
+    const isStillGood = (): boolean =>
+      this.awake === old && old?.id === id && old.line?.ended === null && clock.now() - old.since < MACHINE_LIMITS.startAgainMs;
+    // This Mac may be in another network since it was switched on. If it must not go on there, it goes off, and is told why below.
+    if (isStillGood()) {
+      const mayStay = await this.mayStay();
+      check();
+      if (mayStay && isStillGood()) {
+        old!.idleSince = null;
+        return { line: old!.line!, folders: place.folders(old!.ref), found: 'awake' };
+      }
     }
     this.waking = id;
     const thread = this.threadOf(id);
@@ -318,9 +328,8 @@ export class Holder {
       if (free < MACHINE_LIMITS.leastFreeBytes) throw new MachineEnded('mac_full', macFullWords(free));
       const words = await this.deps.mayWake?.();
       if (words) throw new MachineEnded('closed', words);
-      // What was open from inside when somebody last looked would be open now. That may have been a moment ago. A pretend
-      // one has no wall at all.
-      if (place.kind !== 'pretend' && !isClosedOff(readSetup()?.wall ?? null)) throw new MachineEnded('closed');
+      // What was open from inside when somebody last looked would be open now. That may have been a moment ago.
+      if (!this.isClosedOff()) throw new MachineEnded('closed');
       check();
       const { ref, found } = await this.findOrMake(record.id, setup, free);
       check();
@@ -349,6 +358,20 @@ export class Holder {
       this.opening = null;
       this.waking = null;
       this.changed(thread);
+    }
+  }
+
+  /** A pretend one has no wall at all. */
+  private isClosedOff(): boolean {
+    return this.deps.place.kind === 'pretend' || isClosedOff(this.deps.setup()?.wall ?? null);
+  }
+
+  /** Whether the one that is awake may be used for another question. */
+  private async mayStay(): Promise<boolean> {
+    try {
+      return !(await this.deps.mayWake?.()) && this.isClosedOff();
+    } catch {
+      return false;
     }
   }
 

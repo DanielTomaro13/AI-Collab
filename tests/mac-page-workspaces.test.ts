@@ -147,7 +147,9 @@ describe('from “Workspaces” to the first one', () => {
 
   it('offers nothing where nobody could use it, and says why', async () => {
     const none = await open({ ais: [] });
-    expect(none.text).toContain('None of your AIs is set up on this Mac yet.');
+    expect(none.text).toContain('None of the AIs that can use one is set up on this Mac yet.');
+    // The Mac could, but nothing is ready.
+    expect(none.text).toMatch(/On this Mac This Mac can do it/);
     expect(none.text).not.toContain('Make it for');
     await mac!.close();
     const old = await open({ ais: [{ id: 'claude', can: 'too_old' }] });
@@ -162,7 +164,7 @@ describe('from “Workspaces” to the first one', () => {
     expect(full.text).toContain('Check again');
     await mac!.close();
     const intel = await open({ tests: { computer: { ...COMPUTER, platform: 'darwin', chip: 'x64', macos: '15.0' } } });
-    expect(intel.text).toContain('This Mac has an Intel chip, and that cannot do it.');
+    expect(intel.text).toContain('Not possible This Mac has an Intel chip, and that cannot do it.');
     expect(intel.text).not.toContain('Check again');
   });
 });
@@ -289,6 +291,13 @@ describe('whether it is closed off', () => {
     expect(isClosedOff(setup()!.wall)).toBe(false);
     await page();
     expect(v.text).toContain('Stays closed');
+    // Why is said once, and behind the row is what was tried.
+    expect(v.text.split('so it stays closed.')).toHaveLength(2);
+    expect(v.text).toContain('Closed off What was tried');
+    // From there it is one tap as well.
+    closedWall();
+    await v.press('Check again');
+    expect(v.title).toBe('Workspaces are closed off');
   });
 
   it('stays closed when nobody could look', async () => {
