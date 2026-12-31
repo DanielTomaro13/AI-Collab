@@ -437,21 +437,29 @@ describe('after an older backup', { timeout: 120_000 }, () => {
     const all = await shop();
     const { app, two } = all;
     const copy = path.join(app.root, 'copy.db');
+    // Back and forth, so the data says that how it is at that moment is kept.
+    await talkOf(app).back({ to: two });
+    await talkOf(app).back({ undo: true });
+    expect(app.t.server.repo.db.get('SELECT same_state FROM machines')).toEqual({ same_state: expect.stringMatching(/-s/) });
     await app.t.close();
     await backUp(app.root, copy);
     await app.boot();
+    await app.ask(change('src/price.js', 'four'));
+    // Before this one a moment is kept of which the backup knows nothing.
     await app.ask(change('src/price.js', 'since the backup'));
+    const onDisk = () => [app.t.areThere(), fs.readdirSync(path.join(app.t.home, 'states')).sort()];
+    const there = onDisk();
     await app.t.close();
     await restore(app.root, copy);
-    await app.boot();
-    await app.t.server.machines.settled();
     // While they are off everything stays, and nobody goes back.
-    const there = [app.t.areThere(), fs.readdirSync(path.join(app.t.home, 'states')).sort()];
-    expect((await talkOf(app).back({ to: two })).status).toBe(409);
-    await app.restart();
-    await app.t.server.machines.settled();
-    expect([app.t.areThere(), fs.readdirSync(path.join(app.t.home, 'states')).sort()]).toEqual(there);
-
+    for (const _ of ['the first start', 'the second one']) {
+      await app.boot();
+      expect((await talkOf(app).back({ to: two })).status).toBe(409);
+      await app.t.server.machines.settled();
+      expect(onDisk()).toEqual(there);
+      await app.t.close();
+    }
+    await app.boot();
     app.t.server.repo.db.run('UPDATE machine_setup SET is_on = 1');
     await app.restart();
     await app.t.server.machines.settled();
