@@ -1,34 +1,165 @@
-import type { ProviderHealth, ProviderId } from '../../../shared/types.js';
+import { useContext, type ReactNode } from 'react';
+import type { ProviderId } from '../../../shared/types.js';
+import { countThings } from '../../../shared/memory.js';
 import { agentName } from '../../../shared/wording.js';
-import { listAvailableAgents } from '../../lib/format.js';
+import { aiLine, aiState, atWorkOn, fullestLimit, limitWords, listAis } from '../../lib/ais.js';
+import { MemoryHere } from '../../lib/ais-context.js';
+import { isHigh, toPercent } from '../../lib/usage.js';
+import type { useWorkload } from '../../lib/use-workload.js';
+import { formatCount } from '../../lib/work.js';
 import { AgentMark } from '../AgentMark.js';
+import { ChevronIcon, WarningIcon } from '../Icons.js';
+import { AddAnAi } from './AddAnAi.js';
+import { MAC_IS_AWAY } from './AiPage.js';
+import { CheckAgain } from './AiState.js';
+import type { AisSheetProps } from './AisSheet.js';
+import { ProjectFolders } from './ProjectFolders.js';
+import { WaitingCount } from './WaitingCount.js';
 
-/** The first page of "Your AIs": each AI, and what they all know. */
-export function AiList({
-  providers,
-  onShowAi,
-  onShowMemory,
-  onOpenAboutYou,
-}: {
-  providers: ProviderHealth[];
+interface AiListProps extends Omit<AisSheetProps, 'sheet'> {
+  week: ReturnType<typeof useWorkload>;
   onShowAi: (id: ProviderId) => void;
   onShowMemory: () => void;
-  onOpenAboutYou: () => void;
-}) {
+}
+
+/** The first page of "Your AIs": how each of them is, what they all know, and the folders. */
+export function AiList({ week, onShowAi, onShowMemory, ...app }: AiListProps) {
+  const { providers, usage, online } = app;
+  const ids = listAis(providers, usage);
+  const noneYet = providers.length > 0 && ids.length === 0;
   return (
     <>
-      {listAvailableAgents(providers).map((id) => (
-        <button key={id} type="button" className="option-card with-mark" onClick={() => onShowAi(id)}>
-          <AgentMark agentId={id} size={28} />
-          <span className="option-card-title">{agentName(id)}</span>
-        </button>
-      ))}
-      <button type="button" className="option-card" onClick={onOpenAboutYou}>
-        <span className="option-card-title">About you and your projects</span>
-      </button>
-      <button type="button" className="option-card" onClick={onShowMemory}>
-        <span className="option-card-title">Remembered</span>
-      </button>
+      {!online && (
+        <p className="notice-box" role="status">
+          {MAC_IS_AWAY}
+        </p>
+      )}
+      <section className="settings-card" aria-label="Your AIs">
+        {noneYet && <p className="ai-none">No AI is set up yet. You do it once, on your Mac.</p>}
+        <ul className="plain-list ai-rows">
+          {ids.map((id) => (
+            <li key={id}>
+              {online ? (
+                <AiRow
+                  agent={id}
+                  state={aiState(id, providers, atWorkOn(week, id))}
+                  limit={fullestLimit(usage, id)}
+                  line={aiLine(id, providers, usage)}
+                  onOpen={onShowAi}
+                />
+              ) : (
+                <AiRow agent={id} state={null} limit={null} line={null} onOpen={onShowAi} />
+              )}
+            </li>
+          ))}
+        </ul>
+        {online && (
+          <div className="settings-row ai-check">
+            <CheckAgain onCheckAgain={app.onCheckAgain} onToast={app.onToast} />
+          </div>
+        )}
+      </section>
+      <WhatTheyKnow {...app} onShowMemory={onShowMemory} />
+      {online && <ProjectFolders access={app.access} failed={app.accessFailed} onRetry={app.onReloadAccess} />}
+      {online && <AddAnAi providers={providers} isFirst={noneYet} />}
     </>
+  );
+}
+
+function AiRow({
+  agent,
+  state,
+  limit,
+  line,
+  onOpen,
+}: {
+  agent: ProviderId;
+  state: ReturnType<typeof aiState>;
+  limit: ReturnType<typeof fullestLimit>;
+  line: string | null;
+  onOpen: (id: ProviderId) => void;
+}) {
+  const name = agentName(agent);
+  const words = limit ? limitWords(limit) : line;
+  const high = limit !== null && isHigh(limit);
+  return (
+    <button
+      type="button"
+      className="ai-row"
+      aria-label={[name, state?.words, words?.replace(/\.$/, '')].filter(Boolean).join('. ') + (state || words ? '.' : '')}
+      onClick={() => onOpen(agent)}
+    >
+      <AgentMark agentId={agent} size={28} />
+      <span className="ai-row-text">
+        <span className="ai-row-head">
+          <span className="option-card-title">{name}</span>
+          {state && <span className={`ai-state ${state.tone}`}>{state.words}</span>}
+        </span>
+        {limit ? (
+          <span className={high ? 'usage-meter ai-row-limit high' : 'usage-meter ai-row-limit'}>
+            <progress className="usage-bar" value={toPercent(limit.utilization!)} max={100} />
+            <span className="usage-meter-value">
+              {high && <WarningIcon size={13} />}
+              {words}
+            </span>
+          </span>
+        ) : (
+          line && <span className="option-card-desc">{line}</span>
+        )}
+      </span>
+      <ChevronIcon size={18} className="ai-row-go" />
+    </button>
+  );
+}
+
+function WhatTheyKnow({
+  profiles,
+  online,
+  onOpenAboutYou,
+  onShowMemory,
+}: Pick<AiListProps, 'profiles' | 'online' | 'onOpenAboutYou' | 'onShowMemory'>) {
+  const { view, loaded } = useContext(MemoryHere);
+  const known = online ? profiles : null;
+  const aboutYou = firstLine(known?.find(({ kind }) => kind === 'user_default')?.contentMd);
+  const projects = known?.filter(({ kind }) => kind === 'project').length ?? 0;
+  const waiting = view.waiting.length;
+  return (
+    <section className="settings-card" aria-label="What they all know">
+      <h3 className="card-heading">What they all know</h3>
+      <ul className="plain-list ai-rows">
+        <KnownRow title="About you" onOpen={onOpenAboutYou}>
+          {known &&
+            (aboutYou ? <span className="ai-row-line">{aboutYou}</span> : 'Nothing yet. A few words about you help every answer.')}
+        </KnownRow>
+        <KnownRow title="Remembered" waiting={waiting} onOpen={onShowMemory}>
+          {loaded && (view.lines.length > 0 ? countThings(view.lines.length) : 'Nothing yet.')}
+        </KnownRow>
+        <KnownRow title="Your projects" onOpen={onOpenAboutYou}>
+          {known && (projects > 0 ? formatCount(projects, 'note') : 'No notes yet.')}
+        </KnownRow>
+      </ul>
+    </section>
+  );
+}
+
+/** How a text begins, without the signs that make a heading or a list of it. */
+const firstLine = (text = ''): string | null =>
+  text
+    .split('\n')
+    .map((line) => line.replace(/^[\s#>*-]+/, '').trim())
+    .find((line) => line !== '') ?? null;
+
+function KnownRow({ title, waiting = 0, onOpen, children }: { title: string; waiting?: number; onOpen: () => void; children: ReactNode }) {
+  return (
+    <li>
+      <button type="button" className="ai-row" onClick={onOpen}>
+        <span className="ai-row-text">
+          <span className="option-card-title">{title}</span>
+          {children && <span className="option-card-desc">{children}</span>}
+        </span>
+        <WaitingCount count={waiting} />
+        <ChevronIcon size={18} className="ai-row-go" />
+      </button>
+    </li>
   );
 }

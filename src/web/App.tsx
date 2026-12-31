@@ -326,6 +326,7 @@ const startingAgents = (defaultAgents: ProviderId[]) => (defaultAgents.length > 
 const SHOW_SAVED_AFTER_MS = 2_000;
 /** How often to look for news when no conversation reports it. */
 const LOOK_AGAIN_MS = 15_000;
+const NO_PROFILES: ProfileRecord[] = [];
 
 interface SentMessage {
   threadId: string;
@@ -387,7 +388,9 @@ export function App() {
   const yesToRef = useRef<LinkedId[]>([]);
   /** Counts up to send what is in the message box. */
   const [sendCount, setSendCount] = useState(0);
-  const [profiles, setProfiles] = useState<ProfileRecord[]>([]);
+  /** Null until the Mac has said them. */
+  const [knownProfiles, setProfiles] = useState<ProfileRecord[] | null>(null);
+  const profiles = knownProfiles ?? NO_PROFILES;
   const [servingOfflineCache, setServingOfflineCache] = useState(false);
   const [threadLoad, setThreadLoad] = useState<'loading' | 'ready' | 'failed'>('ready');
   const [access, setAccess] = useState<AccessOverview | null>(null);
@@ -558,7 +561,7 @@ export function App() {
   const services = useConnections({
     live: canUseLiveSession,
     allowed: canViewApp,
-    shown: librarySheet.open || accessSheetOpen || settingsOpen || aisSheet.open || editedSchedule !== null,
+    shown: librarySheet.open || accessSheetOpen || aisSheet.open || editedSchedule !== null,
     threadId: draftThreadId,
     idsOn: activeThread && activeThread.id === draftThreadId ? activeThread.connections : undefined,
     hasQuestion: Boolean(threads.find(({ id }) => id === activeThreadId)?.waitingCalls),
@@ -992,7 +995,7 @@ export function App() {
     }
   }, []);
 
-  /** The button in Settings. An account that was topped up and a computer that was switched on count at once. */
+  /** The button "Check again". An account that was topped up and a computer that was switched on count at once. */
   const handleCheckAgain = useCallback(async (): Promise<boolean> => {
     const mayBeBack = providers.filter((one) => hasNoCredit(one) || one.linked?.state === 'away');
     await Promise.allSettled(mayBeBack.map(({ provider }) => api.resetProvider(provider)));
@@ -1100,19 +1103,19 @@ export function App() {
 
   // Folders are added on the Mac, so look again whenever the choices are about to be shown.
   useEffect(() => {
-    if (!canUseLiveSession || !(accessSheetOpen || settingsOpen || aisSheet.open || editedSchedule)) return;
+    if (!canUseLiveSession || !(accessSheetOpen || aisSheet.open || editedSchedule)) return;
     void refreshAccess();
-  }, [canUseLiveSession, accessSheetOpen, settingsOpen, aisSheet.open, editedSchedule, refreshAccess]);
+  }, [canUseLiveSession, accessSheetOpen, aisSheet.open, editedSchedule, refreshAccess]);
 
   // So are other AIs, while this page may stand open beside it.
-  const showsAgents = settingsOpen || modeSheetOpen || teamsSheet.open || aisSheet.open || editedSchedule !== null;
+  const showsAgents = modeSheetOpen || teamsSheet.open || aisSheet.open || editedSchedule !== null;
   useEffect(() => {
     if (canUseLiveSession && showsAgents) void refreshHealth();
   }, [canUseLiveSession, showsAgents, refreshHealth]);
 
   useEffect(() => {
-    if (canUseLiveSession && (settingsOpen || workOpen || aisSheet.open)) void refreshUsage();
-  }, [canUseLiveSession, settingsOpen, workOpen, aisSheet.open, refreshUsage]);
+    if (canUseLiveSession && (workOpen || aisSheet.open)) void refreshUsage();
+  }, [canUseLiveSession, workOpen, aisSheet.open, refreshUsage]);
 
   /** Shows the way of working that a conversation is stored with. */
   const showSetup = useCallback((thread: ThreadRecord) => {
@@ -3209,6 +3212,7 @@ export function App() {
   /** The page of an AI can be opened from these, and whoever leaves it for something else leaves them as well. */
   const closeAroundAis = () => {
     aisSheet.close();
+    librarySheet.close();
     setWorkOpen(false);
     setAccessSheetOpen(false);
     setSettingsOpen(false);
@@ -3876,10 +3880,7 @@ export function App() {
           librarySheet.close();
           navigateToThread(threadId);
         }}
-        onOpenSettings={() => {
-          setSettingsTab('access');
-          setSettingsOpen(true);
-        }}
+        onOpenAis={(id) => (id ? aisSheet.showAi(id) : aisSheet.show())}
         onSaved={() => void schedules.refresh()}
         onClose={() => setEditedSchedule(null)}
         onEdit={setEditedSchedule}
@@ -3914,10 +3915,9 @@ export function App() {
         }
         services={services}
         onChange={changeChoices}
-        onOpenSettings={() => {
+        onOpenAis={() => {
           setAccessSheetOpen(false);
-          setSettingsTab('access');
-          setSettingsOpen(true);
+          aisSheet.show();
         }}
         onRetry={() => void refreshAccess()}
         onClose={() => setAccessSheetOpen(false)}
@@ -3979,27 +3979,12 @@ export function App() {
         open={settingsOpen}
         initialTab={settingsTab}
         activeThreadId={activeThreadId}
-        providers={providers}
-        access={access}
-        accessFailed={accessFailed}
-        usage={usage}
-        onChangeAccessLimit={handleChangeAccessLimit}
-        onReloadAccess={() => void refreshAccess()}
-        onRefreshUsage={handleRefreshUsage}
-        onOpenConnections={
-          services?.overview?.connections.length
-            ? () => {
-                setSettingsOpen(false);
-                librarySheet.show('connections');
-              }
-            : undefined
-        }
-        connections={services?.overview}
         themePref={themePref}
         onChangeTheme={setThemePref}
-        onRefreshHealth={handleCheckAgain}
-        onReconnectProvider={handleReconnectProvider}
-        onSwitchLinked={handleSwitchLinked}
+        onOpenAis={() => {
+          setSettingsOpen(false);
+          aisSheet.show();
+        }}
         onSignOut={handleSignOut}
         onClose={() => setSettingsOpen(false)}
         onToast={(msg) => pushToast(msg)}
@@ -4012,8 +3997,9 @@ export function App() {
         access={access}
         accessFailed={accessFailed}
         services={services}
-        profiles={profiles}
+        profiles={knownProfiles}
         threadId={activeThreadId}
+        change={aisSheet.open ? describeChange(messages, workItems) : ''}
         online={canUseLiveSession && online}
         onCheckAgain={handleCheckAgain}
         onReconnect={handleReconnectProvider}
@@ -4026,6 +4012,7 @@ export function App() {
           closeAroundAis();
           librarySheet.show('connections');
         }}
+        onLowered={() => void schedules.refresh()}
         onOpenWork={() => {
           aisSheet.close();
           setWorkOpen(true);
@@ -4096,7 +4083,7 @@ export function App() {
         online={online}
         providers={providers}
         usage={usage}
-        onRefreshUsage={handleRefreshUsage}
+        onOpenAis={aisSheet.show}
         onOpenThread={(threadId) => {
           setWorkOpen(false);
           navigateToThread(threadId);

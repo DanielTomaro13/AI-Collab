@@ -22,3 +22,275 @@ dialog.ais-sheet[open] {
     width: min(640px, 92vw);
   }
 }
+
+/* On a tablet the text does not run across the whole screen. */
+.ais-sheet .sheet-body > * {
+  width: 100%;
+  max-width: 640px;
+  margin-inline: auto;
+}
+
+/* ---- The mark and the name of an AI, as a button ------------------------- */
+
+/* The finger gets 44px out of the space around the line, which stays as high as it was. */
+.ai-door {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  margin-block: -11px;
+  padding: 0;
+  text-align: left;
+}
+
+.ai-door:is(:hover, :focus-visible) :is(.agent-name-tag, .option-card-title) {
+  text-decoration: underline;
+}
+
+.ai-door .agent-name-tag {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.work-run-steps .ai-door {
+  flex: 1 1 calc(133 * var(--px));
+  gap: 9px;
+  margin-block: 0;
+}
+
+.work-share-list .ai-door {
+  align-self: flex-start;
+}
+
+.connection-row .ai-door {
+  margin-block: 0;
+}
+
+/* ---- Rows that lead somewhere ------------------------------------------- */
+
+.ais-sheet .ai-rows {
+  gap: 0;
+}
+
+.ai-rows > li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ai-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 9px 0;
+  text-align: left;
+}
+
+.ai-row:hover .option-card-title {
+  text-decoration: underline;
+}
+
+.ai-row-text,
+.row-text {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+/* The button beside it goes below before the words get too narrow. */
+.row-text {
+  flex-basis: calc(150 * var(--px));
+}
+
+/* Beside the name while there is room, otherwise below it. */
+.ai-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1px 12px;
+}
+
+.ai-row-go {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  transform: rotate(-90deg);
+}
+
+.ai-state {
+  font-size: calc(13 * var(--px));
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.ai-state.working {
+  color: var(--accent-ink);
+}
+
+.ai-state:is(.auth, .cooldown) {
+  color: var(--warning-ink);
+}
+
+.ai-row-limit {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+
+.ai-row-limit .usage-bar {
+  flex: 1 1 calc(80 * var(--px));
+  width: auto;
+}
+
+.ai-row-limit .usage-meter-value {
+  font-size: calc(12.5 * var(--px));
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+/* The beginning of what the owner wrote. */
+.ai-row-line {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.ai-check {
+  justify-content: flex-end;
+}
+
+.ai-none {
+  margin: 0;
+  font-size: calc(14 * var(--px));
+}
+
+/* How many suggestions wait for a yes or no */
+.ai-waiting {
+  flex-shrink: 0;
+  min-width: calc(22 * var(--px));
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: calc(12.5 * var(--px));
+  font-weight: 700;
+  text-align: center;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* ---- The page of an AI --------------------------------------------------- */
+
+.ai-now .ai-state {
+  font-size: calc(15 * var(--px));
+  color: var(--text-primary);
+}
+
+.ai-now .ai-state:is(.auth, .cooldown) {
+  color: var(--warning-ink);
+}
+
+.ai-works {
+  font-size: calc(14 * var(--px));
+}
+
+.settings-card:has(> .switch-row) > .ai-now {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.settings-card > .switch-row:first-child {
+  border-top: none;
+}
+
+.ai-share,
+.ai-use-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-share {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ai-share h4,
+.ai-use h4,
+.ais-sheet .settings-card p {
+  margin: 0;
+}
+
+.ai-job {
+  min-height: 52px;
+}
+
+.ai-job-title {
+  flex: 1 1 calc(140 * var(--px));
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.settings-card.ai-use {
+  gap: 8px;
+}
+
+.settings-card.ai-use .card-heading {
+  margin-bottom: 0;
+}
+
+/* The rows of a card stand close together, whatever else is in it. */
+.ai-use .switch-row + .switch-row {
+  margin-top: -8px;
+}
+
+.ai-use-row {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ai-use h4:focus {
+  outline: none;
+}
+
+.ai-use-foot {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ai-models {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+  font-size: calc(14 * var(--px));
+}
+
+.ai-models dt {
+  color: var(--text-secondary);
+}
+
+.ai-models dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ai-last-model {
+  overflow-wrap: anywhere;
+}
+
+.add-an-ai .fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.add-an-ai .command-line {
+  margin-top: 6px;
+}

@@ -281,8 +281,7 @@
   white-space: nowrap;
 }
 
-.question-bar-go,
-.connections-line-go {
+.question-bar-go {
   transform: rotate(-90deg);
 }
 
@@ -359,10 +358,6 @@
 .connection-switches h3,
 .connection-switches p {
   margin: 0;
-}
-
-.connections-line {
-  justify-content: space-between;
 }
 
 /* ---- The tab of the library ---------------------------------------------- */

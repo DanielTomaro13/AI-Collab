@@ -124,7 +124,8 @@ export function ProfileSheet({
           <div className="settings-card">
             <h3 className="card-heading">In this conversation</h3>
             <SwitchRow
-              title="Use the notes about me"
+              title="Use what is known about me"
+              hint="Off: the notes about you and everything that is remembered stay out of this conversation."
               checked={activeThreadUseUserProfile}
               onChange={(on) => void onUpdateThreadProfile(activeThreadProfileId, on)}
             />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { ChangeSet } from '../../shared/changes.js';
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
 import type { UsageOverview } from '../../shared/usage.js';
@@ -8,21 +8,18 @@ import type {
   ActiveStep,
   AgentWork,
   WorkShare,
-  WorkloadDays,
   WorkloadOverview,
 } from '../../shared/workload.js';
-import { api } from '../lib/api.js';
 import { filesPerAgent } from '../lib/changes.js';
 import {
   agentKey,
-  agentMeta,
   formatClock,
   listAvailableAgents,
   listReadyProviders,
 } from '../lib/format.js';
 import { useNow, useSheet } from '../lib/hooks.js';
 import { sayMoney, sayWhereTo } from '../lib/linked.js';
-import { highestWarning } from '../lib/usage.js';
+import { useWorkload, type Period } from '../lib/use-workload.js';
 import {
   capital,
   describeDoing,
@@ -42,10 +39,11 @@ import { AgentMark } from './AgentMark.js';
 import { SegmentedChoice } from './Choices.js';
 import { BrokenPanel, ErrorBoundary } from './ErrorBoundary.js';
 import { ChevronIcon, CloseIcon } from './Icons.js';
-import { UsageMeter } from './UsageCard.js';
 import { WorkActions } from './WorkActions.js';
 import { MeasureChoice, WorkAmounts } from './WorkAmounts.js';
 import { WorkDays } from './WorkDays.js';
+import { AiDoor } from './ais/AiDoor.js';
+import { ShareChoice } from './ais/ShareChoice.js';
 
 interface WorkSheetProps {
   open: boolean;
@@ -58,13 +56,12 @@ interface WorkSheetProps {
   online: boolean;
   providers: ProviderHealth[];
   usage: UsageOverview | null;
-  onRefreshUsage: () => Promise<void>;
+  /** Opens the list of all AIs. */
+  onOpenAis: () => void;
   onOpenThread: (threadId: string) => void;
   onClose: () => void;
   onToast: (msg: string) => void;
 }
-
-type Period = 'thread' | '1' | '7' | '30';
 
 /** Who works on what now, who did how much, and who should do more or less. */
 export function WorkSheet({ open, onClose, ...screen }: WorkSheetProps) {
@@ -111,7 +108,7 @@ function WorkScreen({
   usage,
   period: chosen,
   onChangePeriod,
-  onRefreshUsage,
+  onOpenAis,
   onOpenThread,
   onToast,
 }: Omit<WorkSheetProps, 'open' | 'onClose'> & {
@@ -119,7 +116,7 @@ function WorkScreen({
   onChangePeriod: (period: Period) => void;
 }) {
   const period = chosen === 'thread' && !threadId ? '7' : chosen;
-  const { data, fresh, failed, loadedAt, loadedPeriod, reload, patch } = useWorkload(period, threadId, change);
+  const { data, fresh, failed, loadedAt, loadedPeriod, reload, setShare } = useWorkload(period, threadId, change, onToast);
   const available = listAvailableAgents(providers);
   const moneyOf = (id: ProviderId) => sayMoney(id, providers, usage);
 
@@ -140,17 +137,6 @@ function WorkScreen({
       </div>
     );
   }
-
-  const setShare = async (provider: ProviderId, share: WorkShare) => {
-    const before = data.shares;
-    patch({ shares: { ...before, [provider]: share } });
-    try {
-      patch({ shares: { ...before, ...(await api.setWorkShare(provider, share)) } });
-    } catch {
-      patch({ shares: before });
-      onToast('Could not save that. Try again.');
-    }
-  };
 
   return (
     <>
@@ -185,92 +171,11 @@ function WorkScreen({
         agents={available}
         shares={data.shares}
         usage={usage}
-        money={moneyOf}
         onChange={(provider, share) => void setShare(provider, share)}
-        onRefresh={onRefreshUsage}
+        onOpenAis={onOpenAis}
       />
     </>
   );
-}
-
-// ---------------------------------------------------------------------------
-// Data
-// ---------------------------------------------------------------------------
-
-const POLL_ACTIVE_MS = 5000;
-const POLL_QUIET_MS = 30_000;
-
-/** Loads the picture while the screen is open and seen, and again when something happens. */
-function useWorkload(period: Period, threadId: string | null, change: string) {
-  const scope = period === 'thread' ? `thread:${threadId}` : period;
-  const [loaded, setLoaded] = useState<{
-    scope: string;
-    period: Period;
-    at: number;
-    data: WorkloadOverview;
-  }>();
-  const [failed, setFailed] = useState(false);
-  const newest = useRef(0);
-
-  const reload = useCallback(() => {
-    newest.current += 1;
-    const request = newest.current;
-    const days = Number(period) as WorkloadDays;
-    api
-      .getWorkload(period === 'thread' && threadId ? { threadId } : { days })
-      .then((data) => {
-        if (request !== newest.current) return;
-        setLoaded({ scope, period, at: Date.now(), data });
-        setFailed(false);
-      })
-      .catch(() => {
-        if (request === newest.current) setFailed(true);
-      });
-  }, [period, threadId, scope]);
-
-  useEffect(() => {
-    reload();
-    return () => {
-      newest.current += 1;
-    };
-  }, [reload]);
-
-  const seenChange = useRef(change);
-  useEffect(() => {
-    if (seenChange.current === change) return;
-    const timer = window.setTimeout(() => {
-      seenChange.current = change;
-      reload();
-    }, 400);
-    return () => window.clearTimeout(timer);
-  }, [change, reload]);
-
-  const active = (loaded?.data.now.length ?? 0) > 0;
-  useEffect(() => {
-    const refresh = () => {
-      if (document.visibilityState === 'visible') reload();
-    };
-    const timer = window.setInterval(refresh, active ? POLL_ACTIVE_MS : POLL_QUIET_MS);
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('online', refresh);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('online', refresh);
-    };
-  }, [active, reload]);
-
-  return {
-    data: loaded?.data,
-    loadedAt: loaded?.at ?? 0,
-    /** False while the figures on screen still belong to the period that was chosen before. */
-    fresh: loaded?.scope === scope,
-    loadedPeriod: loaded?.period ?? period,
-    failed,
-    reload,
-    patch: (change: Partial<WorkloadOverview>) =>
-      setLoaded((prev) => prev && { ...prev, data: { ...prev.data, ...change } }),
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -394,13 +299,15 @@ function StepNow({
   const working = step.state === 'working' && !step.waitsForYes;
   return (
     <>
-      <AgentMark agentId={step.agentId} size={24} />
-      <span className="work-run-text">
-        <span className="agent-name-tag">{agentName(step.agentId)}</span>
-        <span className="team-agent-row-step">
-          {step.state === 'waiting' ? describeNext(step) : describeDoing(step, run.mode)}
+      <AiDoor agent={step.agentId}>
+        <AgentMark agentId={step.agentId} size={24} />
+        <span className="work-run-text">
+          <span className="agent-name-tag">{agentName(step.agentId)}</span>
+          <span className="team-agent-row-step">
+            {step.state === 'waiting' ? describeNext(step) : describeDoing(step, run.mode)}
+          </span>
         </span>
-      </span>
+      </AiDoor>
       {working && step.startedAt !== null ? (
         <span className="work-run-clock">
           <span className="work-live-dot" aria-hidden="true" />
@@ -527,86 +434,42 @@ function describeWorkOf(work: AgentWork, measure: Measure, changedFiles: number,
 // Who should do more or less
 // ---------------------------------------------------------------------------
 
-const SHARE_OPTIONS: ReadonlyArray<{ value: WorkShare; label: string }> = [
-  { value: 'less', label: 'Less' },
-  { value: 'normal', label: 'Normal' },
-  { value: 'more', label: 'More' },
-];
-
 function ShareTheWork({
   agents,
   shares,
   usage,
-  money,
   onChange,
-  onRefresh,
+  onOpenAis,
 }: {
   agents: ProviderId[];
   shares: WorkloadOverview['shares'];
   usage: UsageOverview | null;
-  money: (id: ProviderId) => string | null;
   onChange: (provider: ProviderId, share: WorkShare) => void;
-  onRefresh: () => Promise<void>;
+  onOpenAis: () => void;
 }) {
-  const [refreshing, setRefreshing] = useState(false);
-  const canRefresh = usage?.providers.some((p) => p.canRefresh && agents.includes(p.provider));
   return (
     <section className="work-part work-shares" aria-labelledby="work-shares">
       <div className="settings-row">
         <h3 id="work-shares" className="work-part-title">
           Who should do more or less
         </h3>
-        {canRefresh && (
-          <button
-            type="button"
-            className="pill-btn"
-            disabled={refreshing}
-            aria-label="Refresh subscription use"
-            onClick={() => {
-              setRefreshing(true);
-              void onRefresh().finally(() => setRefreshing(false));
-            }}
-          >
-            {refreshing ? 'Refreshing…' : 'Refresh'}
-          </button>
-        )}
+        <button type="button" className="pill-btn" onClick={onOpenAis}>
+          Your AIs
+        </button>
       </div>
       <p className="option-card-desc">
         Guides Auto and team plans. Agents you pick yourself always take part.
       </p>
       <ul className="work-share-list">
-        {agents.map((id) => {
-          const { name } = agentMeta(id);
-          const entry = usage?.providers.find((p) => p.provider === id);
-          const nearlyFull = highestWarning(usage, id) !== null;
-          return (
-            <li key={id}>
-              <span className="work-share-head">
-                <AgentMark agentId={id} />
-                <span className="agent-name-tag">{name}</span>
-              </span>
-              {entry?.windows.map((window) => (
-                <UsageMeter key={window.key} name={name} window={window} />
-              ))}
-              {(!entry || entry.windows.length === 0) && (
-                <span className="option-card-desc">
-                  {money(id) ?? entry?.note ?? 'How full its subscription is shows here after its next answer.'}
-                </span>
-              )}
-              {nearlyFull && shares[id] !== 'less' && (
-                <span className="option-card-desc">
-                  A limit is nearly used up. With “Less” it lasts longer.
-                </span>
-              )}
-              <SegmentedChoice
-                label={`How much work ${name} gets`}
-                options={SHARE_OPTIONS}
-                value={shares[id] ?? 'normal'}
-                onChange={(share) => onChange(id, share)}
-              />
-            </li>
-          );
-        })}
+        {agents.map((id) => (
+          <li key={id}>
+            <AiDoor agent={id}>
+              <AgentMark agentId={id} />
+              <span className="agent-name-tag">{agentName(id)}</span>
+            </AiDoor>
+            <ShareChoice agent={id} share={shares[id]} usage={usage} onChange={(share) => onChange(id, share)} />
+          </li>
+        ))}
       </ul>
     </section>
   );

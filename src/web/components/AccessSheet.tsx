@@ -14,12 +14,13 @@ import { useSheet } from '../lib/hooks.js';
 import { sayFilesAsText } from '../lib/linked.js';
 import type { ConnectionsState } from '../lib/use-connections.js';
 import { AgentMark } from './AgentMark.js';
+import { AiDoor } from './ais/AiDoor.js';
 import { SwitchRow } from './Choices.js';
 import { BlockedIcon, CheckIcon, CloseIcon, EditIcon, FolderIcon, GlobeIcon } from './Icons.js';
 
 export const ADD_FOLDER_COMMAND = 'npm run projects -- add <folder>';
 export const NEVER_COMMANDS =
-  'Agents can never run commands. Only the app writes to your folder, and only after your yes.';
+  'Agents never run commands on your Mac. Only the app writes to your folder, and only after your yes.';
 
 interface AccessSheetProps {
   open: boolean;
@@ -40,7 +41,8 @@ interface AccessSheetProps {
   /** What of them is on here. */
   services?: ConnectionsState | null;
   onChange: (patch: Partial<ConversationChoices>) => void;
-  onOpenSettings: () => void;
+  /** Opens "Your AIs", where the owner says what each may use at most. */
+  onOpenAis: () => void;
   onRetry: () => void;
   onClose: () => void;
 }
@@ -59,7 +61,7 @@ export function AccessSheet({
   connections,
   services,
   onChange,
-  onOpenSettings,
+  onOpenAis,
   onRetry,
   onClose,
 }: AccessSheetProps) {
@@ -219,8 +221,10 @@ export function AccessSheet({
             <ul className="access-agent-list">
               {states.map((state) => (
                 <li key={state.agentId}>
-                  <AgentMark agentId={state.agentId} />
-                  <span className="agent-name-tag">{agentName(state.agentId)}</span>
+                  <AiDoor agent={state.agentId}>
+                    <AgentMark agentId={state.agentId} />
+                    <span className="agent-name-tag">{agentName(state.agentId)}</span>
+                  </AiDoor>
                   <span className="access-agent-states">
                     <AccessState label="Web search" block={state.web} />
                     <AccessState label="Files" block={state.files} yes={state.filesAsText ? 'as text' : 'yes'} />
@@ -234,14 +238,14 @@ export function AccessSheet({
               ))}
             </ul>
           )}
-          <button type="button" className="btn-secondary" onClick={onOpenSettings}>
-            Change limits in Settings
+          <button type="button" className="btn-secondary" onClick={onOpenAis}>
+            Change this under Your AIs
           </button>
         </section>
 
         <p className="option-card-desc">
           {NEVER_COMMANDS}
-          {answering && ' The answer being written now keeps what it started with. Lower limits in Settings count at once.'}
+          {answering && ' The answer being written now keeps what it started with. Lower limits under Your AIs count at once.'}
           {answering && services?.overview && services.overview.connections.length > 0 && ' So does switching a connection off.'}
         </p>
       </div>
