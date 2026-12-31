@@ -585,7 +585,7 @@ npm run workspaces
 4. Below the answer, **Made for you** has the finished files, with **Open** and **Save**. **In the workspace** shows each step, and how much was sent to the internet.
 
 - **Let … try it**, below an answer, hands the same files to another agent.
-- **Go back**, below the newest answer, makes the workspace like it was before that answer. **Undo** takes that back, and **Go back and try again** asks the question once more. For older answers it is on the page of the workspace, which has the newest 5 moments for up to 14 days. What was sent out or done on the internet, the files under **Made for you**, and what you applied on your Mac stay as they are.
+- **Go back**, below the newest answer, makes the workspace like it was before that answer. **Undo** takes that back, and **Go back and try again** asks the question once more (not after a Relay). For older answers it is on the page of the workspace, which has the newest 5 moments for up to 14 days. What was sent out or done on the internet, the files under **Made for you**, and what you applied on your Mac stay as they are.
 - **One AI, Auto, or a Relay** can use it. A team, Ask Selected, and Work It Out answer without it, and so do scheduled tasks, a paid API, and the AIs that you [linked](#other-ais).
 - **Each conversation has its own**, and what lies in it stays for the next question. One is awake at a time; a second question waits, or you tap **Answer without it**. One answer can work for up to 60 minutes, and **Go on** continues.
 - **Your AIs → Workspaces** lists all of them. There you look at the files, tap **Start fresh** for an empty one, or delete one. If you delete a conversation, its workspace goes too.
@@ -601,13 +601,13 @@ Your agents can work on a copy of a project there, and run its tests. The folder
 
 - **What stays out:** files that may hold passwords or keys, links, folders that tools fill, and the settings of agent programs. Pictures, fonts, and sounds go in only when you tick them, and changed ones come back only when you save them one by one. At most 20,000 files and 200 MB go in.
 - **You changed something on your Mac?** **Bring them in** takes it along with your next question. A file that both of you changed stays as the agent has it until you take yours.
-- **Take it out** deletes the copy. Changes that are only in the workspace go with it.
+- **Take it out** deletes the copy. Changes that are only in the workspace go with it. The moments you can go back to still hold the copy; **Start fresh** deletes them too.
 
 ### Good to know about workspaces
 
 - **They have the internet there.** Only give them what may leave your Mac, also as a copy of a project. They use your home's address, so what they do there looks like you.
 - **That is why some things stay out:** a connection always, a project until you said yes to a copy of it, and what your AIs know about you until you tap **Let it in**.
-- **Space:** each takes only what is written in it, up to 20 GB with the moments you can go back to, and all together 40 GB. When room runs out, the oldest moments go first. Deleting files inside gives your Mac no space back; **Start fresh** does.
+- **Space:** each takes only what is written in it, up to 20 GB with the moments you can go back to, and all together 40 GB. When room runs out, the oldest moments go first. A workspace with more than 10 GB in it cannot go back. Deleting files inside gives your Mac no space back; **Start fresh** does.
 - **Long work uses more of your plan** than a single answer.
 - The program that makes the workspaces, [microsandbox](https://github.com/superradcompany/microsandbox), is young. Closed off does not mean that nothing can go wrong. [What each wall holds, and what it does not](SECURITY.md#workspaces).
 

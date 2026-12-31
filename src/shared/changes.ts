@@ -73,13 +73,12 @@ export const CHANGE_LIMITS = Object.freeze({
   keepDays: 90,
 });
 
-/** Needs a second look before it is applied. */
 const LOCK_FILES =
   /^(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lock|deno\.lock|cargo\.lock|poetry\.lock|uv\.lock|pdm\.lock|pipfile\.lock|gemfile\.lock|podfile\.lock|composer\.lock|package\.resolved|pubspec\.lock|mix\.lock|flake\.lock|gradle\.lockfile|packages\.lock\.json|go\.sum)$/i;
 /** Written by a tool, and it says from where that loads what a project needs. Such files are long, so they get a group of their own. */
 export const isLockFile = (path: string): boolean => LOCK_FILES.test(path.slice(path.lastIndexOf('/') + 1));
 
-/** `new_address`: a lock file that names a server which was not in it before. */
+/** Needs a second look before it is applied. `new_address`: a lock file that names a server which was not in it before. */
 export type ChangeMark = 'starts_programs' | 'steers_agents' | 'hidden_characters' | 'new_address';
 
 /** Something a reviewer found. It stays with the file when the file changes. */

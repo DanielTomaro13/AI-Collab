@@ -10,7 +10,7 @@ CREATE TABLE machine_projects (
   suggests INTEGER NOT NULL DEFAULT 0 CHECK (suggests IN (0, 1)),
   inside TEXT,                              -- the name of its folder there
   made_at INTEGER,                          -- machines.made_at of the machine that it went into
-  put_json TEXT,                            -- {at, messageId, files, bytes, leftOut}
+  put_json TEXT,                            -- {at, messageId, agent, files, bytes, leftOut}
   pack TEXT,                                -- the file with the texts, in data/bases/<conversation>
   nr INTEGER NOT NULL DEFAULT 0,            -- goes up each time the base changes
   leaves_json TEXT NOT NULL DEFAULT '[]',   -- folders there that the app still has to delete
@@ -46,7 +46,7 @@ CREATE TABLE machine_project_versions (
   fate TEXT NOT NULL CHECK (fate IN ('offered', 'no', 'held')),
   bytes INTEGER NOT NULL,
   at INTEGER,                               -- in the pack
-  seen_at INTEGER NOT NULL,
+  seen_at INTEGER NOT NULL,                 -- the newest is what is there. 0: nobody knows. -1: replaced by another one, and only going back brings it again
   PRIMARY KEY (thread_id, path, digest)
 );
 

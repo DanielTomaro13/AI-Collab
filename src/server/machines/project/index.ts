@@ -26,9 +26,9 @@ import { bringingIn, broughtInWords, cannotGoIn, missing, mostGoneWords, noProje
 
 type Begin = Parameters<Project['begin']>[0];
 
-/** What is there again when the project goes in anew. */
 /** Names of files that the Finder hides, in the question before the yes. */
 const DOTTED_SHOWN = 30;
+/** What is there again when the project goes in anew. */
 const NOT_IN = { inside: null, put: null, wish: null, part: null, unseen: [], look: null } satisfies Partial<ProjectRow>;
 
 export const createProject: CreateProject = (deps) => {
