@@ -307,7 +307,7 @@ export interface MachineAnswer {
   moreMade?: number;
   /** What left the workspace while the answer was written, counted outside. Null: not counted. */
   sentBytes: number | null;
-  /** The workspace ended before the answer did. After `time` the next message goes on: `GO_ON`. */
+  /** The workspace ended before the answer did. After `time` a tap goes on: `goOnText`. */
   endedBy?: MachineEnd;
 }
 
@@ -407,7 +407,7 @@ export const LINE_END_WORDS: Record<LineEnd, string> = {
  */
 export type MachineEnd = 'stopped' | 'taken' | 'time' | 'mac_full' | 'all_full' | 'away' | 'closed' | 'app';
 
-/** What a tap on "Go on" sends. */
+/** What a tap on "Go on" sends, to the AI that began. */
 export const GO_ON = 'Go on';
 
 const FILES_STAY = 'The files are still there.';

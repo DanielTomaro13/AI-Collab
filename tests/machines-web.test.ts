@@ -253,7 +253,8 @@ describe('below an answer', () => {
     await show(createElement(WorkspaceDone, { message }), { answers: answered({ endedBy: 'time' }), tryAfter: 'm', onSay });
     expect(place.textContent).toContain(MACHINE_END_WORDS.time);
     await tap('Go on');
-    expect(onSay).toHaveBeenCalledWith('Go on');
+    // Auto would choose anew, and another AI would get what this one has begun.
+    expect(onSay).toHaveBeenCalledWith('@claude Go on');
     await show(createElement(WorkspaceDone, { message }), { answers: answered({ endedBy: 'time' }), tryAfter: 'another', onSay });
     expect(button('Go on')).toBeUndefined();
   });
@@ -291,6 +292,11 @@ describe('below an answer', () => {
     expect(await buttonsFor('closed')).toEqual(['Check again']);
     expect(place.querySelector('code')).toBeNull();
     expect(await buttonsFor('app')).toEqual(['Go on']);
+    const onSay = vi.fn();
+    const ended = fakeMessage({ id: 'm', agentId: 'grok', status: 'error', errorCode: 'MACHINE_ENDED', errorDetail: MACHINE_END_WORDS.time });
+    await show(createElement(WorkspaceEnded, { message: ended }), { answers: answered(), onSay });
+    await tap('Go on');
+    expect(onSay).toHaveBeenCalledWith('@grok Go on');
     // The Mac says why, whatever the words are.
     expect(await buttonsFor('closed', 'Something that nobody has heard before.', { endedBy: 'closed' })).toEqual(['Check again']);
     // After an update of the app only "Start fresh" helps, and that is on the page of the workspace.

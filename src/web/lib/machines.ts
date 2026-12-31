@@ -1,7 +1,7 @@
 import type { RunAccessSnapshot } from '../../shared/access.js';
 import { showHidden } from '../../shared/hidden-signs.js';
 import {
-  isClosedOff, MACHINE_END_WORDS, MACHINE_STATE_WORDS, MACHINES_COMMAND, whyClosed,
+  GO_ON, isClosedOff, MACHINE_END_WORDS, MACHINE_STATE_WORDS, MACHINES_COMMAND, whyClosed,
   type MachineEnd, type MachineNews, type MachineSetup, type MachinesOverview, type MachineStep, type MachineTool, type MachineView, type MadeFile, type WallCheck,
 } from '../../shared/machines.js';
 import { inOrder, isBuiltIn, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../../shared/types.js';
@@ -208,6 +208,9 @@ export function whoCouldTry(
   if (!overview?.setup?.isOn) return null;
   return inOrder(ready).find((id) => id !== agentId && workspaceBlock(id, overview, providers) === null) ?? null;
 }
+
+/** To the one who began it. Auto would choose anew, and could give half of the work to another AI. */
+export const goOnText = (who: ProviderId | null | undefined): string => (who ? `@${who} ${GO_ON}` : GO_ON);
 
 export const tryItText = (who: ProviderId, made: ProviderId): string =>
   `@${who} Try out what ${agentName(made)} made in the workspace. Run it, look for mistakes, say what you found.`;

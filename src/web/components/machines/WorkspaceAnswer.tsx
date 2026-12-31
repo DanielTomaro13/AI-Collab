@@ -4,7 +4,7 @@ import type { MessageRecord } from '../../../shared/types.js';
 import { agentName } from '../../../shared/wording.js';
 import { machinesApi } from '../../lib/api-machines.js';
 import {
-  describeSteps, describeWait, endOf, fileNameOf, formatMinutes, formatSize, isWorthTrying, plainLine, stepEnd, stepTitle, tryItText, waysToOpen,
+  describeSteps, describeWait, endOf, fileNameOf, formatMinutes, formatSize, goOnText, isWorthTrying, plainLine, stepEnd, stepTitle, tryItText, waysToOpen,
   whoCouldTry, whyStaysClosed,
 } from '../../lib/machines.js';
 import { openMade } from '../../lib/open-made.js';
@@ -171,7 +171,7 @@ export function WorkspaceDone({ message }: { message: MessageRecord }) {
             <WithCode text={MACHINE_END_WORDS[endedBy]} />
           </span>
           {isNewest && GOES_ON.includes(endedBy) && (
-            <button type="button" className="btn-secondary" disabled={!here.online} onClick={() => here.onSay(GO_ON)}>
+            <button type="button" className="btn-secondary" disabled={!here.online} onClick={() => here.onSay(goOnText(message.agentId))}>
               {GO_ON}
             </button>
           )}
@@ -279,7 +279,7 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
       </button>
     );
   const goOn = (
-    <button type="button" className="btn-primary" disabled={off} onClick={() => here.onSay(GO_ON)}>
+    <button type="button" className="btn-primary" disabled={off} onClick={() => here.onSay(goOnText(message.agentId))}>
       {GO_ON}
     </button>
   );
