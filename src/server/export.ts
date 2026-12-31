@@ -55,6 +55,15 @@ export function formatConversation(content: ConversationContent, timeZone?: stri
   const messages = withPeerNames(content.messages, rounds);
   const blocks = [`# ${oneLine(thread.title)}`, `*Saved from AI-Collab on ${clock.day(Date.now())}*`];
   if (thread.briefMd.trim()) blocks.push('## Room Brief', nest(thread.briefMd, 2));
+  /** The project in the workspace, as it was said last. It is said again only when it is another one. */
+  let said = '';
+  const projectLine = (answer: MachineAnswer | null | undefined): string[] => {
+    if (!answer) return [];
+    const line = describeProject(answer);
+    const isNew = line !== said;
+    said = line;
+    return isNew && line ? [line] : [];
+  };
 
   groupThreadTurns(runs, rounds, messages).forEach((turn, i) => {
     const { run, promptMessage: question } = turn;
@@ -89,7 +98,8 @@ export function formatConversation(content: ConversationContent, timeZone?: stri
       answers.forEach((m, step) => {
         const label = run?.mode === 'relay' ? `Step ${step + 1}` : 'Answer';
         const role = m.stepRoleLabel ? `: ${m.stepRoleLabel}` : '';
-        blocks.push(...part(3, `${label}${role}`, m), ...formatSources(m.citations), ...formatWorkspace(workspaceOf?.(m.id)));
+        const inWorkspace = workspaceOf?.(m.id);
+        blocks.push(...part(3, `${label}${role}`, m), ...formatSources(m.citations), ...projectLine(inWorkspace), ...formatWorkspace(inWorkspace));
       });
     }
   });
@@ -275,6 +285,13 @@ const STEP_ENDS: Record<StepState, string> = {
   running: 'still running', done: 'done', failed: 'did not work', stopped: 'stopped', unknown: 'its end was not seen',
 };
 const COMMAND_CHARS = 300;
+
+/** Without the names of files and without where the folder is on the Mac. */
+function describeProject({ project }: MachineAnswer): string {
+  if (!project) return '';
+  const { name, files } = project;
+  return `Project in the workspace: a copy of ${oneLine(name)}, ${files.toLocaleString('en-US')} ${files === 1 ? 'file' : 'files'}.`;
+}
 
 /** What was finished for the owner, and every step on the way there. The app forgets the steps after 90 days. */
 function formatWorkspace(answer: MachineAnswer | null | undefined): string[] {
