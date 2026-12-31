@@ -63,7 +63,7 @@ interface ThreadDrawerProps {
   onDeleteThread: (thread: ThreadSummary) => void;
   /** Opens what was found, at the message if there is one. */
   onOpenFound: (threadId: string, hit: SearchHit | null, terms: string[]) => void;
-  onOpenProfiles: () => void;
+  onOpenAis: () => void;
   /** Absent while there is nothing in the library. */
   onOpenLibrary?: () => void;
 }
@@ -84,7 +84,7 @@ export function ThreadDrawer({
   onArchiveThread,
   onDeleteThread,
   onOpenFound,
-  onOpenProfiles,
+  onOpenAis,
   onOpenLibrary,
 }: ThreadDrawerProps) {
   const [filter, setFilter] = useState<'all' | 'active' | 'archived'>('all');
@@ -452,11 +452,11 @@ export function ThreadDrawer({
             type="button"
             className="btn-secondary"
             onClick={() => {
-              onOpenProfiles();
+              onOpenAis();
               onClose();
             }}
           >
-            About you and your projects
+            Your AIs
           </button>
 
           {showA2hs && (

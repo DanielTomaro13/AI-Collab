@@ -3344,7 +3344,7 @@ export function App() {
         onArchiveThread={(t) => void handleArchiveThread(t)}
         onDeleteThread={handleDeleteThreadWithUndo}
         onOpenFound={openFound}
-        onOpenProfiles={() => setProfileSheetOpen(true)}
+        onOpenAis={() => aisSheet.show()}
         onOpenLibrary={library.entries.length > 0 ? () => librarySheet.show() : undefined}
       />
 

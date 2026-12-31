@@ -46,7 +46,7 @@ function titleOf(page: AisPage): string {
 }
 
 /** The one place for each AI: whether it can answer, how full it is, what it did, may use and remembers. */
-export function AisSheet({ sheet, providers, threadId, onOpenThread }: AisSheetProps) {
+export function AisSheet({ sheet, providers, threadId, onOpenAboutYou, onOpenThread }: AisSheetProps) {
   const { open, page, close } = sheet;
   const dialogRef = useSheet(open);
   const titleRef = useRef<HTMLHeadingElement | null>(null);
@@ -102,7 +102,7 @@ export function AisSheet({ sheet, providers, threadId, onOpenThread }: AisSheetP
       )}
       {/* It stays where it is while one of its pages is open, so that going back leads to the same place. */}
       <div className="sheet-body" hidden={!isList}>
-        <AiList providers={providers} onShowAi={sheet.showAi} onShowMemory={sheet.showMemory} />
+        <AiList providers={providers} onShowAi={sheet.showAi} onShowMemory={sheet.showMemory} onOpenAboutYou={onOpenAboutYou} />
       </div>
     </dialog>
   );

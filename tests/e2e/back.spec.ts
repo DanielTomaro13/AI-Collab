@@ -31,12 +31,18 @@ async function openTwo(page: Page): Promise<{ first: string; second: string }> {
   return { first, second };
 }
 
+async function openAis(page: Page): Promise<void> {
+  await openList(page);
+  await list(page).getByRole('button', { name: 'Your AIs' }).click();
+}
+
 const panels: Array<[string, (page: Page) => Promise<void>]> = [
   ['Settings', (page) => button(page, 'Open Settings').click()],
   ['the Room Brief', (page) => button(page, 'Open Room Brief').click()],
   ['Who does what', (page) => page.getByRole('button', { name: /^Who does what/ }).click()],
   ['who answers', (page) => page.locator('button.mode-pill-btn').click()],
   ['what the agents may use', (page) => page.locator('button.access-chip').click()],
+  ['Your AIs', openAis],
 ];
 
 for (const [name, open] of panels) {
@@ -93,6 +99,28 @@ test('a panel that opens another one is one step, and forward does not get stuck
   await expect(panel(page)).toHaveCount(0);
   expect(page.url()).toBe(second);
   await button(page, 'Open Settings').click();
+  await page.goBack();
+  await expect(panel(page)).toHaveCount(0);
+  expect(page.url()).toBe(second);
+});
+
+test('each page of "Your AIs" is one step, and what opens on top of it is another', async ({ page }) => {
+  const { second } = await openTwo(page);
+  const title = panel(page).getByRole('heading', { level: 2 });
+  await openAis(page);
+  await panel(page).getByRole('button', { name: 'Claude' }).click();
+  await expect(title).toHaveText('Claude');
+  await page.goBack();
+  await expect(title).toHaveText('Your AIs');
+  await panel(page).getByRole('button', { name: 'Remembered' }).click();
+  await expect(title).toHaveText('Remembered');
+  await panel(page).getByRole('button', { name: 'Back' }).click();
+  await expect(title).toHaveText('Your AIs');
+  await panel(page).getByRole('button', { name: /^About you/ }).click();
+  await expect(panel(page)).toHaveCount(2);
+  await page.goBack();
+  await expect(panel(page)).toHaveCount(1);
+  await expect(title).toHaveText('Your AIs');
   await page.goBack();
   await expect(panel(page)).toHaveCount(0);
   expect(page.url()).toBe(second);
