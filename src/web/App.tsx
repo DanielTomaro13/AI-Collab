@@ -3970,7 +3970,7 @@ export function App() {
               }
               onDraftChange={handleDraftChange}
               onOpenModeSheet={() => setModeSheetOpen(true)}
-              workspace={hasWorkspace ? (goesInWorkspace ? 'goes_in' : 'not_asked') : 'off'}
+              workspace={choicesLoading && !readOnly ? 'loading' : hasWorkspace ? (goesInWorkspace ? 'goes_in' : 'not_asked') : 'off'}
               onSend={handleSend}
               onTakeBack={takeFileBack}
               onSteer={handleSteer}

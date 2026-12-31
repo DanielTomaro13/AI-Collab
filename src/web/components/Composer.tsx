@@ -54,9 +54,9 @@ interface PendingGiven {
 
 /**
  * Where a file goes that is added now. `goes_in`: into the workspace. `not_asked`: a workspace is on, but the next question does
- * not use it.
+ * not use it. `loading`: the conversation is not here yet, so nobody knows. A file waits until then.
  */
-export type BoxWorkspace = 'off' | 'not_asked' | 'goes_in';
+export type BoxWorkspace = 'off' | 'not_asked' | 'goes_in' | 'loading';
 
 /** A message that goes into the box again, in place of what is there. */
 export interface PutBack {
@@ -320,10 +320,14 @@ export function Composer({
     return () => window.removeEventListener('resize', fit);
   }, [currentValue, question]);
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? [], withPlainName);
-    e.target.value = '';
+  /** Chosen before anybody knew where they go. */
+  const [early, setEarly] = useState<{ place: string; files: File[] } | null>(null);
+  const addFiles = async (files: File[]) => {
     if (files.length === 0) return;
+    if (workspace === 'loading') {
+      setEarly((before) => ({ place, files: [...(before?.place === place ? before.files : []), ...files] }));
+      return;
+    }
     if (goesIn) {
       const fitting = files.filter((file) => {
         if (file.size === 0) onToast(`"${file.name}" is empty.`);
@@ -364,6 +368,12 @@ export function Composer({
       }
     }
   };
+
+  useEffect(() => {
+    if (!early || workspace === 'loading') return;
+    setEarly(null);
+    if (early.place === place) void addFiles(early.files);
+  }, [early, workspace, place]);
 
   const canSend =
     Boolean(draft.trim()) &&
@@ -700,12 +710,16 @@ export function Composer({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept={goesIn ? undefined : `image/*,application/pdf,.pdf,text/*,application/json,${TEXT_FILE_ACCEPT}`}
+                  accept={goesIn || workspace === 'loading' ? undefined : `image/*,application/pdf,.pdf,text/*,application/json,${TEXT_FILE_ACCEPT}`}
                   multiple
                   className="hidden-file-input"
                   aria-hidden="true"
                   tabIndex={-1}
-                  onChange={handleFileChange}
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? [], withPlainName);
+                    e.target.value = '';
+                    void addFiles(files);
+                  }}
                 />
                 <button
                   type="button"

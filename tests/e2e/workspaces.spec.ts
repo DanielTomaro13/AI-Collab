@@ -160,6 +160,27 @@ test('a way of working that never uses it says so', async ({ page }) => {
   await expect(access.getByText('To use the workspace, ask one AI or a Relay.')).toHaveCount(0);
 });
 
+test('a file that is chosen before the conversation has arrived goes where it belongs', async ({ page }) => {
+  const conversation = askedInWorkspace();
+  const machines = new FakeMachines(conversation).switchOn({}, {});
+  await machines.serve(page);
+  await page.addInitScript(() => {
+    const send = window.fetch;
+    const arrived = new Promise<void>((resolve) => ((window as unknown as { arrives: () => void }).arrives = resolve));
+    window.fetch = async (at, init) => {
+      if (/\/api\/threads(?:\/fake-thread)?(?:\?|$)/.test(String(at))) await arrived;
+      return send(at, init);
+    };
+  });
+  const opened = openFake(page, conversation);
+  await page.locator('input.hidden-file-input').setInputFiles([{ name: 'prices.xlsx', mimeType: '', buffer: Buffer.from('PK') }]);
+  await expect(chip(page)).toHaveText('Loading…');
+  await expect(page.locator('.attachment-chip')).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { arrives: () => void }).arrives());
+  await opened;
+  await expect(page.locator('.attachment-chip')).toContainText('prices.xlsx');
+});
+
 test('while it works: who, since when, what, and the steps before', async ({ page }) => {
   const conversation = workingInWorkspace();
   const machines = someMachines(conversation);
