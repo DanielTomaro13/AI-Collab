@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { Refused } from '../src/server/machines/line.js';
 import { insideName, isLeaf } from '../src/server/machines/project/inside.js';
 import { isMediaName } from '../src/server/machines/project/look-at-mac.js';
 import { CHANGE_LIMITS } from '../src/shared/changes.js';
@@ -192,6 +193,16 @@ describe('a copy that is not whole', () => {
     expect((await refused(t)).why).toBe('closed');
     t.lies = {};
     expect(fs.readdirSync(t.work()).filter((name) => name.endsWith('.part'))).toHaveLength(1);
+    await t.begin();
+    expect(fs.readdirSync(t.work()).sort()).toEqual(['from-you', 'results', 'shop']);
+  });
+
+  it('is deleted before the next answer when no command could be started meanwhile', async () => {
+    const t = shopGround(SHOP);
+    t.lies.run = () => async () => Promise.reject(new Refused('full'));
+    expect(await refused(t)).toEqual({ why: 'project', message: NOT_IN });
+    expect(t.rows.get(t.threadId)?.leaves).toHaveLength(1);
+    t.lies = {};
     await t.begin();
     expect(fs.readdirSync(t.work()).sort()).toEqual(['from-you', 'results', 'shop']);
   });
