@@ -81,7 +81,11 @@ describe.runIf(DIR)('a real workspace on this computer', { timeout: 10 * MINUTE 
     for (const end = Date.now() + MINUTE / 2; Object.keys(numbers).length < names.length; await sleep(200)) {
       if (Date.now() > end) throw new Error(`Only these have started: ${Object.keys(numbers).join(' ')}`);
       const { entries } = await line.list(`/work/${job}`).catch(() => ({ entries: [] }));
-      for (const name of names) if (entries.some((entry) => entry.name === `${name}.pid`)) numbers[name] ??= Number((await line.read(`/work/${job}/${name}.pid`)).text);
+      for (const { name } of entries) {
+        // The file is there a moment before the number is in it.
+        const pid = name.endsWith('.pid') ? Number((await line.read(`/work/${job}/${name}`)).text) : 0;
+        if (pid > 0) numbers[name.slice(0, -4)] = pid;
+      }
     }
     expect((await goingOn(numbers)).sort()).toEqual(names.sort());
     return numbers;
