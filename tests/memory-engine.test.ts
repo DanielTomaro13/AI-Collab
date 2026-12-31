@@ -264,3 +264,26 @@ describe('what an AI pointed at', () => {
     expect(suggest).not.toHaveBeenCalled();
   });
 });
+
+describe('the stand-in for an AI', () => {
+  it('points at the sentence with "remember" in it, so that the whole way can be tried without an AI', async () => {
+    const { t, store, ask, found } = await boot();
+    (t.server.adapters.getAdapter('claude') as MockProviderAdapter).setFaultOptions({ customResponse: undefined });
+    const words = 'Please remember that I use euros.';
+    const answers: string[] = [];
+    const write = async (content: string) => {
+      const run = await ask({ content });
+      const [message] = t.messages(run.id, 'reply');
+      expect(message).toMatchObject({ status: 'completed' });
+      expect(message!.content).not.toContain('ai-collab-remember');
+      answers.push(message!.content);
+    };
+    await write(`Hello! ${words} What does the ferry cost?`);
+    expect(found.map((one) => one.words)).toEqual([words]);
+    await write('What does the ferry cost?');
+    store.setSuggests(false);
+    await write(`Hello! ${words} What does the ferry cost?`);
+    expect(found).toHaveLength(1);
+    expect(answers.every((text) => text.length > 20)).toBe(true);
+  });
+});
