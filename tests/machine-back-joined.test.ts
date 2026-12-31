@@ -495,6 +495,28 @@ describe('after an older backup', { timeout: 120_000 }, () => {
     expect(app.onMac()).toEqual(ON_MAC);
   });
 
+  it('what the owner sent goes in once more when it is not in there any more', async () => {
+    const app = await ShopApp.start({ 'a.js': 'one\n' });
+    const copy = path.join(app.root, 'copy.db');
+    const talk = (): Talk => new Talk(app.t, app.threadId);
+    const stays = await app.t.give(app.threadId, 'menu.txt', 'tea');
+    await talk().ask(run('ls'), 'claude', { givenFiles: [stays] });
+    const goes = await app.t.give(app.threadId, 'list.txt', 'apples');
+    const sent = await talk().ask(run('ls'), 'claude', { givenFiles: [goes] });
+    const files = (): string[] => app.t.server.repo.db.all<{ name: string }>('SELECT name FROM machine_files ORDER BY name').map(({ name }) => name);
+    const both = files();
+    expect(both).toHaveLength(2);
+    await backUp(app.root, copy);
+    expect((await talk().back({ to: sent })).status).toBe(200);
+    await app.t.close();
+    await restore(app.root, copy);
+    await app.boot();
+    expect(files()).toEqual(both.filter((name) => name.includes('menu')));
+    app.t.server.repo.db.run('UPDATE machine_setup SET is_on = 1');
+    await app.restart();
+    expect((await app.ask(run('cat from-you/list.txt from-you/menu.txt'))).content).toMatch(/apples.*tea/s);
+  });
+
   for (const isOn of [true, false]) {
     it(`a workspace that got another name since keeps its work, with workspaces switched ${isOn ? 'on' : 'off'}`, async () => {
       const { app, two } = await shop();

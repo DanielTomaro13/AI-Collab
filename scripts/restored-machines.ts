@@ -8,6 +8,8 @@ export interface MachinesNow {
   machines: number;
   /** What the program that runs them calls each. Going back gives it another name. */
   refs: { id: string; ref: string }[];
+  /** What the owner sent and is in there. After going back it can be less than an older backup says. */
+  sent: { id: string; sourceId: string }[];
 }
 
 const hasTable = (db: DbClient, name: string): boolean => Boolean(db.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", name));
@@ -18,7 +20,8 @@ export function readMachines(db: DbClient): MachinesNow | null {
   const row = hasTable(db, 'machine_setup') ? db.get<{ agents: string }>('SELECT agents_json AS agents FROM machine_setup') : undefined;
   if (!row) return null;
   const refs = db.all<{ id: string; ref: string }>('SELECT id, ref FROM machines WHERE ref IS NOT NULL');
-  return { agents: JSON.parse(row.agents) as ProviderId[], machines: refs.length, refs };
+  const sent = db.all<{ id: string; sourceId: string }>('SELECT machine_id AS id, source_id AS sourceId FROM machine_files');
+  return { agents: JSON.parse(row.agents) as ProviderId[], machines: refs.length, refs, sent };
 }
 
 /**
@@ -33,7 +36,12 @@ export function keepMachinesOff(backup: DbClient, now: MachinesNow | null): stri
   backup.transaction(() => {
     backup.run('UPDATE machine_setup SET is_on = 0, agents_json = ?', JSON.stringify(agents));
     // By its older name nobody would find it, and it would be deleted as one that belongs to nobody.
-    for (const { id, ref } of now?.refs ?? []) backup.run('UPDATE machines SET ref = ? WHERE id = ? AND ref IS NOT NULL', ref, id);
+    for (const { id, ref } of now?.refs ?? []) {
+      backup.run('UPDATE machines SET ref = ? WHERE id = ? AND ref IS NOT NULL', ref, id);
+      // What is not in there any more goes in once more with the next question.
+      const sent = now!.sent.filter((one) => one.id === id).map(({ sourceId }) => sourceId);
+      backup.run('DELETE FROM machine_files WHERE machine_id = ? AND source_id NOT IN (SELECT value FROM json_each(?))', id, JSON.stringify(sent));
+    }
   });
   return [`Workspaces are switched off. Look at them on your Mac: ${MACHINES_COMMAND}\n`];
 }
