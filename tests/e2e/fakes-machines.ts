@@ -156,7 +156,11 @@ export class FakeMachines {
     const request = route.request();
     const { pathname, searchParams } = new URL(request.url());
     const what = `${request.method()} ${pathname}`;
-    const isFile = request.headers()['content-type'] === 'application/octet-stream';
+    const type = request.headers()['content-type'];
+    const isFile = type === 'application/octet-stream';
+    if (!isFile && type !== 'application/json' && !['GET', 'DELETE'].includes(request.method())) {
+      return route.fulfill({ status: 415, json: { error: { code: 'CSRF_REJECTED', message: 'Cross-site or malformed mutating request rejected.', retryable: false } } });
+    }
     const body: unknown = isFile ? { name: decodeURIComponent(request.headers()['x-file-name'] ?? ''), bytes: request.postDataBuffer()?.length ?? 0 } : request.postDataJSON();
     if (request.method() !== 'GET') this.sent.push({ what, body });
     try {

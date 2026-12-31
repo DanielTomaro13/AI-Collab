@@ -1,0 +1,353 @@
+/* A computer of their own: the switch, the lines while they work, what was made, and the pages about workspaces. */
+
+/* Text that comes out of a workspace. It is only ever text, and it scrolls for itself. */
+.machine-text {
+  max-height: calc(260 * var(--px));
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: calc(12 * var(--px));
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.machine-text.machine-out {
+  color: var(--text-secondary);
+}
+
+.machine-text.machine-last {
+  max-height: calc(140 * var(--px));
+}
+
+/* A whole file: its lines stay lines, and the sheet scrolls. */
+.machine-text.machine-file {
+  max-height: none;
+  overflow-wrap: anywhere;
+}
+
+/* ---- In the conversation -------------------------------------------------- */
+
+.machine-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.machine-lines > .used-details {
+  align-self: stretch;
+}
+
+.machine-why {
+  font-size: calc(14 * var(--px));
+  overflow-wrap: anywhere;
+}
+
+.machine-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.machine-over {
+  margin-top: 10px;
+  font-size: calc(13.5 * var(--px));
+}
+
+.machine-over > span {
+  flex: 1 1 calc(180 * var(--px));
+  min-width: 0;
+}
+
+.machine-done + .machine-buttons {
+  margin: 4px 0 6px;
+}
+
+.made-for-you {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+}
+
+.made-for-you h4 {
+  margin: 0;
+  font-size: calc(13 * var(--px));
+  font-weight: 700;
+}
+
+.made-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+/* Room for both buttons beside the name on a phone. */
+.made-file > .row-text {
+  flex-basis: calc(108 * var(--px));
+}
+
+.made-file > svg {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+/* ---- Steps ---------------------------------------------------------------- */
+
+.machine-steps {
+  gap: 0;
+}
+
+.used-details .machine-steps {
+  padding: 0;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.used-details > .option-card-desc {
+  margin: 0;
+}
+
+.machine-steps > li + li {
+  margin-top: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.machine-step > summary {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 44px;
+  padding: 6px 0;
+  cursor: pointer;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.machine-step > summary::-webkit-details-marker {
+  display: none;
+}
+
+.machine-step > summary:hover .machine-step-title {
+  text-decoration: underline;
+}
+
+.machine-step-title {
+  font-size: calc(13.5 * var(--px));
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.machine-step.failed > summary .option-card-desc {
+  color: var(--warning-ink);
+}
+
+.machine-step[open] {
+  padding-bottom: 10px;
+}
+
+.machine-step .machine-text + :is(.machine-text, .option-card-desc) {
+  display: block;
+  margin-top: 6px;
+}
+
+/* ---- What agents can use here --------------------------------------------- */
+
+.machine-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.machine-not-here {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  line-height: normal;
+}
+
+.machine-not-here > svg {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.machine-facts {
+  gap: 4px;
+  padding: 0 12px;
+}
+
+.machine-facts > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+/* ---- The pages about workspaces ------------------------------------------- */
+
+.machine-now .ai-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: calc(15 * var(--px));
+  color: var(--text-primary);
+}
+
+.machine-now .ai-state.working {
+  color: var(--accent-ink);
+}
+
+.machine-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1s infinite;
+}
+
+.machine-dot.still {
+  background: var(--text-secondary);
+  animation: none;
+}
+
+.machine-path {
+  overflow-wrap: anywhere;
+}
+
+/* As close as in the rows around it, which are buttons. */
+.machine-fold > summary {
+  line-height: normal;
+  cursor: pointer;
+  list-style: none;
+}
+
+.machine-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.machine-fold > summary .chevron {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  transition: transform 0.15s ease;
+}
+
+.machine-fold[open] > summary .chevron {
+  transform: rotate(180deg);
+}
+
+.machine-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 0 12px;
+  font-size: calc(13.5 * var(--px));
+}
+
+.machine-wall {
+  gap: 6px;
+}
+
+.machine-wall > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.machine-wall > li > :first-child {
+  flex-shrink: 0;
+  width: 16px;
+  margin-top: 2px;
+  color: var(--success-ink);
+}
+
+.machine-wall > li.open {
+  font-weight: 600;
+}
+
+.machine-wall > li.open > :first-child {
+  color: var(--warning-ink);
+}
+
+.machine-ends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.machine-ends > .btn-danger {
+  margin-left: auto;
+}
+
+.ais-sheet .sheet-body > .machine-alone {
+  width: auto;
+  align-self: center;
+}
+
+.give-them-one .fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.give-them-one .option-card-desc {
+  margin: 0;
+}
+
+/* ---- The message box ------------------------------------------------------ */
+
+/* Room for `workspace`, which has no place to break. */
+.access-chip.with-workspace {
+  min-width: calc(5.8em + 16px);
+}
+
+@container (max-width: 14.5rem) {
+  .access-chip.with-workspace {
+    font-size: min(calc(13 * var(--px)), 8.8cqi);
+  }
+}
+
+/* Ten of them still leave room for the text and the keyboard below. */
+.composer-attachments.scrolls {
+  max-height: calc(168 * var(--px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.attachment-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.attachment-size {
+  font-size: calc(11.5 * var(--px));
+  color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .machine-dot {
+    animation: none;
+  }
+}

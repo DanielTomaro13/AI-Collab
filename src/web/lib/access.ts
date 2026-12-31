@@ -65,12 +65,15 @@ export function findProject(
 export const mayChange = (choices: ConversationChoices, project: ProjectSummary | null): boolean =>
   choices.changeFiles && project !== null && project.changes;
 
-/** The state of a conversation in a few words, such as `Web`, `Reads: shop`, `Changes: shop` or `Web + Notion`. */
+/** The state of a conversation in a few words, such as `Web`, `Reads: shop`, `Changes: shop`, `Web + Notion` or `Workspace`. */
 export function describeChoices(
   choices: ConversationChoices,
   project: ProjectSummary | null,
   services: readonly string[] = [],
+  hasWorkspace = false,
 ): string {
+  // Never together with a folder or a connection.
+  if (hasWorkspace) return choices.webAccess ? 'Web + workspace' : 'Workspace';
   const connections = services.length > 1 ? `${services.length} connections` : services[0];
   if (!connections) return describeOwn(choices, project);
   const isAlone = !choices.webAccess && !project;
@@ -149,11 +152,13 @@ export function readRunAccess(run: RunRecord): string | null {
   if (!snapshot || typeof snapshot !== 'object') return null;
   const name = typeof snapshot.projectName === 'string' ? snapshot.projectName : null;
   const services = (snapshot.connections ?? []).map((one) => one.name);
-  if (!snapshot.web && !name && services.length === 0) return null;
+  const hasWorkspace = Boolean(snapshot.machine);
+  if (!snapshot.web && !name && services.length === 0 && !hasWorkspace) return null;
   return describeChoices(
     { ...NEW_CONVERSATION, webAccess: Boolean(snapshot.web), changeFiles: snapshot.changes === true },
     name ? { id: '', name, available: true, changes: true } : null,
     services,
+    hasWorkspace,
   );
 }
 
@@ -171,7 +176,7 @@ export function describeAccessLeft(
 ): string | null {
   const had = readRunAccess(run);
   if (!had || !overview) return had;
-  const { web, projectId, changes } = run.configSnapshot.access as Partial<RunAccessSnapshot>;
+  const { web, projectId, changes, machine } = run.configSnapshot.access as Partial<RunAccessSnapshot>;
   const choices: ConversationChoices = {
     ...NEW_CONVERSATION,
     webAccess: Boolean(web),
@@ -185,8 +190,8 @@ export function describeAccessLeft(
     workspaceId: states.some((state) => state.files === null) ? choices.workspaceId : null,
     changeFiles: states.some((state) => state.changes === null),
   };
-  if (!left.webAccess && !left.workspaceId) return null;
-  return describeChoices(left, findProject(overview, left.workspaceId));
+  if (!left.webAccess && !left.workspaceId && !machine) return null;
+  return describeChoices(left, findProject(overview, left.workspaceId), [], Boolean(machine));
 }
 
 export interface SafeLink {

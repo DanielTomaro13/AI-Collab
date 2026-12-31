@@ -4,7 +4,7 @@ import type { StepRef } from '../lib/work.js';
 
 export interface FullscreenContent {
   /** A `file` is text like `code`, but its lines are wrapped until the owner changes that. */
-  kind: 'code' | 'file' | 'table' | 'markdown' | 'image';
+  kind: 'code' | 'file' | 'table' | 'markdown' | 'image' | 'pages';
   title: string;
   codeText?: string;
   /** Shown above the text of a file. */
@@ -12,6 +12,8 @@ export interface FullscreenContent {
   tableHtml?: string;
   markdown?: string;
   imageUrl?: string;
+  /** The pages of a PDF, as pictures. */
+  pageUrls?: string[];
   messageId?: string;
   /** Words to mark in the text, when it was opened from the search. */
   terms?: string[];

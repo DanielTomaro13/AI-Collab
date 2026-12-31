@@ -6,9 +6,11 @@ import { aiLine, aiState, atWorkOn, fullestLimit, limitWords, listAis } from '..
 import { MemoryHere } from '../../lib/ais-context.js';
 import { isHigh, toPercent } from '../../lib/usage.js';
 import type { useWorkload } from '../../lib/use-workload.js';
+import { WorkspaceHere } from '../../lib/use-workspaces.js';
 import { formatCount } from '../../lib/work.js';
 import { AgentMark } from '../AgentMark.js';
 import { ChevronIcon, WarningIcon } from '../Icons.js';
+import { GiveThemOne, TheirComputer } from '../machines/GiveThemOne.js';
 import { AddAnAi } from './AddAnAi.js';
 import { MAC_IS_AWAY } from './AiPage.js';
 import { CheckAgain } from './AiState.js';
@@ -20,11 +22,13 @@ interface AiListProps extends Omit<AisSheetProps, 'sheet'> {
   week: ReturnType<typeof useWorkload>;
   onShowAi: (id: ProviderId) => void;
   onShowMemory: () => void;
+  onShowMachines: () => void;
 }
 
 /** The first page of "Your AIs": how each of them is, what they all know, and the folders. */
-export function AiList({ week, onShowAi, onShowMemory, ...app }: AiListProps) {
+export function AiList({ week, onShowAi, onShowMemory, onShowMachines, ...app }: AiListProps) {
   const { providers, usage, online } = app;
+  const { overview } = useContext(WorkspaceHere);
   const ids = listAis(providers, usage);
   const noneYet = providers.length > 0 && ids.length === 0;
   return (
@@ -60,8 +64,10 @@ export function AiList({ week, onShowAi, onShowMemory, ...app }: AiListProps) {
         )}
       </section>
       <WhatTheyKnow {...app} onShowMemory={onShowMemory} />
+      {online && overview && <TheirComputer overview={overview} onOpen={onShowMachines} />}
       {online && <ProjectFolders access={app.access} failed={app.accessFailed} onRetry={app.onReloadAccess} />}
       {online && <AddAnAi providers={providers} isFirst={noneYet} />}
+      {online && overview && !overview.setup && !overview.isElsewhere && <GiveThemOne />}
     </>
   );
 }

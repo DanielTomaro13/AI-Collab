@@ -56,7 +56,7 @@ export function FullscreenSheet({ item, onClose, onToast, children }: Fullscreen
       <div className="sheet-header">
         <h2 className="sheet-title">{item?.title ?? 'Full size'}</h2>
         <div className="top-bar-actions">
-          {item?.kind === 'image' && (
+          {(item?.kind === 'image' || item?.kind === 'pages') && (
             <button
               type="button"
               className={zoomed ? 'pill-btn active' : 'pill-btn'}
@@ -103,6 +103,8 @@ export function FullscreenSheet({ item, onClose, onToast, children }: Fullscreen
         {item?.kind === 'image' && item.imageUrl && (
           <BigPicture key={item.imageUrl} url={item.imageUrl} name={item.title} zoomed={zoomed} />
         )}
+        {item?.kind === 'pages' &&
+          item.pageUrls?.map((url, i) => <BigPicture key={i} url={url} name={`Page ${i + 1} of ${item.title}`} zoomed={zoomed} />)}
         {item?.kind === 'table' && sanitizedTableHtml && (
           <div
             className="table-scroll-wrap"
