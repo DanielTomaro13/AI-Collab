@@ -59,13 +59,16 @@ describe('the jobs on GitHub', () => {
 
   it('the one with a real workspace cannot be green without real virtualization', () => {
     const job = jobs['workspace.yml']!;
-    const steps = job.split(/^ {6}- name: /m).slice(1);
+    const [linux, mac] = job.split(/^ {2}mac:\n/m) as [string, string];
+    const steps = linux.split(/^ {6}- name: /m).slice(1);
     expect(steps[0]).toMatch(/if \[ ! -c \/dev\/kvm \][\s\S]*exit 1/);
     expect(job).not.toMatch(/^ +if: /m);
     // Without these names its test would be skipped, and nobody would notice.
     const test = fs.readFileSync('tests/real-workspace.test.ts', 'utf8');
     expect(test).toContain('describe.runIf(DIR)');
-    expect(steps.at(-1)).toContain('tests/real-workspace.test.ts');
+    expect(steps.at(-1)).toContain('npx vitest run --reporter=verbose tests/real-workspace.test.ts');
+    expect(fs.readFileSync('tests/real-workspace-mac.test.ts', 'utf8')).toContain('process.env.AI_COLLAB_REAL_WORKSPACE;');
+    expect(mac).toMatch(/AI_COLLAB_REAL_WORKSPACE=.*tests\/real-workspace-mac\.test\.ts\n$/);
     for (const name of ['AI_COLLAB_REAL_WORKSPACE', 'AI_COLLAB_REAL_WORKSPACE_KNOCKS']) {
       expect(test).toContain(`process.env.${name}`);
       expect(steps.at(-1)).toMatch(new RegExp(`\\b${name}=`));
