@@ -78,6 +78,13 @@ test('it is switched on, and what goes off with it is said at once', async ({ pa
   await expect(access.getByText(/closed off from your Mac/)).toBeVisible();
   await expect.poll(() => machines.sent).toEqual([{ what: `PUT /api/threads/${THREAD_ID}/machine`, body: { knowsYou: false } }]);
   expect(await misfitsIn(access)).toEqual([]);
+  // The longest name and the longest word do not fit beside each other in a small window with large text.
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width: 360, height });
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+  expect(await misfitsIn(gets)).toEqual([]);
+  await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+  await page.setViewportSize({ width, height });
 
   await access.getByRole('button', { name: 'Let it in' }).click();
   await expect(access.getByText('What they know about you goes along.')).toBeVisible();

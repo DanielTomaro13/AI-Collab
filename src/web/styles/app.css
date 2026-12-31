@@ -3474,13 +3474,20 @@ select.field-input {
 }
 
 .access-agent-list > li {
-  display: grid;
-  grid-template-columns: minmax(118px, auto) minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
+.access-agent-list > li > .ai-door {
+  min-width: 118px;
+}
+
+/* Beside the name, or below it when the text is large and the longest word would not fit. */
 .access-agent-states {
+  flex: 1 1 0;
+  min-width: min-content;
   display: flex;
   flex-direction: column;
   gap: 2px;

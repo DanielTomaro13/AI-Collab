@@ -126,6 +126,7 @@
 }
 
 .access-agent-list > li:has(> .agent-mark[class*='agent-own']) {
+  display: grid;
   grid-template-columns: auto minmax(84px, 2fr) minmax(0, 3fr);
   overflow-wrap: anywhere;
 }
