@@ -3,8 +3,11 @@ import type {
 } from '../../shared/machines.js';
 import type { TurnGateway } from '../../shared/connections.js';
 import type { ProviderId } from '../../shared/types.js';
+import type { ChangeResult } from '../changes/types.js';
 import { needsMac } from './apart.js';
 import type { FolderEntry, TextPart } from './line.js';
+import { NO_PROJECTS } from './project/none.js';
+import type { ProjectDoors } from './project/types.js';
 
 /** One answer that works in the workspace of its conversation. */
 export interface MachineTurnOpen {
@@ -16,8 +19,11 @@ export interface MachineTurnOpen {
   notices: string[];
   /** Aborted with a `MachineEnded` when the workspace is gone before the answer is written. */
   signal: AbortSignal;
-  /** What it started ends, and what is finished is fetched. After a stop the workspace goes off at once instead. Never rejects. */
-  close(o?: { isStopped?: boolean }): Promise<void>;
+  /**
+   * What it started ends, and what is finished is fetched. After a stop the workspace goes off at once instead. Never rejects.
+   * Gives what came back from the project, for the record of the message. Null: nothing was looked at.
+   */
+  close(o?: { isStopped?: boolean }): Promise<ChangeResult | null>;
 }
 
 /** What is at a path in a machine: a folder, or a text in parts. */
@@ -36,8 +42,11 @@ export interface Machines {
   /**
    * The workspace of the conversation for one answer, awake. The run that asks first has it until `endRun`, and others wait.
    * Null: the owner chose not to wait for it. Rejects with a `MachineEnded`, or with the reason of `signal`.
+   * `withoutProject`: the run was asked without the one of the conversation, so that does not go in now.
    */
-  openTurn(turn: { threadId: string; runId: string; messageId: string; agent: ProviderId; signal: AbortSignal }): Promise<MachineTurnOpen | null>;
+  openTurn(turn: {
+    threadId: string; runId: string; messageId: string; agent: ProviderId; signal: AbortSignal; withoutProject?: boolean;
+  }): Promise<MachineTurnOpen | null>;
   /** No answer of this run needs it any more. After a stop it goes off at once, otherwise it stays awake for a while. */
   endRun(runId: string, o?: { isStopped?: boolean }): Promise<void>;
   /** These files go with the message that is being written down now. Throws when one is not there any more. */
@@ -56,6 +65,8 @@ export interface Machines {
   fresh(id: string): Promise<void>;
   /** It is gone, and switched off in its conversation. */
   remove(id: string): Promise<void>;
+  /** How it was before the answer to this message, or before the owner went back. Rejects when nothing was changed, and says why. */
+  goBack(id: string, to: { to: string } | { undo: true }): Promise<{ at: number }>;
   /** For a look at its files. */
   wake(id: string): Promise<void>;
   lower(o: LowerMachines): Promise<MachinesOverview>;
@@ -83,6 +94,10 @@ export interface Machines {
   countMade(runId: string): number;
   /** `path`: of the copy on the Mac. Null: there is none. */
   made(id: string): { file: MadeFile; path: string | null } | null;
+
+  // The project in it, for the engine and the routes
+
+  readonly project: ProjectDoors;
 
   // The app
 
@@ -114,6 +129,7 @@ export const NO_MACHINES: Machines = {
   stop: async () => {},
   fresh: async () => never(),
   remove: async () => never(),
+  goBack: async () => never(),
   wake: async () => never(),
   lower: async () => never(),
   check: async () => never(),
@@ -129,6 +145,7 @@ export const NO_MACHINES: Machines = {
   answerOf: () => null,
   countMade: () => 0,
   made: () => null,
+  project: NO_PROJECTS,
   recover: () => {},
   tidy: () => {},
   end: async () => {},

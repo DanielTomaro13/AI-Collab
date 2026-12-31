@@ -20,6 +20,7 @@ import { LineEnded, Refused, type MachineLine } from './line.js';
 import { fetchMade } from './made.js';
 import { placeFor } from './places/index.js';
 import { PlaceTrouble, type Place } from './places/types.js';
+import { NO_PROJECTS } from './project/none.js';
 import { isElsewhere, lowerSetup, readSetup, shownSetup, writeWall, type SetupRecord } from './setup.js';
 import { stateOf } from './state.js';
 import { MachineStore, shownMade, type MachineRecord } from './store.js';
@@ -257,6 +258,7 @@ export function createMachines(deps: MachinesDeps): Machines {
       if (isStopped) stopping ??= endRun(runId, { isStopped });
       closing ??= end(isStopped);
       await Promise.allSettled([closing, stopping]);
+      return null;
     };
     // Whoever begins to listen now would never hear of an end that has been there already.
     if (over.aborted) {
@@ -337,6 +339,7 @@ export function createMachines(deps: MachinesDeps): Machines {
       holder();
       await remove(record);
     },
+    goBack: async () => raise(refuse('Going back did not work. Nothing was changed.')),
     async wake(id) {
       const { threadId } = recordOf(id);
       if (!setup()?.isOn) throw needsMac();
@@ -441,6 +444,7 @@ export function createMachines(deps: MachinesDeps): Machines {
       const file = store.oneMade(id);
       return file && { file: shownMade(file), path: file.stored === null ? null : path.join(madeDirOf(madeDir, file.threadId), file.stored) };
     },
+    project: NO_PROJECTS,
 
     recover() {
       // Nobody saw the end of what was running when the app went away.

@@ -68,7 +68,7 @@ CREATE TABLE machine_states (
   last_answer TEXT,
   files_json TEXT NOT NULL,                 -- the rows of machine_files
   results_json TEXT NOT NULL,               -- the rows of machine_results
-  -- {project, path, nr, inside, putAt, unseen, leaves}. NULL: no project was ever in this machine.
+  -- {project, name, path, nr, inside, putAt, unseen, leaves}. NULL: no project was ever in this machine.
   project_json TEXT
 );
 CREATE INDEX machine_states_machine ON machine_states(machine_id, saved_at);
@@ -80,6 +80,7 @@ ALTER TABLE machines ADD COLUMN last_answer TEXT;     -- the last answer whose w
 ALTER TABLE machine_answers ADD COLUMN before_state TEXT;
 ALTER TABLE machine_answers ADD COLUMN builds_on TEXT; -- the answer whose work was the last in it then
 ALTER TABLE machine_answers ADD COLUMN taken_back_at INTEGER;
+ALTER TABLE machine_answers ADD COLUMN project_json TEXT; -- {name, files, notes}: what the owner was told of the project then. NULL: none was in it
 
 -- A state that is gone counts for nothing any more. Otherwise going back would take it for a copy of what is there now.
 CREATE TRIGGER machine_states_gone AFTER DELETE ON machine_states

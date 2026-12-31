@@ -10,7 +10,7 @@ const NEW_COLUMNS: Record<string, readonly string[]> = {
   change_sets: ['workspace_json'],
   changed_files: ['base_digest', 'inside_digest'],
   machines: ['same_state', 'undo_state', 'went_back_at', 'last_answer'],
-  machine_answers: ['before_state', 'builds_on', 'taken_back_at'],
+  machine_answers: ['before_state', 'builds_on', 'taken_back_at', 'project_json'],
 };
 const NEW_TABLES = ['machine_projects', 'machine_project_files', 'machine_project_versions', 'machine_states'];
 

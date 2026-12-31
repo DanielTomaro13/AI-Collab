@@ -107,6 +107,10 @@ export const MARK_WORDS: Record<ChangeMark, { short: string; long: string }> = {
     short: 'Has hidden characters.',
     long: 'Has characters that nobody can see. They are written out here, such as [U+202E].',
   },
+  new_address: {
+    short: 'Loads from a new address.',
+    long: 'Loads from a new address.',
+  },
 };
 
 export const shortName = (path: string) => path.slice(path.lastIndexOf('/') + 1);

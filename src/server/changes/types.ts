@@ -11,6 +11,7 @@ import type {
   FileRef,
   LookAtChange,
   NotCopied,
+  Tried,
 } from '../../shared/changes.js';
 import type { ProviderId } from '../../shared/types.js';
 import type { ProjectRecord } from '../db/repo.js';
@@ -63,6 +64,63 @@ export interface ChangeService {
   assertMayDelete(threadId: string): void;
   /** Throws `CHANGES_WAITING` when changes to another folder still wait in this conversation. */
   assertMayUse(threadId: string, project: ProjectRecord): void;
+}
+
+/** One file of a project that is another one in the workspace than in its base, the version that both last had in common. */
+export interface BroughtFile {
+  path: string;
+  /** Of the base, and what is there now. Null: there is no such file. */
+  before: string | null;
+  after: string | null;
+  /** Permissions of the real file. Null for a new one: what the workspace says about that never counts. */
+  mode: number | null;
+  /** SHA-256 of the bytes of both. Empty: there is no such file. */
+  baseDigest: string;
+  insideDigest: string;
+  /** Everybody whose work can be in it. */
+  by: Array<{ agent: ProviderId; messageId: string }>;
+}
+
+/** A change that waits for the owner, as it goes on top of a copy that was made just now. */
+export type WaitingFile = Pick<BroughtFile, 'path' | 'before' | 'after'>;
+
+/**
+ * What the project in a workspace needs from the changes of its conversation. `FileChanges` has this beside `ChangeService`,
+ * because both write the same rows for the same card. What comes is as strange as the answer of an AI, and is judged like one.
+ */
+export interface WorkspaceChanges {
+  /**
+   * Does `what` while nobody writes to this folder, after everything that was left half written there was put right.
+   * `problem`: why no copy may be made of it now, or why nothing may come back. `folder_closed` stands only in the way of coming back.
+   */
+  whileRead<T>(
+    o: { threadId: string; project: Pick<ProjectRecord, 'id' | 'path'>; signal: AbortSignal },
+    what: (problem: CopyProblem | null) => Promise<T>,
+  ): Promise<T>;
+  /** What waits in this conversation, after a look at the real files. Without what the owner left out and what cannot be applied. */
+  waiting(o: { threadId: string; project: Pick<ProjectRecord, 'id' | 'path'>; copied: Pick<CopyResult, 'files' | 'notCopied'> }): Promise<WaitingFile[]>;
+  /** These waiting changes are in the workspace, and no others. Belongs into the transaction in which that is written down. */
+  areInside(threadId: string, files: readonly Pick<BroughtFile, 'path' | 'baseDigest' | 'insideDigest'>[]): void;
+  /** Puts what was found onto the card. Never rejects because of a file: `failed` says which one cannot come, and why. */
+  bringBack(o: {
+    threadId: string;
+    /** The set is shown under this run. */
+    runId: string;
+    project: Pick<ProjectRecord, 'id' | 'path'>;
+    files: readonly BroughtFile[];
+    /** Looked at as well, and the same as in the base again. */
+    same: readonly string[];
+    /** The folder of the project in the workspace, such as `/work/shop`. A new line that names it would not work on the Mac. */
+    inside: string;
+    /** For the list of what never went in. */
+    notCopied: NotCopied;
+    tried: Tried | null;
+    signal: AbortSignal;
+    /** Asked again right before anything is saved. */
+    may(): boolean;
+  }): Promise<ChangeResult>;
+  /** From now on an answer works in the workspace, so nothing is applied. Ends with a call of what it gives, which may come twice. */
+  hold(threadId: string): () => void;
 }
 
 /** One entry of `npm run projects -- applied`. */
@@ -218,6 +276,15 @@ export type RealFile =
  */
 export type ReadRealFile = (folder: string, path: string, o?: { written: boolean }) => Promise<RealFile>;
 
+/** A file as it is, whatever is in it. */
+export type RealBytes =
+  | { found: 'bytes'; data: Buffer; mode: number; stamp: FileStamp }
+  | Exclude<RealFile, { found: 'text' }>;
+/** read.ts. The first half of `ReadRealFile`: the name, links, the size and whether somebody writes into it. */
+export type ReadRealBytes = (folder: string, path: string, o: { mostBytes: number }) => Promise<RealBytes>;
+/** read.ts. The second half. No text, or one with a password or a key, stays where it is. */
+export type TextIn = (data: Buffer) => { text: string } | { why: FileReason };
+
 export interface CopyResult {
   /** What is in the copy, with the permissions of the real files. The copies themselves are 0600. */
   files: Map<string, { mode: number }>;
@@ -229,6 +296,16 @@ export interface CopyResult {
 
 /** copy.ts. `to` must not exist yet. */
 export type CopyFolder = (o: { from: string; to: string; signal: AbortSignal }) => Promise<CopyResult>;
+/**
+ * copy.ts. The way through a folder that every copy takes, with its rules for names and links and its limits. Every folder comes
+ * before what is in it. Both give a reason for what stays out. The bytes that `file` gives count for the limit.
+ */
+export type WalkFolder = (o: {
+  from: string;
+  signal: AbortSignal;
+  folder?(path: string): Promise<FileReason | null>;
+  file(path: string): Promise<{ bytes: number; mode: number } | FileReason>;
+}) => Promise<CopyResult>;
 /** copy.ts. All copies, those of one project, or that of one run. */
 export type RemoveCopies = (copiesDir: string, projectId?: string, runId?: string) => Promise<void>;
 /** copy.ts */

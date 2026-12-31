@@ -330,6 +330,7 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
       </button>
     ),
     mac_full: again(),
+    project: again(),
     all_full: (
       <>
         <button type="button" className="btn-primary" onClick={() => here.onOpen(null)}>
