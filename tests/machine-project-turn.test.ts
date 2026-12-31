@@ -178,7 +178,11 @@ describe('while an answer works in the project', () => {
     const seen: Record<string, string[]> = {};
     t.p.during = () => void (seen.before = [...t.p.held]);
     t.h.before = () => void (seen.meanwhile = [...t.p.held]);
-    t.p.looks = () => void (seen.after = [...t.p.held]);
+    t.p.looks = async () => {
+      // What was finished for the owner is fetched beside it, and can be there long before.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      seen.after = [...t.p.held];
+    };
     await t.ask(thread, run('echo hello'));
     expect(seen).toEqual({ before: [thread], meanwhile: [thread], after: [thread] });
     expect(t.p.held).toEqual([]);

@@ -122,11 +122,12 @@ describe('a project in a workspace, after going back to a backup', { timeout: 90
     expect(said).toContain(NOTE);
     inData(root, (db) => expect(projects(db)).toMatchObject([{ ...OUT, folder_name: 'shop', inside: 'shop', made_at: 5 }]));
 
-    // What was there before the restore lies beside the data, and still has the yes.
+    // What was there before the restore lies beside the data, and still has the yes. It knows nothing of what was put in since.
+    inData(root, (db) => withProject(db, 't1', { name: 'blog' }));
     const backups = path.join(path.dirname(dbOf(root)), 'backups');
     const [before] = fs.readdirSync(backups).filter((name) => /^pre-restore-.*\.db$/.test(name));
     expect(await restore(root, path.join(backups, before!))).toContain(NOTE);
-    inData(root, (db) => expect(projects(db)).toMatchObject([{ ...OUT, folder_name: 'shop', inside: 'shop' }]));
+    inData(root, (db) => expect(projects(db)).toMatchObject([{ ...OUT, folder_name: 'blog', inside: 'blog', leaves_json: '["shop"]' }]));
   });
 
   it('is still known when the backup is older than all of this', async () => {
