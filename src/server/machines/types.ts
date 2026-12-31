@@ -41,7 +41,8 @@ export interface Machines {
   told(threadId: string): string;
   /**
    * The workspace of the conversation for one answer, awake. The run that asks first has it until `endRun`, and others wait.
-   * Null: the owner chose not to wait for it. Rejects with a `MachineEnded`, or with the reason of `signal`.
+   * Null: the owner chose not to wait for it, or a project is in there by now and this agent may not read files. Rejects with a
+   * `MachineEnded`, or with the reason of `signal`.
    * `withoutProject`: the run was asked without the one of the conversation, so that does not go in now.
    */
   openTurn(turn: {

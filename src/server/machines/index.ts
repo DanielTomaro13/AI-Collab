@@ -329,8 +329,11 @@ export function createMachines(deps: MachinesDeps): Machines {
     };
     try {
       if (project) {
-        // It may have been chosen while this one waited for its turn.
-        if (!project.mayWorkThere(threadId, agent)) throw new MachineEnded('taken');
+        // It may have been chosen while this one waited for its turn, or have come back with going back.
+        if (!project.mayWorkThere(threadId, agent)) {
+          letGo();
+          return null;
+        }
         let said = false;
         inside = await project.begin({ ...of, machineId, woken: app, withoutProject, signal: over, doing: (words) => (said = true, doing(words)) });
         if (said) doing('');

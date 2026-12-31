@@ -250,7 +250,8 @@ describe('while an answer works in the project', () => {
     await t.waitFor(() => t.machines.overview().waits.length === 1, 'the second one to wait');
     t.p.withoutFiles = ['grok'];
     await first.over();
-    await expect(waits).rejects.toMatchObject({ why: 'taken' });
+    // The engine finds out why, and asks this one without the workspace.
+    expect((await waits).turn).toBeNull();
     expect(t.p.begun).toHaveLength(1);
   });
 });

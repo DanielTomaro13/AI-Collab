@@ -396,6 +396,30 @@ describe('when going back does not work', { timeout: 120_000 }, () => {
     expect(await app.answered(await run1)).toMatchObject({ status: 'completed', content: expect.stringContaining('two') });
   });
 
+  it('a question that comes meanwhile is answered without the workspace when a project comes back that its AI may not read', async () => {
+    const app = await ShopApp.start(SHOP);
+    app.allow('grok', { files: false, changes: false });
+    const first = await app.ask(note('one'));
+    await app.choose();
+    await app.ask(change('src/price.js', 'two'));
+    await app.takeOut();
+    expect((await talkOf(app).back({ to: first.messageId })).status).toBe(200);
+    let asked = '';
+    watch.instead.back = (back) => async (o) => {
+      asked = await app.begin(run('ls -A'), 'grok');
+      await until(() => app.news().machine?.work?.agent === 'grok');
+      return back(o);
+    };
+    expect((await talkOf(app).back({ undo: true })).status).toBe(200);
+    delete watch.instead.back;
+    const during = await app.answered(asked);
+    expect(during).toMatchObject({ status: 'completed', problem: null, detail: null });
+    // As it is a moment later.
+    const { notices } = await app.ask(run('ls -A'), 'grok');
+    expect(notices).toEqual([expect.stringMatching(/^Grok answers without the workspace\./)]);
+    expect(during.notices).toEqual(notices);
+  });
+
   it('a moment that cannot be kept keeps no question from being answered', async () => {
     const app = await ShopApp.start(SHOP);
     await app.choose();

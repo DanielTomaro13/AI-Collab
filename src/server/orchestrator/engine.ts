@@ -6397,7 +6397,8 @@ export class OrchestrationEngine {
                 ...(this.isWithoutProject(opts.runId) ? { withoutProject: true } : {}),
               });
               if (machine) this.noteWithoutMachine(opts.runId, opts.agentId, null);
-              else this.leaveOutMachine(opts.runId);
+              // Whoever is not let in any more hears why in the next round.
+              else if (this.agentsIn(opts.threadId).includes(opts.agentId)) this.leaveOutMachine(opts.runId);
               for (const notice of machine?.notices ?? []) this.publishNotice(opts, notice);
               machine?.signal.addEventListener('abort', () => {
                 if (succeeded || msgController.signal.aborted) return;
