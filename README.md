@@ -28,7 +28,7 @@ You type a question. For a simple one, it picks one agent: **Claude**, **Antigra
 - **Scheduled tasks.** Your Mac asks a question by itself at the times you choose, such as a short briefing every morning.
 - **Other AIs.** Link a free model on your own Mac with Ollama or LM Studio, or one of a company with your own key, such as DeepSeek or Qwen. It answers and sits in teams like the four.
 - **Connections** to services that you use, such as Notion, Linear, or GitHub. Agents look things up there. Before one changes something, your phone asks you, unless you allowed it beforehand.
-- **Workspaces.** Give your agents a computer of their own, inside your Mac and closed off from it. There they run programs, try out what they made, and hand you finished files, such as a price list as a PDF. This is new, and off until you [set it up](#workspaces).
+- **Workspaces.** Give your agents a computer of their own, inside your Mac and closed off from it. There they run programs, try out what they made, and hand you finished files, such as a price list as a PDF. They can also work on a copy of one of your projects there. This is new, and off until you [set it up](#workspaces).
 - **Your own teams**, text files and PDFs, messages for later, and a search through all conversations.
 - **Private access.** The app opens only on devices that you paired, through your own Tailscale network. The answers come from your subscriptions, or from your own Mac; a paid API key is optional.
 - **Measured.** A [benchmark](docs/benchmark-live-results.md) tests the teamwork, an exam, and drawings, also with your own accounts.
@@ -351,7 +351,7 @@ Tap the button beside **Auto** (it says **Chat only** at first) to switch on **w
 
 An AI that you [linked](#other-ais) cannot search the web or open a folder. Where changes are on, the app sends it files as text, as it does for ChatGPT.
 
-The same button switches on your [connections](#connections), once you have some, and the [workspace](#workspaces), once you have set that up. A workspace never goes together with a folder or a connection.
+The same button switches on your [connections](#connections), once you have some, and the [workspace](#workspaces), once you have set that up. A workspace never goes together with a connection. A project folder goes into it [only as a copy](#a-project-in-a-workspace), after your yes.
 
 The page of each agent under **Your AIs** sets the most it may ever use. The choice in the conversation cannot go beyond that. Web search and project files are allowed there at first for all but Antigravity. Suggesting file changes is off at first for everyone, and an agent needs its project files switched on for it.
 
@@ -404,7 +404,7 @@ The first line lists the changes that are in your folders, with their numbers.
 
 **What is not possible:**
 
-- Agents never run commands on your Mac, not in the copy either. So they cannot start or test what they changed. Run your own tests after you apply, also those that an agent wrote. A [workspace](#workspaces) does not change that: a project folder cannot be used there.
+- Agents never run commands on your Mac, not in the copy either. So they cannot start or test what they changed. Run your own tests after you apply, also those that an agent wrote. In a [workspace](#a-project-in-a-workspace) they can run them, on a copy of the project.
 - Files made for passwords or keys never get into the copy and are never written. The app knows them by their name, and keys also by their look, so a short password in an ordinary file such as `config.yml` can be missed. The same goes for links, files over 2 MB, files that are not text, folders that tools fill (such as `node_modules`), and the settings of agent programs.
 - Other hidden files, whose names start with a dot, are never changed, except a few harmless ones such as `.gitignore`.
 - No setting, team, or waiting time says yes for you.
@@ -560,10 +560,10 @@ Something that is connected can be chosen in the settings of a [scheduled task](
 
 A workspace is a computer of their own for your agents, inside your Mac: a small Linux with its own kernel. There they install and run what they want, without asking you for each step. So they can try out what they made, put it right, and hand you the finished file, such as a table that adds up or a page to print. The workspace is closed off from your Mac: they cannot get from there to your files, your sign-ins, or the other devices in your home.
 
-![Three screens on a phone: "What agents can use here" with the workspace switched on, an answer with the two finished files under "Made for you" and the five steps below it, and the list of workspaces with their size and the button "Stop everything"](docs/images/workspaces.png)
+![Three screens on a phone: "What agents can use here" with the workspace switched on and two projects to choose from, an answer with the two finished files under "Made for you", the five steps below it and the button "Go back", and the list of workspaces with their size and the button "Stop everything"](docs/images/workspaces.png)
 
 > [!NOTE]
-> **New. Tried by us on Linux only.** On a Mac no workspace was started yet; we could only check there that the lock around its program lets it begin. The real programs of the four agents were tried with a folder in its place and stand-ins for their models, so no real AI has worked in one yet. Start with something that is not important, and [tell us](https://github.com/DanielTomaro13/AI-Collab/issues) what does not work.
+> **New. Tried by us on Linux only.** On a Mac no workspace was started yet; we could only check there that the lock around its program lets it begin. The real programs of the four agents were tried with a folder in its place and stand-ins for their models, so no real AI has worked in one yet. The same goes for a project in a workspace and for **Go back**: nobody has tried either of them on a Mac. Start with something that is not important, and [tell us](https://github.com/DanielTomaro13/AI-Collab/issues) what does not work.
 
 ### Set up workspaces
 
@@ -585,16 +585,29 @@ npm run workspaces
 4. Below the answer, **Made for you** has the finished files, with **Open** and **Save**. **In the workspace** shows each step, and how much was sent to the internet.
 
 - **Let … try it**, below an answer, hands the same files to another agent.
+- **Go back**, below the newest answer, makes the workspace like it was before that answer. **Undo** takes that back, and **Go back and try again** asks the question once more. For older answers it is on the page of the workspace, which has the newest 5 moments for up to 14 days. What was sent out or done on the internet, the files under **Made for you**, and what you applied on your Mac stay as they are.
 - **One AI, Auto, or a Relay** can use it. A team, Ask Selected, and Work It Out answer without it, and so do scheduled tasks, a paid API, and the AIs that you [linked](#other-ais).
 - **Each conversation has its own**, and what lies in it stays for the next question. One is awake at a time; a second question waits, or you tap **Answer without it**. One answer can work for up to 60 minutes, and **Go on** continues.
 - **Your AIs → Workspaces** lists all of them. There you look at the files, tap **Start fresh** for an empty one, or delete one. If you delete a conversation, its workspace goes too.
 - **To take it back:** tap **Switch all off** in that list, or **Take away** on the page of one agent. That counts at once. On the Mac, `npm run workspaces -- off all` does the same, and `npm run workspaces -- delete all` deletes them with everything that was loaded.
 
+### A project in a workspace
+
+Your agents can work on a copy of a project there, and run its tests. The folder has to be [on your list](#what-agents-may-use), the agent allowed to read project files, and your phone set up to [say yes](#let-your-phone-say-yes).
+
+1. Switch on **Workspace**, choose the folder under **Project in the workspace**, and look at what goes in and what stays out. **Yes** needs Face ID, Touch ID, or the code of your device. The copy goes in with your next question.
+2. Switch on **Suggest file changes** if you want something back. The folder and the agent have to be [open for changes](#let-agents-suggest-file-changes). Below the answer a card then shows every changed text file, and whether the tests ran after the last change.
+3. You decide about each file, as with [other changes](#let-agents-suggest-file-changes). Until you tap **Apply**, your folder stays as it is.
+
+- **What stays out:** files that may hold passwords or keys, links, folders that tools fill, and the settings of agent programs. Pictures, fonts, and sounds go in only when you tick them, and changed ones come back only when you save them one by one. At most 20,000 files and 200 MB go in.
+- **You changed something on your Mac?** **Bring them in** takes it along with your next question. A file that both of you changed stays as the agent has it until you take yours.
+- **Take it out** deletes the copy. Changes that are only in the workspace go with it.
+
 ### Good to know about workspaces
 
-- **They have the internet there.** Only give them what may leave your Mac. They use your home's address, so what they do there looks like you.
-- **That is why some things stay out:** no project folder and no connection together with a workspace, and what your AIs know about you only after **Let it in**.
-- **Space:** each takes only what is written in it, up to 20 GB, and all together 40 GB. Deleting files inside gives your Mac no space back; **Start fresh** does.
+- **They have the internet there.** Only give them what may leave your Mac, also as a copy of a project. They use your home's address, so what they do there looks like you.
+- **That is why some things stay out:** a connection always, a project until you said yes to a copy of it, and what your AIs know about you until you tap **Let it in**.
+- **Space:** each takes only what is written in it, up to 20 GB with the moments you can go back to, and all together 40 GB. When room runs out, the oldest moments go first. Deleting files inside gives your Mac no space back; **Start fresh** does.
 - **Long work uses more of your plan** than a single answer.
 - The program that makes the workspaces, [microsandbox](https://github.com/superradcompany/microsandbox), is young. Closed off does not mean that nothing can go wrong. [What each wall holds, and what it does not](SECURITY.md#workspaces).
 
@@ -709,11 +722,11 @@ More problems and their causes are in the [troubleshooting guide](docs/troublesh
 
 ## Your data
 
-Everything is in the folder `data/` inside AI-Collab, on your Mac: conversations, what your AIs remember, your own library, scheduled tasks, and suggested file changes in `ai-collab.db`, pictures and files you added in `attachments/`, the sign-ins and keys of your connections in `connections/`, the addresses and keys of AIs that you linked in `linked/`, files that were made in a workspace or are on their way there in `made/`, copies in `backups/`. The workspaces themselves are in a folder of their own, `~/.ai-collab-vm`. What a connection sent back is kept there for 90 days, and goes with its conversation when you delete that; the program of Antigravity also keeps [a record of its own](SECURITY.md#7-zero-standalone-app-pollution). Nothing is stored in your Claude, Antigravity, Grok, or ChatGPT apps, and their conversations are not touched. What you ask goes to the companies of the agents that answer, as it does in their own apps. An AI that you linked on your own computer sends nothing to a company.
+Everything is in the folder `data/` inside AI-Collab, on your Mac: conversations, what your AIs remember, your own library, scheduled tasks, and suggested file changes in `ai-collab.db`, pictures and files you added in `attachments/`, the sign-ins and keys of your connections in `connections/`, the addresses and keys of AIs that you linked in `linked/`, files that were made in a workspace or are on their way there in `made/`, what the app compares a project in a workspace with in `bases/`, copies in `backups/`. The workspaces themselves are in a folder of their own, `~/.ai-collab-vm`. What a connection sent back is kept there for 90 days, and goes with its conversation when you delete that; the program of Antigravity also keeps [a record of its own](SECURITY.md#7-zero-standalone-app-pollution). Nothing is stored in your Claude, Antigravity, Grok, or ChatGPT apps, and their conversations are not touched. What you ask goes to the companies of the agents that answer, as it does in their own apps. An AI that you linked on your own computer sends nothing to a company.
 
 The phone keeps a copy of your latest 25 conversations for reading without a connection. What your AIs remember is not in it. It is deleted when you sign out, or when the phone has not reached the Mac for 14 days. If you sign out without a connection, the Mac hears of it the next time the app is open and reaches it.
 
-- **Make a copy:** `npm run db:backup`. This works while the app runs. AI-Collab never deletes these copies, so delete old ones in `data/backups/` yourself. Pictures and files are kept separately, so copy `data/attachments/` as well. On another Mac, put that folder into `data/` there first, then go back to the copy. The sign-ins and keys of your connections are never in a copy; on another Mac, sign in there again with `npm run connections`. The same goes for AIs that you linked: link them there again with `npm run ais`. What is in your workspaces is in no copy; save what you want to keep.
+- **Make a copy:** `npm run db:backup`. This works while the app runs. AI-Collab never deletes these copies, so delete old ones in `data/backups/` yourself. Pictures and files are kept separately, so copy `data/attachments/` as well. On another Mac, put that folder into `data/` there first, then go back to the copy. The sign-ins and keys of your connections are never in a copy; on another Mac, sign in there again with `npm run connections`. The same goes for AIs that you linked: link them there again with `npm run ais`. What is in your workspaces is in no copy, and neither are the moments you can go back to; save what you want to keep.
 - **Go back to a copy:**
 
   ```bash
@@ -722,7 +735,7 @@ The phone keeps a copy of your latest 25 conversations for reading without a con
   ./scripts/install-launchd.sh
   ```
 
-  The first line only stops the service, the last one starts it again. The database you replace is kept as `data/backups/pre-restore-….db`. Files in your project folders stay as they are, except that writing which was cut off is put back first. Messages that waited in the old copy are not sent, and a workflow that was at work then waits for your tap. Scheduled tasks that you have paused or deleted since stay paused. Connections come back without what you have taken away from them since, and one that you removed is switched off. In conversations they are all off, and a scheduled task with a connection waits for a new yes from you. AIs that you linked and workspaces are all switched off, and what your agents may use never becomes more than it is now. What your AIs remember is as it was in the copy, also what you have deleted since; the command says how much that is.
+  The first line only stops the service, the last one starts it again. The database you replace is kept as `data/backups/pre-restore-….db`. Files in your project folders stay as they are, except that writing which was cut off is put back first. Messages that waited in the old copy are not sent, and a workflow that was at work then waits for your tap. Scheduled tasks that you have paused or deleted since stay paused. Connections come back without what you have taken away from them since, and one that you removed is switched off. In conversations they are all off, and a scheduled task with a connection waits for a new yes from you. AIs that you linked and workspaces are all switched off, a project goes into a workspace only after a new yes, and what your agents may use never becomes more than it is now. What your AIs remember is as it was in the copy, also what you have deleted since; the command says how much that is.
 - **Remove AI-Collab:** `./scripts/uninstall-launchd.sh` stops the service and keeps your data; with `--purge-data` it deletes the data too, with the workspaces and the programs that were installed for your connections. Then delete the folder.
 
 ---
@@ -816,7 +829,7 @@ A paid API is used only when you choose it: with **Retry via API ($)** on a fail
 - **Two locks.** A request from another device needs your Tailscale login and a device that you paired. The server listens only on `127.0.0.1`, and anything that comes through Tailscale Funnel is refused.
 - **Limited programs.** The agents' programs get no shell and no way to write files on your Mac. They suggest file changes as text; only the app writes to a project folder, and only what you applied. A scheduled task gets even less: it never changes files and never uses a paid API. On a Mac the sandbox also closes private folders such as `~/.ssh`, `~/Documents`, browser profiles, and AI-Collab's own data.
 - **Connections go through the app.** The agents' programs reach no service themselves and never see a key. Each answer gets its own short-lived access to the tools that you switched on. The app checks every step, and a yes needs Face ID, Touch ID, or the code of a device that you set up. An app that you connected elsewhere, for example in Claude Code, stays out.
-- **A workspace is a virtual machine** with a kernel of its own. No folder, no key, and no way into your home network goes in, and the app tries from the inside whether that holds before anything starts. It does have the internet. [What each wall holds](SECURITY.md#workspaces)
+- **A workspace is a virtual machine** with a kernel of its own. It has no key, no folder of your Mac, and no way into your home network, and the app tries from the inside whether that holds before anything starts. A project goes in only as a copy, after your yes. It does have the internet. [What each wall holds](SECURITY.md#workspaces)
 - **AIs that you linked get text and nothing else.** No program is started for them, and they have no tools. Their keys are in files of their own, and each goes only to the address for which you entered it. [More](SECURITY.md#other-ais)
 - **A check for keys.** `SECRET_GUARD_MODE=block|redact|warn|off` looks for keys and passwords in messages, added files, profiles, what is remembered, briefs, and your own library before they are stored or sent. It knows the formats of more than a dozen services, not every format. A step in a connection whose text looks like that always asks you first.
 
@@ -826,7 +839,7 @@ Read [SECURITY.md](SECURITY.md) for the limits of all this, what was tested, and
 
 - **With every change on GitHub:** all unit tests and the app in a browser at phone size, on Linux and on a Mac. The Mac part uses the engine of Safari and the real sandbox, and installs, starts, and removes the background service.
 - **When the code around the agents changes:** the real programs of Claude, Antigravity, Grok, and ChatGPT, on a Mac and inside AI-Collab's limits, against stand-ins for their models.
-- **When the code of the workspaces changes, and once a week:** a real workspace on a Linux computer with virtualization, from loading to deleting, with attempts to get out. On a Mac only the lock around its program.
+- **When the code of the workspaces changes, and once a week:** a real workspace on a Linux computer with virtualization, from loading to deleting, with attempts to get out, a project in it, and going back. On a Mac only the lock around its program.
 - **Not covered:** real accounts and models, a real account at any connected service, a linked AI of a company with a real key, LM Studio, a workspace on a real Mac, a real iPhone or Android phone with Face ID, and the delivery of notifications.
 
 [More about the tests](docs/architecture.md#9-tests)

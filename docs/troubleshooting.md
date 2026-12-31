@@ -687,7 +687,9 @@ The app says why, below your question.
 | "To use the workspace, ask one AI or a Relay." | A team, Ask Selected, and Work It Out do not use one. |
 | "… You have not let it use one." | On the Mac: `npm run workspaces`, then **Who may use one**. |
 | "… It has to be updated first." | Its program is too old. The page on the Mac says how to update it. |
-| "This conversation has used …, and that could leave from there." | A conversation that has used a project folder or a connection gets no workspace. Begin a new one; the app offers it. |
+| "This conversation has used …, and that could leave from there." | A conversation that has used a project folder on your Mac or a connection gets no workspace. Begin a new one; the app offers it. There a [copy of the project](../README.md#a-project-in-a-workspace) can go in. |
+| "“…” is in it, and you have not let … read files." | On the page of that agent under **Your AIs**, switch project files on, or ask another one. |
+| "“…” was in it, and you have not let … read files." | The same. Or tap **Start fresh**, which deletes everything in the workspace. |
 | "Workspaces are switched off. …" | On the Mac: `npm run workspaces`, then **Switch on**. The phone can only switch them off. |
 | "Another workspace is in use. One is awake at a time." | Wait, or tap **Answer without it**. |
 
@@ -708,6 +710,22 @@ The files in it are still there, and **Go on** continues with them.
 - **After a stop** nothing is fetched. The next answer brings what is finished.
 - **"… is a file for passwords or keys, so it was not sent."** A workspace has the internet, so such a file does not go in either.
 - **A web page opens as plain text.** That is on purpose: a page out of a workspace never runs in the app. Save it and open it in your browser if you trust it.
+
+### A project does not go in, or does not come back
+
+- **"“…” is too large."**, or "It has more than 20,000 files now." Add a part of the folder to your list, on the Mac: `npm run projects -- add <folder>`.
+- **"“…” was not found on your Mac …"** It was moved, or its disk is not connected. Put it back, or add it to the list again.
+- **"The workspace is new, so “…” is not in it any more."** Tap **Put it in again**.
+- **"… changed on your Mac since the copy went in."** The agents work with the older copy until you tap **Bring them in**.
+- **No card appears.** **Suggest file changes** is off, the folder is closed for changes, or that agent may not suggest any. The app says which below the answer. After you have switched it on, tap **Look for changes now**.
+- **"… can only be changed by you."**, "It is too big.", or "Save them one by one." The same files as [always](../README.md#let-agents-suggest-file-changes) do not come back by themselves. You find them on the page of the workspace, under **Files**.
+
+### Go back is missing, or refuses
+
+- **There is no button.** It stands at the newest answer only; for older ones it is on the page of the workspace. The details below an answer say when there was no room, or when the workspace is too large for it (over 10 GB).
+- **"Not enough room to keep how it is now, so nothing was changed."** The app keeps how it is before it goes back, and leaves 5 GB of your Mac free. Make room on your Mac.
+- **"This was kept with an older version of the workspace and cannot come back."** It is from before an update. Nothing was changed.
+- **An agent may have been tricked by something it read there?** Do not go back. **Start fresh** deletes everything, also the moments.
 
 ### It cannot be removed
 
