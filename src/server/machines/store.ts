@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { MACHINE_LIMITS, type GivenFile, type MachineSize, type MachineStep, type MachineTool, type MadeFile, type StepState, type ThreadMachine } from '../../shared/machines.js';
+import { MACHINE_LIMITS, type GivenFile, type MachineEnd, type MachineSize, type MachineStep, type MachineTool, type MadeFile, type StepState, type ThreadMachine } from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
 import type { DbClient } from '../db/client.js';
 
@@ -36,6 +36,8 @@ export interface MadeRecord extends MadeFile {
   stored: string | null;
 }
 export interface NewMade {
+  /** Chosen before, where the copy has the same name. */
+  id?: string;
   machineId: string;
   threadId: string;
   runId: string;
@@ -46,12 +48,37 @@ export interface NewMade {
   stored: string | null;
 }
 
+/** A file in `results`, as it was when the app last fetched from there. */
+export interface SeenResult {
+  name: string;
+  bytes: number;
+  changedAt: number;
+  /** Null: it was not fetched. */
+  digest: string | null;
+}
+
+/** Something that the owner has sent in a conversation. */
+export interface SentFile {
+  id: string;
+  messageId: string;
+  name: string;
+  /** Null: it was given for the workspace. Otherwise it was attached, and this is where that was stored. */
+  attachedAs: string | null;
+}
+
 export interface NewAnswer {
   machineId: string;
   threadId: string;
   runId: string;
   messageId: string;
   agent: ProviderId;
+}
+
+interface AnswerRow {
+  threadId: string;
+  sentBytes: number | null;
+  endedBy: MachineEnd | null;
+  moreMade: number;
 }
 
 type MachineRow = Omit<MachineRecord, 'size'> & { size: string | null };
@@ -114,10 +141,14 @@ export class MachineStore {
   }
 
   made(id: string, ref: string, size: MachineSize, now: number): void {
-    this.db.run(
-      'UPDATE machines SET ref = ?, size_json = ?, bytes = 0, sent_bytes = 0, made_at = ?, used_at = ? WHERE id = ?',
-      ref, JSON.stringify(size), now, now, id,
-    );
+    this.db.transaction(() => {
+      this.db.run('DELETE FROM machine_files WHERE machine_id = ?', id);
+      this.db.run('DELETE FROM machine_results WHERE machine_id = ?', id);
+      this.db.run(
+        'UPDATE machines SET ref = ?, size_json = ?, bytes = 0, sent_bytes = 0, made_at = ?, used_at = ? WHERE id = ?',
+        ref, JSON.stringify(size), now, now, id,
+      );
+    });
   }
 
   /** It is gone, and the conversation gets a new one with its next question. */
@@ -165,13 +196,14 @@ export class MachineStore {
   answerBegins(o: NewAnswer, now: number): void {
     this.db.run(
       `INSERT INTO machine_answers (message_id, thread_id, run_id, machine_id, agent_id, started_at) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (message_id) DO UPDATE SET machine_id = excluded.machine_id, agent_id = excluded.agent_id, ended_at = NULL`,
+       ON CONFLICT (message_id) DO UPDATE SET machine_id = excluded.machine_id, agent_id = excluded.agent_id, ended_at = NULL, ended_by = NULL`,
       o.messageId, o.threadId, o.runId, o.machineId, o.agent, now,
     );
   }
 
-  answerEnds(messageId: string, now: number): void {
-    this.db.run('UPDATE machine_answers SET ended_at = ? WHERE message_id = ?', now, messageId);
+  /** `by`: why the machine ended before the answer did. `more`: finished files that nobody will see a row of. */
+  answerEnds(messageId: string, { by = null, more = 0 }: { by?: MachineEnd | null; more?: number }, now: number): void {
+    this.db.run('UPDATE machine_answers SET ended_at = ?, ended_by = ?, more_made = ? WHERE message_id = ?', now, by, more, messageId);
   }
 
   /** Whether anything was ever done in a workspace of this conversation. */
@@ -180,9 +212,10 @@ export class MachineStore {
   }
 
   /** Null: this answer had no workspace. */
-  answer(messageId: string): { threadId: string; sentBytes: number | null } | null {
-    return this.db.get<{ threadId: string; sentBytes: number | null }>(
-      'SELECT thread_id AS threadId, sent_bytes AS sentBytes FROM machine_answers WHERE message_id = ?', messageId,
+  answer(messageId: string): AnswerRow | null {
+    return this.db.get<AnswerRow>(
+      `SELECT thread_id AS threadId, sent_bytes AS sentBytes, ended_by AS endedBy, more_made AS moreMade FROM machine_answers WHERE message_id = ?`,
+      messageId,
     ) ?? null;
   }
 
@@ -219,6 +252,13 @@ export class MachineStore {
   /** The newest first. */
   lastSteps(machineId: string, most: number): MachineStep[] {
     return this.db.all<MachineStep>(`${STEP} WHERE machine_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?`, machineId, most);
+  }
+
+  /** The newest first, without those before `since`. */
+  lastCommands(machineId: string, since: number, most: number): MachineStep[] {
+    return this.db.all<MachineStep>(
+      `${STEP} WHERE machine_id = ? AND started_at >= ? AND tool = 'workspace_run' ORDER BY started_at DESC, rowid DESC LIMIT ?`, machineId, since, most,
+    );
   }
 
   /** What a machine had begun when it went off. Nobody saw the end. */
@@ -259,6 +299,35 @@ export class MachineStore {
     ).changes) > 0);
   }
 
+  /** Whatever the owner has sent in a conversation, given for the workspace or attached, in the order of the messages. */
+  sentIn(threadId: string): SentFile[] {
+    return this.db.all<SentFile>(
+      `SELECT id, messageId, name, attachedAs FROM (
+         SELECT g.id, m.id AS messageId, g.name, NULL AS attachedAs, m.created_at AS at, m.rowid AS place, 1 AS kind, g.rowid AS nr
+           FROM given_files g JOIN messages m ON m.id = g.message_id WHERE m.thread_id = ?
+         UNION ALL
+         SELECT a.id, m.id, a.filename, a.storage_path, m.created_at, m.rowid, 0, a.rowid
+           FROM attachments a JOIN messages m ON m.id = a.message_id WHERE m.thread_id = ?
+       ) ORDER BY at, place, kind, nr`,
+      threadId, threadId,
+    );
+  }
+
+  /** The message that a run answers. */
+  questionOf(runId: string): string | null {
+    return this.db.get<{ id: string | null }>('SELECT trigger_msg_id AS id FROM runs WHERE id = ?', runId)?.id ?? null;
+  }
+
+  /** What each of them is called in the machine, as far as it is there. */
+  filesIn(machineId: string): Map<string, string> {
+    const rows = this.db.all<{ id: string; name: string }>('SELECT source_id AS id, name FROM machine_files WHERE machine_id = ?', machineId);
+    return new Map(rows.map(({ id, name }) => [id, name]));
+  }
+
+  putIn(machineId: string, sourceId: string, name: string): void {
+    this.db.run('INSERT OR REPLACE INTO machine_files (machine_id, source_id, name) VALUES (?, ?, ?)', machineId, sourceId, name);
+  }
+
   /** Those that were never sent: one of them, or all that came before then. */
   dropGiven(o: { id: string; threadId: string } | { before: number }): { id: string; threadId: string }[] {
     const [where, ...values] = 'id' in o ? ['id = ? AND thread_id = ?', o.id, o.threadId] : ['given_at < ?', o.before];
@@ -267,13 +336,35 @@ export class MachineStore {
 
   // Finished files
 
-  addMade(o: NewMade, now: number): MadeRecord {
-    const id = newId('f');
+  static newMadeId = (): string => newId('f');
+
+  addMade({ id = newId('f'), ...o }: NewMade, now: number): MadeRecord {
     this.db.run(
-      `INSERT INTO made_files (id, thread_id, run_id, message_id, machine_id, name, bytes, digest, stored, made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO made_files (id, thread_id, run_id, message_id, machine_id, name, bytes, digest, stored, made_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id, o.threadId, o.runId, o.messageId, o.machineId, o.name, o.bytes, o.digest, o.stored, now,
     );
     return this.oneMade(id)!;
+  }
+
+  /** By name. Of a new machine nothing was seen. */
+  seenResults(machineId: string): Map<string, SeenResult> {
+    const rows = this.db.all<SeenResult>('SELECT name, bytes, changed_at AS changedAt, digest FROM machine_results WHERE machine_id = ?', machineId);
+    return new Map(rows.map((row) => [row.name, row]));
+  }
+
+  sawResults(machineId: string, seen: Iterable<SeenResult>): void {
+    this.db.transaction(() => {
+      this.db.run('DELETE FROM machine_results WHERE machine_id = ?', machineId);
+      for (const { name, bytes, changedAt, digest } of seen) {
+        this.db.run('INSERT INTO machine_results (machine_id, name, bytes, changed_at, digest) VALUES (?, ?, ?, ?, ?)', machineId, name, bytes, changedAt, digest);
+      }
+    });
+  }
+
+  /** So many finished files a run has brought. A new version of one counts once. */
+  countMade(runId: string): number {
+    return this.db.get<{ n: number }>('SELECT COUNT(DISTINCT name) AS n FROM made_files WHERE run_id = ?', runId)!.n;
   }
 
   oneMade(id: string): MadeRecord | null {

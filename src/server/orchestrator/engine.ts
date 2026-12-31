@@ -1077,7 +1077,7 @@ export class OrchestrationEngine {
     const shared = this.questionToShare(opts);
     const rawContent = shared?.content ?? opts.content ?? '';
     const attachments = shared ? this.repo.listAttachmentsByMessage(shared.id) : opts.attachments;
-    if (rawContent.trim().length === 0 && (!attachments || attachments.length === 0)) {
+    if (rawContent.trim().length === 0 && !attachments?.length && !opts.givenFiles?.length) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
         message: 'Write something first.',
@@ -1130,17 +1130,25 @@ export class OrchestrationEngine {
     });
 
     const pictures = picturesAmong(attachments);
-    // Workflows and whatever starts by itself go without a workspace. Who needs the paid API for a picture has none either.
+    // Workflows and whatever starts by itself go without a workspace.
     const mayHaveMachine = !isPart && !extras?.unattended && (!opts.access || opts.access.machine === true);
-    const oneOf = mayHaveMachine
-      ? this.whoMayUseMachine(thread.id).filter((id) => !pictures || this.adapters.getCapabilities(id).supportsImages)
-      : [];
+    const oneOf = mayHaveMachine ? this.whoMayUseMachine(thread.id) : [];
     const wantsRelay = routingPolicy === 'manual' && (opts.mode ?? thread.defaultMode) === 'relay';
-    if (wantsRelay && pictures && !parsedMentions.mentionedAgents) {
-      this.assertStarterSeesPictures(opts.relayConfig?.[0] ?? thread.relayConfig[0], extras?.neverPaid);
-    }
+    const { mentionedAgents, hadAll } = parsedMentions;
+    const chosenAgents = opts.selectedAgents?.length ? opts.selectedAgents : thread.defaultAgents;
+    const firstStep = opts.relayConfig?.[0] ?? thread.relayConfig[0];
+    /** In a workspace pictures are files, so the first one there gets them whatever it can look at itself. */
+    const getsFiles = (starter: ProviderId | undefined): boolean => starter !== undefined && oneOf.includes(starter);
+    const assertStarterSees = (step: RelayStepConfig | undefined): void => {
+      if (pictures && !getsFiles(step?.agentId)) this.assertStarterSeesPictures(step, extras?.neverPaid || oneOf.length > 0);
+    };
+    if (wantsRelay && !mentionedAgents) assertStarterSees(firstStep);
+    /** Whom the question names or the owner chose. Null: Auto asks somebody, and that is one of `oneOf` when any is ready. */
+    const called = mentionedAgents ?? (routingPolicy === 'manual' ? chosenAgents : null);
+    const starter = (wantsRelay && !mentionedAgents && firstStep?.agentId) || called?.[0];
+    const goesIn = oneOf.length > 0 && !hadAll && (called === null || ((called.length === 1 || wantsRelay) && getsFiles(starter)));
 
-    const routeDecision = await routePrompt(
+    const route = (hasAttachments: boolean): Promise<RouteDecision> => routePrompt(
       {
         config: this.config,
         repo: this.repo,
@@ -1153,18 +1161,16 @@ export class OrchestrationEngine {
         quality: qualityHint,
         routing: routingPolicy,
         mode: routingPolicy === 'manual' ? (opts.mode ?? thread.defaultMode) : opts.mode,
-        selectedAgents:
-          routingPolicy === 'manual'
-            ? (opts.selectedAgents && opts.selectedAgents.length > 0
-                ? opts.selectedAgents
-                : thread.defaultAgents)
-            : opts.selectedAgents,
-        hasAttachments: Boolean(pictures),
+        selectedAgents: routingPolicy === 'manual' ? chosenAgents : opts.selectedAgents,
+        hasAttachments,
         prefer: PROVIDER_IDS.filter((id) => access?.agents[id]?.changes),
         ...(oneOf.length > 0 ? { oneOf } : {}),
         shownCompanies: opts.shownCompanies,
       },
     );
+    let routeDecision = await route(Boolean(pictures) && !goesIn);
+    // Auto took somebody whom the question names, and that one has no workspace.
+    if (pictures && goesIn && !routeDecision.agents.some((id) => oneOf.includes(id))) routeDecision = await route(true);
 
     const mode: RunMode = routeDecision.resolvedMode;
     const quality: QualityTier = opts.quality ?? routeDecision.quality ?? thread.defaultQuality;
@@ -1199,8 +1205,8 @@ export class OrchestrationEngine {
         routeDecision.leftOut,
       ));
       selectedAgents = dedupeProviders(relayConfig.map((step) => step.agentId));
-      if (pictures) this.assertStarterSeesPictures(relayConfig[0], extras?.neverPaid);
     }
+    if (mode === 'relay' && (team || goesIn)) assertStarterSees(relayConfig[0]);
 
     // A relay keeps its steps, so an agent that was left out may take part after all.
     if (routeDecision.leftOut) {
@@ -1254,8 +1260,12 @@ export class OrchestrationEngine {
       });
     }
 
+    // One AI, or several after each other. Side by side they would all work in the same folder.
+    const worksAlone = mode === 'relay' || (mode === 'parallel' && selectedAgents.length === 1);
+    const inMachine = worksAlone && selectedAgents.some((id) => oneOf.includes(id));
+
     // 4. Daily spend budget check.
-    if (!extras?.neverPaid) this.assertDailyBudget(selectedAgents, Boolean(pictures));
+    if (!extras?.neverPaid) this.assertDailyBudget(selectedAgents, Boolean(pictures) && !inMachine);
 
     // 5. Execute `before_turn` intercept hook chain (includes secret-guard veto/redact!)
     const hookResult = await this.hooks.runBeforeTurn({
@@ -1291,7 +1301,7 @@ export class OrchestrationEngine {
       notices.push(`Only ${nameAgents(selectedAgents)} takes part, so it does the work alone.`);
     }
 
-    if (pictures && !extras?.neverPaid) {
+    if (pictures && !extras?.neverPaid && !inMachine) {
       const apiImageAgents = selectedAgents.filter(
         (id) =>
           !this.adapters.getCapabilities(id).supportsImages && this.adapters.hasApiFallback(id),
@@ -1305,9 +1315,6 @@ export class OrchestrationEngine {
       }
     }
 
-    // One AI, or several after each other. Side by side they would all work in the same folder.
-    const worksAlone = mode === 'relay' || (mode === 'parallel' && selectedAgents.length === 1);
-    const inMachine = worksAlone && selectedAgents.some((id) => oneOf.includes(id));
     if (inMachine) assertNothingElseUsed(this.repo.db, thread.id);
     if (opts.givenFiles?.length && !inMachine) {
       throw new AppError({
@@ -1441,7 +1448,7 @@ export class OrchestrationEngine {
     }
     const mix = this.mixNotice(txResult.run);
     if (mix) notices.push(mix);
-    if (attachments && attachments.length > (pictures?.length ?? 0)) {
+    if (attachments && attachments.length > (pictures?.length ?? 0) && !accessOf(txResult.run)?.machine) {
       notices.push(...this.fileNotices(txResult.run));
     }
 
@@ -3006,7 +3013,7 @@ export class OrchestrationEngine {
     const mayUse = (id: ProviderId) => this.accessIfChosen(handle.runId, id);
     const standIn = await pickStandIn({ config: this.config, repo: this.repo, adapters: this.adapters }, route, {
       prompt: handle.triggerPrompt,
-      hasAttachments: Boolean(handle.attachments?.length),
+      hasAttachments: Boolean(handle.attachments?.length) && !access?.machine,
       hasSameAccess: (id) => canDoWorkOf(mayUse(id), mayUse(agentId)),
       onlySame: access?.machine !== undefined,
       prefer: this.adapters.ids().filter((id) => mayUse(id).changes),
@@ -6351,6 +6358,8 @@ export class OrchestrationEngine {
           !this.adapters.getCapabilities(opts.agentId).supportsImages &&
           this.adapters.hasApiFallback(opts.agentId);
         const overApi = Boolean(opts.forceApiFallback || needsImageApiFallback);
+        /** An answer that was meant for the workspace still comes when it goes without. It is told which pictures it does not see. */
+        const cannotSee = inMachine && !overApi && !this.adapters.getCapabilities(opts.agentId).supportsImages;
         if (copy?.isOn && !overApi && this.usesFolder(opts.runId, opts.agentId)) {
           await untilStopped(copy.open(), msgController.signal);
           startMs = Date.now();
@@ -6371,6 +6380,7 @@ export class OrchestrationEngine {
                 threadId: opts.threadId, runId: opts.runId, messageId: opts.message.id, agent: opts.agentId, signal: msgController.signal,
               });
               if (!machine) this.leaveOutMachine(opts.runId);
+              for (const notice of machine?.notices ?? []) this.publishNotice(opts, notice);
               machine?.signal.addEventListener('abort', () => {
                 if (succeeded || msgController.signal.aborted) return;
                 machineEnded = machine!.signal.reason as MachineEnded;
@@ -6423,6 +6433,9 @@ export class OrchestrationEngine {
             const isTimed = followUp !== null && this.config.wallTimeoutMs > 0 && !isLinked;
             const wallTimeoutMs = this.config.wallTimeoutMs - (isTimed ? workedMs() : 0);
             if (isTimed && wallTimeoutMs < MIN_ROUND_MS) break;
+            // What the owner sent lies in the workspace. Whoever answers without it gets the files in the question.
+            const filesInstead = inMachine && !machine && smallRoom === null ? this.filesInstead(opts.runId, opts.agentId) : [];
+            const question = [...filesInstead, opts.prompt].join('\n\n');
             const again =
               changes && copy?.changed.some(({ by }) => by.some((b) => b.messageId === opts.retriedFromMessageId));
             const behind = [again ? EARLIER_CHANGES_NOTE : '', followUp?.prompt ?? ''];
@@ -6458,7 +6471,7 @@ export class OrchestrationEngine {
               projectName,
               ...(changes ? { changes } : {}),
               ...(sentTexts ? { sentTexts } : {}),
-              hasAttachedFiles: hasAttachedFiles(opts.prompt),
+              hasAttachedFiles: hasAttachedFiles(question),
               hasSources: (opts.sources?.length ?? 0) > 0,
               ...(toolFacts ? { tools: toolFacts } : {}),
               ...(machine ? { machine: machine.paragraph } : {}),
@@ -6476,7 +6489,7 @@ export class OrchestrationEngine {
               texts = small.texts;
               missed = small.missed;
             } else {
-              const prompt = [opts.prompt, ...behind].filter(Boolean).join('\n\n');
+              const prompt = [question, ...behind].filter(Boolean).join('\n\n');
               const room =
                 this.roomForTexts(opts.agentId, prompt, turn?.rules ?? '') -
                 Buffer.byteLength(followUp?.projectText ?? '') -
@@ -6501,7 +6514,7 @@ export class OrchestrationEngine {
               ...(followUp ? { planOnly: true } : {}),
               ...(access ? { access } : {}),
               quality: opts.quality,
-              attachments: opts.attachments,
+              attachments: machine || cannotSee ? undefined : opts.attachments,
               maxOutputTokens: this.config.maxOutputTokens,
               maxBudgetUsd: isLinked ? this.budgetLeft((opts.handle?.runCostUsd ?? 0) + (bill.paidUsd ?? 0)) : this.config.maxRunCostUsd,
               wallTimeoutMs,
@@ -7051,8 +7064,7 @@ export class OrchestrationEngine {
   private whyNoMachine(threadId: string, agent: ProviderId): string {
     if (!isBuiltIn(agent)) return 'A linked AI cannot use one.';
     if (!this.machines.agentsFor(threadId).includes(agent)) return 'You have not let it use one.';
-    if (this.adapters.costsMoney(agent)) return 'The paid API cannot use one.';
-    return this.adapters.getCapabilities(agent).machine === 'yes' ? 'It cannot look at pictures there.' : 'It has to be updated first.';
+    return this.adapters.costsMoney(agent) ? 'The paid API cannot use one.' : 'It has to be updated first.';
   }
 
   /** What was started in the workspace ends, and the next one who waits gets it. After a stop it goes off at once. */
@@ -7215,11 +7227,24 @@ export class OrchestrationEngine {
   /** The text files that belong to a turn of this run: its own, and those of the messages before it. */
   private filesFor(run: RunRecord, runs = this.runsUpTo(run)): ConversationFiles {
     const questions = new Set([run, ...runs].map((r) => r.triggerMsgId));
-    return pickFiles(
-      this.repo.listAttachmentsByThread(run.threadId).filter((a) => questions.has(a.messageId)),
-      run.triggerMsgId,
-      fileTextLimit(this.config.contextBudgetTokens),
-    );
+    const elsewhere = this.machines.givenIn(run.threadId).filter(({ messageId }) => messageId !== null && questions.has(messageId));
+    return {
+      ...pickFiles(
+        this.repo.listAttachmentsByThread(run.threadId).filter((a) => questions.has(a.messageId)),
+        run.triggerMsgId,
+        fileTextLimit(this.config.contextBudgetTokens),
+      ),
+      ...(elsewhere.length > 0 ? { elsewhere: elsewhere.map(({ name }) => name) } : {}),
+    };
+  }
+
+  /** For an answer that goes without the workspace of its run: the files as every other answer gets them. */
+  private filesInstead(runId: string, agent: ProviderId): string[] {
+    const run = this.repo.getRun(runId);
+    if (!run) return [];
+    const { elsewhere = [], ...files } = this.filesFor(run);
+    const unseen = this.adapters.getCapabilities(agent).supportsImages ? [] : (this.attachmentsOf(run) ?? []).map(({ filename }) => filename);
+    return fenceFiles({ ...files, elsewhere: [...elsewhere, ...unseen] });
   }
 
   private takeRound(
@@ -8632,7 +8657,8 @@ export class OrchestrationEngine {
       ...sources,
       currentPrompt,
       currentRunId,
-      ...(current ? { fileBlocks: fenceFiles(this.filesFor(current, sources.runs)) } : {}),
+      // Where there is a workspace they lie in it. Whoever answers without one gets them when it is asked.
+      ...(current && !accessOf(current)?.machine ? { fileBlocks: fenceFiles(this.filesFor(current, sources.runs)) } : {}),
       volatileBlocks,
       budgetTokens,
       ...(nonce ? { nonce } : {}),
@@ -8990,7 +9016,7 @@ export class OrchestrationEngine {
   /** The same for a run that is there already. One that must not cost money cannot be given to a paid API. */
   private assertBudgetFor(run: RunRecord, agents: readonly ProviderId[], forced = false): void {
     if (forced || !readExtras(run)?.neverPaid) {
-      return this.assertDailyBudget(agents, this.attachmentsOf(run) !== undefined, forced);
+      return this.assertDailyBudget(agents, this.attachmentsOf(run) !== undefined && !accessOf(run)?.machine, forced);
     }
     if (agents.some((id) => !this.adapters.costsMoney(id))) return;
     throw new AppError({

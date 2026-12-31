@@ -12,6 +12,8 @@ export interface MachineTurnOpen {
   gateway: TurnGateway;
   /** Stands in the instructions, behind the facts of the turn. */
   paragraph: string;
+  /** What the owner should know before the answer comes, such as a file that did not go in. */
+  notices: string[];
   /** Aborted with a `MachineEnded` when the workspace is gone before the answer is written. */
   signal: AbortSignal;
   /** What it started ends, and what is finished is fetched. After a stop the workspace goes off at once instead. Never rejects. */
@@ -73,6 +75,8 @@ export interface Machines {
   givenIn(threadId: string): GivenFile[];
   /** Null: this answer had no workspace. */
   answerOf(messageId: string): MachineAnswer | null;
+  /** So many finished files the answers of a run have brought. */
+  countMade(runId: string): number;
   /** `path`: of the copy on the Mac. Null: there is none. */
   made(id: string): { file: MadeFile; path: string | null } | null;
 
@@ -117,6 +121,7 @@ export const NO_MACHINES: Machines = {
   takeBack: async () => {},
   givenIn: () => [],
   answerOf: () => null,
+  countMade: () => 0,
   made: () => null,
   recover: () => {},
   tidy: () => {},

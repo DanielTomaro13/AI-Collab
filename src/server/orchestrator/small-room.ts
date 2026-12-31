@@ -152,28 +152,29 @@ function cutTexts(texts: readonly string[], chars: number, whole: number): strin
  * The files that came with the question first, cut with the visible mark when they are too long, then earlier ones from
  * new to old as long as they fit whole.
  */
-function fitFiles({ shown, leftOut }: ConversationFiles, tokens: number): ConversationFiles {
+function fitFiles({ shown, leftOut, elsewhere }: ConversationFiles, room: number): ConversationFiles {
   const own = shown.filter(({ isNew }) => isNew);
   const earlier = shown.filter(({ isNew }) => !isNew);
   const sizeOfFiles = (files: Partial<ConversationFiles>) => sizeOf(fenceFiles({ shown: [], leftOut: [], ...files }));
   const newest = (names: readonly string[]) => names.slice(-MAX_LEFT_OUT_NAMED);
+  const tokens = room - (elsewhere ? sizeOfFiles({ elsewhere }) : 0);
 
   const forNames = Math.min(tokens / 4, sizeOfFiles({ leftOut: newest([...leftOut, ...earlier.map(({ name }) => name)]) }));
   const forOwn = tokens - forNames - sizeOfFiles({ shown: own.map((file) => ({ ...file, text: '' })) });
   const texts = forOwn < LEAST_PIECE ? own.map(() => '') : fitTextsTo(own.map(({ text }) => text), forOwn);
   const kept = own.map((file, i) => ({ ...file, text: texts[i]! })).filter(({ text }) => text);
   const gone = own.filter((_, i) => !texts[i]).map(({ name }) => name);
-  let room = tokens - sizeOfFiles({ shown: kept });
+  let free = tokens - sizeOfFiles({ shown: kept });
   for (const file of earlier.reverse()) {
     const size = sizeOfFiles({ shown: [file] });
-    if (size > room) gone.unshift(file.name);
+    if (size > free) gone.unshift(file.name);
     else {
-      room -= size;
+      free -= size;
       kept.unshift(file);
     }
   }
   const named = newest([...leftOut, ...gone]);
-  return { shown: kept, leftOut: sizeOfFiles({ leftOut: named }) <= room ? named : [] };
+  return { shown: kept, leftOut: sizeOfFiles({ leftOut: named }) <= free ? named : [], ...(elsewhere ? { elsewhere } : {}) };
 }
 
 const isLess = ({ shown }: ConversationFiles, sent: ConversationFiles): boolean =>

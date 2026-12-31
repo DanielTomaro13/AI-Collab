@@ -215,8 +215,12 @@ export interface MachineDetail extends MachineView {
 export interface MachineAnswer {
   steps: MachineStep[];
   made: MadeFile[];
+  /** So many more are only in the workspace, because an answer brings no more than `madeFiles`. */
+  moreMade?: number;
   /** What left the workspace while the answer was written, counted outside. Null: not counted. */
   sentBytes: number | null;
+  /** The workspace ended before the answer did. After `time` the next message goes on: `GO_ON`. */
+  endedBy?: MachineEnd;
 }
 
 /** What only takes away. Whatever gives more is done on the Mac. */
@@ -314,6 +318,9 @@ export const LINE_END_WORDS: Record<LineEnd, string> = {
  * answer. `closed`: something on the Mac has to be looked at first, and the words say what. `app`: the app itself ends.
  */
 export type MachineEnd = 'stopped' | 'taken' | 'time' | 'mac_full' | 'all_full' | 'away' | 'closed' | 'app';
+
+/** What a tap on "Go on" sends. */
+export const GO_ON = 'Go on';
 
 /** What the owner types on the Mac to set workspaces up. */
 export const MACHINES_COMMAND = 'npm run workspaces';

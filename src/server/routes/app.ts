@@ -269,7 +269,7 @@ const StartRunSchema = z
   .refine(
     (v) =>
       ((v.content ?? v.prompt ?? '').trim().length > 0) ||
-      Boolean(v.attachments && v.attachments.length > 0),
+      Boolean(v.attachments?.length || v.givenFiles?.length),
     { message: 'Prompt content or at least one attachment is required.' },
   );
 
