@@ -223,7 +223,8 @@ export function createMachines(deps: MachinesDeps): Machines {
       if (!(error instanceof LineEnded)) throw error;
       const away = new MachineEnded('away');
       await now.holder.stop(machineId, away);
-      throw away;
+      // The holder may know better why it is gone.
+      throw ended.aborted ? ended.reason : away;
     }
     const of = { threadId, runId, messageId, agent };
     store.answerBegins({ ...of, machineId }, clock.now());

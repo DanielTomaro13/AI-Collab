@@ -400,6 +400,23 @@ describe('the look every few seconds', { timeout: 60_000 }, () => {
     expect(endOf(hold)).toBe('away');
     expect(await at.areOn()).toEqual([]);
   });
+
+  it.each([
+    ['a hole was found there', (at: Held) => writeWall(at.db, { at: 2, checkedFor: 'home', lines: [{ to: 'internet', found: 'open' }, { to: 'this_mac', found: 'closed' }, { to: 'home_network', found: 'open' }] }), 'closed', 'The workspace can reach your home network, so it stays closed.'],
+    ['all of them were switched off there', (at: Held) => lowerSetup(at.db, { isOn: false }), 'taken', 'You took the workspace away. The files are still there.'],
+  ])('says why one is gone that was switched off on the Mac: %s', async (_what, onMac, why, words) => {
+    const at = held();
+    at.place.kind = 'vm';
+    writeWall(at.db, { at: 1, checkedFor: 'home', lines: [{ to: 'internet', found: 'open' }, { to: 'this_mac', found: 'closed' }] });
+    const hold = await at.take(at.thread('A'));
+    const { line } = await hold.wake();
+    onMac(at);
+    await line.close();
+    // The answer that works there notices it first, long before the next look.
+    await at.holder.stop(hold.machineId, new MachineEnded('away'));
+    expect(endOf(hold)).toBe(why);
+    expect((hold.signal.reason as MachineEnded).message).toBe(words);
+  });
 });
 
 describe('what the owner does', { timeout: 60_000 }, () => {

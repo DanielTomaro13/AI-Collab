@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { isClosedOff, MACHINE_LIMITS, macFullWords, type MachineSize, type MachineState } from '../../shared/machines.js';
+import { isClosedOff, MACHINE_LIMITS, macFullWords, whyClosed, type MachineSize, type MachineState } from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
 import type { Clock } from '../clock.js';
 import type { Logger } from '../logger.js';
@@ -432,12 +432,21 @@ export class Holder {
     this.look();
   }
 
+  /** Why one does not answer any more. What somebody has done on the Mac, past this app, says more than that it is gone. */
+  private whyGone(): MachineEnded {
+    const setup = this.deps.setup();
+    if (setup && !setup.isOn) return new MachineEnded('taken');
+    const words = setup && !this.isClosedOff() ? whyClosed(setup.wall) : null;
+    return words ? new MachineEnded('closed', words) : new MachineEnded('away');
+  }
+
   /**
    * Switches it off, whoever uses it. Null: every one, and nobody waits any more. Whoever used it gets `why`. Resolves when it
    * is off.
    */
   async stop(machineId: string | null, why = new MachineEnded('stopped'), quietly?: Using): Promise<void> {
     const isMeant = (id: string): boolean => machineId === null || machineId === id;
+    if (why.why === 'away') why = this.whyGone();
     if (!quietly) this.endWaits((one) => isMeant(one.machineId), why);
     for (const [stop, id] of this.byOwner) if (isMeant(id)) stop.abort(why);
     const { user } = this;
