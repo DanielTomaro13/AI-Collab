@@ -79,13 +79,13 @@ export function readMessages(json: string): RpcMessage[] {
 }
 
 /** Cuts a stream of bytes into lines, also empty ones. A line that is too long ends it. */
-export function byLine(onLine: (line: string) => void, onTooLong: () => void): (chunk: Buffer) => void {
+export function byLine(onLine: (line: string) => void, onTooLong: () => void, mostBytes = MAX_ANSWER_BYTES): (chunk: Buffer) => void {
   let parts: Buffer[] = [];
   let size = 0;
   let over = false;
   const add = (part: Buffer): void => {
     size += part.length;
-    if (size > MAX_ANSWER_BYTES) {
+    if (size > mostBytes) {
       over = true;
       parts = [];
       onTooLong();
