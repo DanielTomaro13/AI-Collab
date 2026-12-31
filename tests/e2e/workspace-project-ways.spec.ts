@@ -206,6 +206,8 @@ test('the button to what is new gives way while a yes to going back is asked for
   await expect(next).toHaveCount(0);
   await button(box, 'Not now').evaluate((el: HTMLElement) => el.click());
   await expect(box).toHaveCount(0);
+  // The keyboard goes back to the button, and what is on screen with it.
+  await expect(button(page, /^Go back$/)).toBeFocused();
   await page.locator('.feed-container').evaluate((feed) => feed.scrollTo(0, 0));
   await expect(next).toBeVisible();
 });
