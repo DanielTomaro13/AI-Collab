@@ -1,1 +1,305 @@
 /* What the AIs remember: the page "Remembered", its part on the page of an AI, and the line below an answer. */
+.memory-page,
+.memory-section,
+.memory-suggests {
+  display: flex;
+  flex-direction: column;
+}
+
+.memory-page {
+  gap: 16px;
+}
+
+.memory-section {
+  gap: 6px;
+}
+
+.memory-suggests {
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.memory-page:focus,
+.memory-section:focus,
+.line-editor:focus {
+  outline: none;
+}
+
+.memory-section > h3,
+.memory-section > h4,
+.memory-page p,
+.memory-of-ai p,
+.line-editor p,
+.line-editor-quote,
+.suggestion > * {
+  margin: 0;
+}
+
+.memory-section > h3,
+.memory-section > h4 {
+  font-size: calc(13 * var(--px));
+  font-weight: 650;
+  color: var(--text-secondary);
+}
+
+/* A line --------------------------------------------------------------------------------------- */
+
+.memory-lines {
+  display: flex;
+  flex-direction: column;
+  margin: -4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memory-line + .memory-line {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.memory-line.is-open {
+  padding: 12px;
+  border: 1.5px solid var(--accent);
+  border-radius: var(--radius-md);
+}
+
+.memory-lines > .memory-line.is-open {
+  margin: 6px 0;
+}
+
+.memory-line.is-open + .memory-line {
+  border-top-color: transparent;
+}
+
+.memory-line-words,
+.memory-for-all {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 0 2px;
+  font-size: calc(15 * var(--px));
+  line-height: 1.4;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* It can still be read while the Mac is away. */
+.memory-line-words:disabled {
+  opacity: 1;
+}
+
+.memory-line-words:disabled .memory-line-go {
+  visibility: hidden;
+}
+
+.memory-line-go {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  transform: rotate(-90deg);
+}
+
+.memory-line-from {
+  padding-bottom: 8px;
+  font-size: calc(12.5 * var(--px));
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* As high as a finger needs it, without making the line higher. */
+.memory-line-thread {
+  position: relative;
+  padding: 0;
+  font-size: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.memory-line-thread::after {
+  content: '';
+  position: absolute;
+  inset: -10px -6px -14px;
+}
+
+.memory-line-newer {
+  padding-bottom: 10px;
+  font-size: calc(13.5 * var(--px));
+  overflow-wrap: anywhere;
+}
+
+.memory-for-all {
+  padding: 8px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.memory-add {
+  align-self: flex-start;
+}
+
+.memory-fill {
+  font-size: calc(13 * var(--px));
+  font-weight: 650;
+  color: var(--warning-ink);
+}
+
+.memory-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 8px;
+  margin: 0 -10px;
+}
+
+/* The editor ----------------------------------------------------------------------------------- */
+
+.line-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.line-editor-quote {
+  max-height: 11em;
+  padding: 10px 12px;
+  overflow-y: auto;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  font-size: calc(14 * var(--px));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.line-editor-field {
+  width: 100%;
+  padding: 10px 12px;
+  resize: none;
+  field-sizing: content;
+  min-height: calc(2lh + 22px);
+  line-height: 1.4;
+}
+
+.line-editor-count {
+  font-size: calc(12.5 * var(--px));
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.line-editor-count.is-problem {
+  color: var(--warning-ink);
+}
+
+.line-editor-for {
+  gap: 6px;
+}
+
+.line-editor-for legend {
+  margin-bottom: 6px;
+}
+
+.line-editor-for .choice-row {
+  min-height: 44px;
+}
+
+.line-editor-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.line-editor-buttons .danger {
+  margin-left: auto;
+}
+
+/* A sentence that waits for a yes or a no ------------------------------------------------------ */
+
+.suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.memory-section > .suggestion {
+  background: var(--accent-soft);
+}
+
+.suggestion-title {
+  font-size: calc(13 * var(--px));
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.suggestion-words {
+  font-size: calc(15 * var(--px));
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.suggestion-acts,
+.suggestion-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.suggestion-acts {
+  justify-content: space-between;
+  margin-bottom: -4px;
+}
+
+/* Looks like words that can be changed. Its size keeps an iPhone from zooming in. */
+.suggestion-for {
+  max-width: 100%;
+  min-height: 44px;
+  margin-left: -4px;
+  padding: 0 26px 0 4px;
+  field-sizing: content;
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--text-secondary);
+}
+
+.suggestion-for:hover:not(:disabled) {
+  background-color: var(--bg-surface-2);
+}
+
+.suggestion-buttons .btn-secondary {
+  padding: 0 12px;
+}
+
+.suggestion-buttons .btn-ghost {
+  margin-right: -2px;
+}
+
+/* On the page of an AI ------------------------------------------------------------------------- */
+
+.goes-along {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.goes-along .fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.goes-along h4 {
+  margin: 0 0 4px;
+  font-size: calc(13 * var(--px));
+}
+
+.goes-along-text {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  font-family: var(--font-mono);
+  font-size: calc(12.5 * var(--px));
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

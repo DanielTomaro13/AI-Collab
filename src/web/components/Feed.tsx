@@ -69,6 +69,7 @@ import { UnsentAnswers } from './UnsentAnswers.js';
 import { QuestionCard } from './connections/QuestionCard.js';
 import { ToolCallsHere } from './connections/UsedCalls.js';
 import { ReadyCards } from './library/ReadyCards.js';
+import { SuggestionLine } from './memory/SuggestionLine.js';
 import { NewsCard } from './schedules/NewsCard.js';
 import { NextTime } from './schedules/NextTime.js';
 import { TaskHeading, timeOf } from './schedules/TaskHeading.js';
@@ -489,6 +490,12 @@ const TurnBlock = memo(function TurnBlock({
           onToast={onToast}
         />
       )}
+
+      {singleRun && !isRunActive(singleRun.status) && (
+        <ErrorBoundary fallback={null}>
+          <SuggestionLine runId={singleRun.id} providers={providers} />
+        </ErrorBoundary>
+      )}
     </section>
   );
 });
@@ -745,8 +752,12 @@ const FeedView = memo(function FeedView({
       setHasUnseenBelow(false);
       return;
     }
-    let target = el.scrollHeight - el.clientHeight;
     const question = el.querySelector('.turn-block:last-of-type');
+    // What could be remembered comes below the answer without moving it while somebody reads.
+    const line = question?.querySelector(':scope > .suggestion');
+    const above = line?.previousElementSibling;
+    const below = line && above ? line.getBoundingClientRect().bottom - above.getBoundingClientRect().bottom : 0;
+    let target = el.scrollHeight - el.clientHeight - below;
     if (question && !toTheEndRef.current && !needsOwner) {
       const top = question.getBoundingClientRect().top - el.getBoundingClientRect().top;
       target = Math.min(target, el.scrollTop + top - 12);
