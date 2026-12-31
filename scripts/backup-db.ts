@@ -62,7 +62,13 @@ function main(): void {
       process.stdout.write('The keys of AIs that you linked are not in the backup. On another Mac you have to link them again: npm run ais\n');
     }
     if (holds('machine_setup')) {
-      process.stdout.write('What is in your workspaces is not in the backup. After you go back to it they are off, and on another Mac you make them again: npm run workspaces\n');
+      const nor = [
+        holds('machine_projects') ? ', nor what is needed to compare it' : '',
+        holds('machine_states') ? ', nor the moments you can go back to' : '',
+      ].join('');
+      process.stdout.write(
+        `What is in your workspaces is not in the backup${nor}. After you go back to it they are off, and on another Mac you make them again: npm run workspaces\n`,
+      );
     }
   } finally {
     client.close();
