@@ -66,6 +66,28 @@ function untagged(text: string, question: string) {
   return words && sentences.includes(bare(words)) && text.slice(0, last.start).trim() ? { span: last, words } : null;
 }
 
+/** The tag in its other spellings, and as an element, in a comment or as a key. */
+const ODD_TAG = /ai[-_\u2010-\u2015]collab[-_\u2010-\u2015]remember/i;
+/** Nothing but the tag and signs, in one or two lines right in front of the object, and the fence that they stand in. */
+const ODD_OPENING = new RegExp(
+  `(?:^|\\n)(?:[ \\t]*(?:\`{3,}|~{3,})[ \\t]*(?:json|xml|html)[ \\t]*\\n)?[^\\p{L}\\p{N}\\n]*(?:${ODD_TAG.source}[^\\p{L}\\p{N}]*)?$`,
+  'iu',
+);
+
+/** The block in another dress: the very last thing in an answer. */
+function oddlyTagged(text: string) {
+  const last = findLooseObjects(text).at(-1);
+  const inner = z.record(z.string(), z.unknown()).safeParse(Object.values(last?.value ?? {})[0]).data;
+  const words = last && (wordsIn(last.value) ?? wordsIn(inner ?? null));
+  if (!words || /[\p{L}\p{N}]/u.test(text.slice(last.end).replace(ODD_TAG, ''))) return null;
+  const opening = ODD_OPENING.exec(text.slice(0, last.start));
+  if (!opening || text.slice(0, opening.index).trim() === '') return null;
+  return ODD_TAG.test(opening[0] + (inner ? last.rawJson : '')) ? { span: { start: opening.index, end: text.length }, words } : null;
+}
+
+/** The line that some AIs draw above the block, and that would now end the answer. */
+const withoutLastRule = (text: string): string => text.replace(/\n[ \t]*\n[ \t]*(?:-{3,}|\*{3,}|_{3,})$/, '').trimEnd();
+
 /** Takes the block off an answer. Other JSON, and blocks with another tag, are part of the answer. */
 export function extractRemember(text: string, question: string): { cleanText: string; words: string | null } {
   const blocks = findTrailerBlocks(text).filter(({ tag }) => tag === REMEMBER_TAG);
@@ -74,9 +96,9 @@ export function extractRemember(text: string, question: string): { cleanText: st
     // An answer that was stopped can end in the middle of the closing fence.
     if (/^\s*[`~]{1,2}\s*$/.test(text.slice(last.end))) last.end = text.length;
     const words = blocks.toReversed().map(({ value }) => wordsIn(value)).find(Boolean) ?? null;
-    return { cleanText: removeSpans(text, blocks), words };
+    return { cleanText: withoutLastRule(removeSpans(text, blocks)), words };
   }
-  const found = untagged(text, question);
-  if (found) return { cleanText: removeSpans(text, [found.span]), words: found.words };
+  const found = untagged(text, question) ?? oddlyTagged(text);
+  if (found) return { cleanText: withoutLastRule(removeSpans(text, [found.span])), words: found.words };
   return { cleanText: withoutCutOpening(text), words: null };
 }

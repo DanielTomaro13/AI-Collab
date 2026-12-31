@@ -89,17 +89,20 @@ export function splitTrailers(text: string, streaming: boolean): { visible: stri
   return { visible: kept.join('\n').replace(/\n{3,}/g, '\n\n').trim(), blocks };
 }
 
-const REMEMBER = `${TAG}remember`;
 /** The tag on a line of its own, or right in front of its object. A sentence about the tag is neither. */
 const REMEMBER_LINE = /^[\s>#*_`]*ai-collab-remember[\s*_`:]*(?:\{|$)/i;
 const REMEMBER_FENCE = /^(?:json\s+)?ai-collab-remember\b/i;
+
+/** The same in another dress, as a comment or a key for example. In a finished answer the Mac has taken it out. */
+const REMEMBER_ODD =
+  /(?:^|\n)(?:[ \t]*(?:`{3,}|~{3,})[ \t]*(?:json|xml|html)[ \t]*\n)?[^\p{L}\p{N}\n]*ai[-_\u2010-\u2015]collab[-_\u2010-\u2015]remember[^\p{L}\p{N}]*(?:wo?r?d?|words[^]*)?$/iu;
 
 /**
  * An answer without the block that points at something to remember. All other JSON in an answer is for people. Where text
  * follows on the block of a finished answer, the answer is about such blocks and stays as it is.
  */
 function withoutRemember(text: string, streaming: boolean): string {
-  if (!text.toLowerCase().includes(REMEMBER)) return text;
+  if (!/collab.remember/i.test(text)) return text;
   const lines = text.replace(/([^\n`])(`{3,}\s*(?:json\s+)?ai-collab-remember)/gi, '$1\n$2').split('\n');
   let i = 0;
   while (i < lines.length) {
@@ -122,7 +125,7 @@ function withoutRemember(text: string, streaming: boolean): string {
     }
     i = end;
   }
-  return text;
+  return streaming ? text.replace(REMEMBER_ODD, '') : text;
 }
 
 /** What a message says to people, without the JSON some kinds end with. */
