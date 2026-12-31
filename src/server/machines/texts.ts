@@ -3,6 +3,10 @@ import { WORKSPACE_STATE_TAG } from '../orchestrator/prompts.js';
 import { FROM_YOU } from './into.js';
 import { RESULTS } from './made.js';
 import type { MachineFolders } from './places/types.js';
+import type { ToldProject } from './project/types.js';
+import { projectParagraph } from './told-project.js';
+
+export { PROJECT_PROMPT_HASH } from './told-project.js';
 
 /**
  * What an AI reads about its workspace, and only in an answer that has one. It is called a computer here, because the
@@ -28,7 +32,16 @@ const MATERIAL =
 /** Of its own, because a run without a workspace is told the same as before there were any. */
 export const MACHINE_PROMPT_HASH = createHash('sha256').update(JSON.stringify([WHAT_IT_IS, HOW, WHAT_IS_THERE, MATERIAL])).digest('hex');
 
-/** `state`: what is there now, already fenced as data. */
-export function machineParagraph({ folders, state = '' }: { folders: Pick<MachineFolders, 'work'>; state?: string }): string {
-  return [`${WHAT_IT_IS} Your folder is ${folders.work}. ${HOW} ${WHAT_IS_THERE}`, MATERIAL, state].filter(Boolean).join('\n\n');
+/** `project`: the one that is in it. `state`: what is there now, already fenced as data. */
+export function machineParagraph({ folders, project, state = '' }: {
+  folders: Pick<MachineFolders, 'work'>;
+  project?: Pick<ToldProject, 'inside' | 'suggests' | 'hasMedia'> | null;
+  state?: string;
+}): string {
+  return [
+    `${WHAT_IT_IS} Your folder is ${folders.work}. ${HOW} ${WHAT_IS_THERE}`,
+    project ? projectParagraph(project, folders) : '',
+    MATERIAL,
+    state,
+  ].filter(Boolean).join('\n\n');
 }

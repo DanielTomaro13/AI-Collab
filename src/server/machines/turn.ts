@@ -5,6 +5,7 @@ import type { CallWatch, GatewayTool, ToolAnswer, TurnParts } from '../connectio
 import { MachineEnded } from './ended.js';
 import type { Hold, Woken } from './holder.js';
 import { LineEnded, patience, Refused, type JobLook } from './line.js';
+import type { ToldProject } from './project/types.js';
 import type { MachineStore } from './store.js';
 import { MACHINE_TOOL_DEFS, type MachineToolDef, type StepResult } from './tools.js';
 
@@ -18,6 +19,8 @@ export interface TurnDeps {
   /** For tests, which want to see the end of a long answer. */
   answerMs?: number;
   tools?: readonly MachineToolDef[];
+  /** The project that is in the workspace during this answer. */
+  project?: Pick<ToldProject, 'suggests' | 'staysThere'> | null;
 }
 
 export interface TurnOf {
@@ -97,7 +100,7 @@ export class MachineTurn implements TurnParts {
     }
     try {
       const result = await def.run(args, {
-        id, signal, agent: this.of.agent, line: this.woken.line, folders: this.woken.folders, jobs: this.started,
+        id, signal, agent: this.of.agent, line: this.woken.line, folders: this.woken.folders, jobs: this.started, project: this.deps.project,
       });
       this.note(id, result);
       return { text: result.text, isError: result.isError === true };
