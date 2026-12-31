@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MachineLine } from '../src/server/machines/line.js';
 import { flagsFor, NETWORK_RULES, whatDiffers, type NewMachine } from '../src/server/machines/places/vm.js';
 import { LINUX_IMAGES } from '../src/server/machines/prepare.js';
@@ -218,6 +218,34 @@ describe('the life of a machine', () => {
     expect(fs.readdirSync(logsOf(vm, ref))).toEqual(['exec.log']);
     const all = fs.readdirSync(vm.dir, { recursive: true, encoding: 'utf8' }).map((name) => path.join(vm.dir, name)).filter((file) => fs.statSync(file).isFile() && !file.endsWith('calls.jsonl'));
     expect(all.filter((file) => fs.readFileSync(file).includes('a secret word'))).toEqual([]);
+  });
+
+  it('deletes nothing behind a link that lies in the place of what was written down', async () => {
+    const vm = await withMachine();
+    const theirs = path.join(vm.root, 'letters');
+    fs.mkdirSync(theirs);
+    fs.writeFileSync(path.join(theirs, 'a.txt'), 'x');
+    await vm.place.wake(vm.ref);
+    fs.rmSync(logsOf(vm, vm.ref), { recursive: true });
+    fs.symlinkSync(theirs, logsOf(vm, vm.ref));
+    await vm.place.off(vm.ref);
+    await vm.place.remove(vm.ref);
+    expect(await vm.place.list()).toEqual([]);
+    expect(fs.readdirSync(theirs)).toEqual(['a.txt']);
+  });
+
+  it('counts its disk once at a time, however often somebody asks', async () => {
+    const vm = await withMachine();
+    const root = path.dirname(logsOf(vm, vm.ref));
+    fs.writeFileSync(path.join(root, 'disk'), Buffer.alloc(10_000, 1));
+    const open = vi.spyOn(fs.promises, 'opendir');
+    const [first, second] = await Promise.all([vm.place.bytes(vm.ref), vm.place.bytes(vm.ref)]);
+    expect(first).toBeGreaterThanOrEqual(10_000);
+    expect(second).toBe(first);
+    expect(open.mock.calls.filter(([dir]) => dir === root)).toHaveLength(1);
+    await vm.place.bytes(vm.ref);
+    expect(open.mock.calls.filter(([dir]) => dir === root)).toHaveLength(2);
+    open.mockRestore();
   });
 
   it('takes no disk that this computer does not have, and says so when there is too little', async () => {

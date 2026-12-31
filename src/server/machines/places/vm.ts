@@ -234,6 +234,7 @@ export function vmPlace(options: VmOptions): VmPlace {
   const awake = new Set<string>();
   const lines = new Map<string, Set<ChildProcess>>();
   const waking = new Map<string, { stop: AbortController; isOver: Promise<unknown> }>();
+  const counting = new Map<string, Promise<number>>();
   /** Whoever prepares, tries or deletes everything does it alone. */
   let turn: Promise<unknown> = Promise.resolve();
   const alone = <T>(what: () => Promise<T>): Promise<T> => {
@@ -316,8 +317,10 @@ export function vmPlace(options: VmOptions): VmPlace {
    */
   function emptyLogs(ref: string): void {
     const logs = path.join(machineDir(folder, ref), 'logs');
-    for (const name of fs.existsSync(logs) ? fs.readdirSync(logs) : []) fs.rmSync(path.join(logs, name), { recursive: true, force: true });
-    if (fs.existsSync(logs)) fs.mkdirSync(path.join(logs, 'exec.log'), { mode: 0o500 });
+    // Only the folder itself. Behind a link lies something else.
+    if (!fs.existsSync(logs) || fs.realpathSync(logs) !== logs) return;
+    for (const name of fs.readdirSync(logs)) fs.rmSync(path.join(logs, name), { recursive: true, force: true });
+    fs.mkdirSync(path.join(logs, 'exec.log'), { mode: 0o500 });
   }
 
   async function destroy(msb: Msb, ref: string): Promise<void> {
@@ -513,7 +516,10 @@ export function vmPlace(options: VmOptions): VmPlace {
 
     async bytes(ref) {
       assertOwn(ref);
-      return bytesOnDisk(machineDir(folder, ref));
+      // Whoever asks again while it is still being counted gets the same answer.
+      const count = counting.get(ref) ?? bytesOnDisk(machineDir(folder, ref)).finally(() => counting.delete(ref));
+      counting.set(ref, count);
+      return count;
     },
 
     async sent(ref) {

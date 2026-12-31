@@ -138,11 +138,15 @@ export function countersOf({ state }: VmFolder): string {
 /** What everything in a folder takes on the disk. A file full of holes counts only with what is written in it. */
 export async function bytesOnDisk(dir: string): Promise<number> {
   let bytes = 0;
-  for (const entry of await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => [])) {
-    const at = path.join(dir, entry.name);
-    if (entry.isDirectory()) bytes += await bytesOnDisk(at);
-    // Something may go away while it is counted.
-    else bytes += await fs.promises.lstat(at).then((stat) => stat.blocks * 512, () => 0);
+  // One folder after the other and piece by piece, because there can be very many files. Something may go away meanwhile.
+  for (const folders = [dir]; folders.length > 0; ) {
+    const folder = folders.pop()!;
+    const entries = await fs.promises.opendir(folder).catch(() => null);
+    for await (const entry of entries ?? []) {
+      const at = path.join(folder, entry.name);
+      if (entry.isDirectory()) folders.push(at);
+      else bytes += await fs.promises.lstat(at).then((stat) => stat.blocks * 512, () => 0);
+    }
   }
   return bytes;
 }
