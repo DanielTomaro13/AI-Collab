@@ -49,7 +49,8 @@ describe('the memory in a database of the version before it', () => {
     const db = new DbClient(dbPath);
     expect(db.upgradeCopyPath && fs.existsSync(db.upgradeCopyPath)).toBe(true);
     const messages = old.messages!.map((message) => ({ ...message, typed: 0 }));
-    expect(tables(db)).toEqual({ ...old, messages });
+    const threads = old.threads!.map((thread) => ({ ...thread, machine_json: null }));
+    expect(tables(db)).toEqual({ ...old, threads, messages });
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
 
     const memory = new MemoryStore(db);
