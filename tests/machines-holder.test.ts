@@ -413,6 +413,29 @@ describe('what the owner does', { timeout: 60_000 }, () => {
     expect((await hold.wake()).found).toBe('new');
     await hold.release();
   });
+
+  it('asks that again before the next question, also in one that is still awake', async () => {
+    let words: string | null = null;
+    const at = held({ mayWake: async () => words });
+    const thread = at.thread('A');
+    const first = await at.take(thread);
+    await first.wake();
+    await first.release();
+    const second = await at.take(thread);
+    expect((await second.wake()).found).toBe('awake');
+    await second.release();
+
+    words = 'A VPN is on, so the workspace stays closed.';
+    const third = await at.take(thread);
+    await expect(third.wake()).rejects.toThrow('A VPN is on');
+    await third.release();
+    await at.holder.settled();
+    expect((await at.place.list()).filter(({ isOn }) => isOn)).toEqual([]);
+    words = null;
+    const fourth = await at.take(thread);
+    expect((await fourth.wake()).found).toBe('asleep');
+    await fourth.release();
+  });
 });
 
 it('gives a disk only what there is room for', () => {

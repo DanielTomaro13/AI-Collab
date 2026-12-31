@@ -299,9 +299,16 @@ export class Holder {
     const { place, store, clock, logger, setup: readSetup } = this.deps;
     check();
     const old = this.awake;
-    if (old?.id === id && old.line && !old.line.ended && clock.now() - old.since < MACHINE_LIMITS.startAgainMs) {
-      old.idleSince = null;
-      return { line: old.line, folders: place.folders(old.ref), found: 'awake' };
+    const isStillGood = (): boolean =>
+      this.awake === old && old?.id === id && old.line?.ended === null && clock.now() - old.since < MACHINE_LIMITS.startAgainMs;
+    // This Mac may be in another network since it was switched on. If it must not go on there, it goes off, and is told why below.
+    if (isStillGood()) {
+      const mayStay = await this.mayStay();
+      check();
+      if (mayStay && isStillGood()) {
+        old!.idleSince = null;
+        return { line: old!.line!, folders: place.folders(old!.ref), found: 'awake' };
+      }
     }
     this.waking = id;
     const thread = this.threadOf(id);
@@ -315,9 +322,8 @@ export class Holder {
       if (free < MACHINE_LIMITS.leastFreeBytes) throw new MachineEnded('mac_full', macFullWords(free));
       const words = await this.deps.mayWake?.();
       if (words) throw new MachineEnded('closed', words);
-      // What was open from inside when somebody last looked would be open now. That may have been a moment ago. A pretend
-      // one has no wall at all.
-      if (place.kind !== 'pretend' && !isClosedOff(readSetup()?.wall ?? null)) throw new MachineEnded('closed');
+      // What was open from inside when somebody last looked would be open now. That may have been a moment ago.
+      if (!this.isClosedOff()) throw new MachineEnded('closed');
       check();
       const { ref, found } = await this.findOrMake(record.id, setup, free);
       check();
@@ -344,6 +350,20 @@ export class Holder {
       this.opening = null;
       this.waking = null;
       this.changed(thread);
+    }
+  }
+
+  /** A pretend one has no wall at all. */
+  private isClosedOff(): boolean {
+    return this.deps.place.kind === 'pretend' || isClosedOff(this.deps.setup()?.wall ?? null);
+  }
+
+  /** Whether the one that is awake may be used for another question. */
+  private async mayStay(): Promise<boolean> {
+    try {
+      return !(await this.deps.mayWake?.()) && this.isClosedOff();
+    } catch {
+      return false;
     }
   }
 

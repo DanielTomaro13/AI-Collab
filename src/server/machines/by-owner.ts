@@ -70,11 +70,11 @@ export class OwnMachines {
     try {
       await place.prepare(say, signal);
       say({ at: 'wall' });
-      const { wall, trouble } = await this.lookAtWall(signal);
+      const found = await this.lookAtWall(signal);
       signal.throwIfAborted();
-      if (next) writeSetup(db, config, { place: 'vm', ...next, wall }, Date.now());
-      else writeWall(db, wall);
-      return trouble?.message ?? null;
+      if (next) writeSetup(db, config, { place: 'vm', ...next, wall: found.wall }, Date.now());
+      await this.keepWall(found);
+      return found.trouble?.message ?? null;
     } catch (error) {
       if (signal.aborted && !wasThere) await place.removeAll();
       throw error;
@@ -96,10 +96,26 @@ export class OwnMachines {
 
   /** Tries the wall and keeps what came out. */
   async check(signal?: AbortSignal): Promise<WallCheck> {
-    const { wall, trouble } = await this.lookAtWall(signal);
+    const found = await this.lookAtWall(signal);
+    await this.keepWall(found);
+    if (found.trouble) throw found.trouble;
+    return found.wall;
+  }
+
+  /** What is on has the same hole as the one that was tried, so it goes off. */
+  private async keepWall({ wall, trouble }: { wall: WallCheck; trouble?: PlaceTrouble }): Promise<void> {
     writeWall(this.db, wall);
-    if (trouble) throw trouble;
-    return wall;
+    try {
+      await this.offWhereOpen();
+    } catch (error) {
+      // The program that does not try it may not switch anything off either. The first of the two is told.
+      if (!trouble) throw error;
+    }
+  }
+
+  private async offWhereOpen(): Promise<void> {
+    const setup = this.setup();
+    if (setup && !isClosedOff(setup.wall) && this.place.isReady()) await this.end((ref) => ref.includes(setup.tag), 0);
   }
 
   /** The owner goes on with this VPN, or with this router. It counts for that one from now on. */
@@ -113,7 +129,7 @@ export class OwnMachines {
     const setup = this.setup();
     if (!setup?.wall) return;
     writeWall(this.db, { ...setup.wall, yesTo: [] });
-    if (this.place.isReady() && !isClosedOff(this.setup()!.wall)) await this.end((ref) => ref.includes(setup.tag), 0);
+    await this.offWhereOpen();
   }
 
   /**

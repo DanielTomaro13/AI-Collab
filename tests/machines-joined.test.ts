@@ -69,6 +69,19 @@ describe('the app and the real place', () => {
     expect(tries()).toBe(before + 2);
   });
 
+  it('uses none that is still awake once a VPN came on, and tries the wall again first', async () => {
+    const { machines, vm, id, network, wallNow, tries } = await joined();
+    await machines.wake(id);
+    const before = tries();
+    await machines.wake(id);
+    expect(tries()).toBe(before);
+    Object.assign(network, { vpn: 'work', sign: 'home with work' });
+    await expect(machines.wake(id)).rejects.toThrow('A VPN is on');
+    expect(tries()).toBe(before + 1);
+    expect(isClosedOff(wallNow())).toBe(false);
+    expect((await vm.place.list()).filter(({ isOn }) => isOn)).toEqual([]);
+  });
+
   it('starts nothing with a hole in the wall, and says which', async () => {
     const { machines, vm, id, wallNow } = await joined();
     vm.goesWrong({});

@@ -5,6 +5,7 @@ import type { AdapterRegistry } from '../src/server/adapters/registry.js';
 import { DbClient } from '../src/server/db/client.js';
 import { aisHere, updateWords } from '../src/server/machines/ais-here.js';
 import { OwnMachines } from '../src/server/machines/by-owner.js';
+import { PlaceTrouble } from '../src/server/machines/places/types.js';
 import type { VmPlace } from '../src/server/machines/places/vm.js';
 import { isElsewhere, lowerSetup, readSetup, writeSetup, writeWall } from '../src/server/machines/setup.js';
 import { isClosedOff, type WallCheck } from '../src/shared/machines.js';
@@ -156,6 +157,26 @@ describe('a yes of the owner', () => {
     await own.takeYesBack();
     expect(isClosedOff(own.setup()!.wall)).toBe(false);
     expect(await vm.place.list()).toEqual([{ ref, isOn: false }]);
+  }, 20_000);
+
+  it('is not enough where a check finds something else open: what is on goes off then, also when nobody could look', async () => {
+    const { vm, g, config, own, used, setUp } = await world();
+    await vm.place.prepare();
+    setUp();
+    const { ref } = await used('Mine');
+    const looks = (checkWall: VmPlace['checkWall']) => new OwnMachines(g.db, config, { ...vm.place, checkWall });
+    await vm.place.wake(ref);
+    await looks(async () => GOOD).check();
+    expect(await vm.place.list()).toEqual([{ ref, isOn: true }]);
+    await looks(async () => VPN).check();
+    expect(await vm.place.list()).toEqual([{ ref, isOn: false }]);
+
+    writeWall(g.db, GOOD);
+    await vm.place.wake(ref);
+    const broken = looks(async () => Promise.reject(new PlaceTrouble('does_not_start', 'Nobody could check it.')));
+    await expect(broken.check()).rejects.toThrow('Nobody could check it.');
+    expect(await vm.place.list()).toEqual([{ ref, isOn: false }]);
+    expect(isClosedOff(own.setup()!.wall)).toBe(false);
   }, 20_000);
 });
 
