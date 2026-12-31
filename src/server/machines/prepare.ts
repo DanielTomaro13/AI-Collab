@@ -65,6 +65,9 @@ export const LINUX = {
     arm64: { digest: 'sha256:e4f49ad0dd127a272ed5999706cfe7ce502759c27bae6eb4d9e18e748368ea21', bytes: 401_395_667 },
   },
 } as const;
+/** What "Prepare" loads the first time. */
+export const loadBytes = (system: VmSystem): number =>
+  PROGRAMS[system].bytes + LINUX.chips[system === 'linux-x64' ? 'x64' : 'arm64'].bytes;
 export const LINUX_IMAGES: readonly string[] = LINUX.sources.map((source) => `${source}@${LINUX.digest}`);
 
 const PROGRAM_MS = 15 * 60_000;

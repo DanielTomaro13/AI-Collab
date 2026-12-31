@@ -184,16 +184,15 @@ export function wallWords({ to, found, tried, why }: WallLine): string {
   return nobody[to]!;
 }
 
-/** Why nothing may start, for whoever is not at the Mac. Null when it is closed off. */
-export function whyClosed(wall: WallCheck | null): string | null {
+/** Why nothing may start. Null when it is closed off. `allow`: what to do about it. On the page on the Mac there are buttons for that. */
+export function whyClosed(wall: WallCheck | null, allow = ' Allow it on your Mac: `npm run workspaces`'): string | null {
   if (isClosedOff(wall)) return null;
-  const allow = 'Allow it on your Mac: `npm run workspaces`';
-  if (!wall?.checkedFor) return `Nobody has checked yet whether the workspace is closed off. ${allow}`;
+  if (!wall?.checkedFor) return `Nobody has checked yet whether the workspace is closed off.${allow}`;
   const hole = wall.lines.find(({ to, found }) => found === 'open' && !['internet', 'vpn', 'own_address'].includes(to)) ?? wall.lines.find((line) => line.to === 'internet' && !isGood(line));
   if (hole) return wallWords(hole);
   const [asks] = needsYes(wall);
-  if (asks?.to === 'vpn') return `A VPN is on, so the workspace stays closed. ${allow}`;
-  if (asks) return `Your router answers on your internet address, so the workspace stays closed. ${allow}`;
+  if (asks?.to === 'vpn') return `A VPN is on, so the workspace stays closed.${allow}`;
+  if (asks) return `Your router answers on your internet address, so the workspace stays closed.${allow}`;
   return wallWords({ to: 'this_mac', found: 'not_tried' });
 }
 

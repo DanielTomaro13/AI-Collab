@@ -200,6 +200,10 @@ export interface VmPlace extends Place {
   readonly folder: VmFolder;
   /** Null: nothing was ever prepared in this folder. */
   prepared(): Prepared | null;
+  /** The program is here, and it is the one that this version of the app wants. If not, "Prepare" brings it. */
+  isReady(): boolean;
+  /** Asks now, also when nothing is set up yet. For the owner who is about to load it. */
+  assertMayLoad(): Promise<void>;
   /** Loads what is missing and tries it. Can be done again at any time. After an abort nothing stays that was not there before. */
   prepare(say?: (step: MakeStep) => void, signal?: AbortSignal): Promise<Prepared>;
   checkWall(before?: WallCheck | null, signal?: AbortSignal): Promise<WallCheck>;
@@ -238,11 +242,13 @@ export function vmPlace(options: VmOptions): VmPlace {
     return done;
   };
 
-  const ready = (): Prepared => {
+  const readyNow = (): Prepared | null => {
     const prepared = readPrepared(folder);
-    if (prepared?.version !== MSB_VERSION || !fs.existsSync(programFile(folder))) {
-      throw new PlaceTrouble('not_set_up', 'Workspaces are not set up on this computer. On your Mac: `npm run workspaces`');
-    }
+    return prepared?.version === MSB_VERSION && fs.existsSync(programFile(folder)) ? prepared : null;
+  };
+  const ready = (): Prepared => {
+    const prepared = readyNow();
+    if (!prepared) throw new PlaceTrouble('not_set_up', 'Workspaces are not set up on this computer. On your Mac: `npm run workspaces`');
     return prepared;
   };
   const msbNow = (): Msb => new Msb({ folder, network, lock: ready().secondLock === 'on' ? lock : null });
@@ -384,10 +390,16 @@ export function vmPlace(options: VmOptions): VmPlace {
     kind: 'vm',
     folder,
     prepared: () => readPrepared(folder),
+    isReady: () => readyNow() !== null,
 
     async check() {
       // Once everything is here, a new machine asks for its room itself.
       return whatIsMissing(folder, tests.computer ?? (await thisComputer()), readPrepared(folder) ? Infinity : free());
+    },
+
+    async assertMayLoad() {
+      await allowed.look();
+      assertAllowed();
     },
 
     prepare: (say, signal) =>
@@ -483,6 +495,8 @@ export function vmPlace(options: VmOptions): VmPlace {
       await begun?.isOver;
       // A command that comes too late would switch it on again.
       for (const child of lines.get(ref) ?? []) child.kill('SIGKILL');
+      // On the page on the Mac somebody has deleted everything, and that ends them all.
+      if (!fs.existsSync(folder.dir)) return;
       const msb = msbNow();
       if ((await find(msb, ref).catch(() => ({ isOn: true })))?.isOn) await switchOff(msb, ref);
     },

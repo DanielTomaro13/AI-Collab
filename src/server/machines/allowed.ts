@@ -49,6 +49,8 @@ export interface AllowedOptions {
 export class AllowedVersions {
   private readonly file: string;
   private readonly now: () => number;
+  /** What came out while there is no folder yet that could keep it. */
+  private inMind: Seen | null = null;
 
   constructor(private readonly o: AllowedOptions) {
     this.file = path.join(o.folder.dir, 'allowed.json');
@@ -73,7 +75,8 @@ export class AllowedVersions {
     if (age >= 0 && age < ms) return this.known();
     try {
       const { microsandbox } = FileSchema.parse(JSON.parse(await (this.o.read ?? (() => readPublic(this.o.network)))()));
-      replaceFile(this.file, JSON.stringify({ from: microsandbox.from, at: this.now() } satisfies Seen));
+      this.inMind = { from: microsandbox.from, at: this.now() };
+      replaceFile(this.file, JSON.stringify(this.inMind));
     } catch {
       // Not online, or not a file that this version of the app understands. What was known before still counts.
     }
@@ -81,6 +84,7 @@ export class AllowedVersions {
   }
 
   private seen(): Seen | null {
+    if (!fs.existsSync(this.file)) return this.inMind;
     try {
       return SeenSchema.parse(JSON.parse(fs.readFileSync(this.file, 'utf8')));
     } catch {
