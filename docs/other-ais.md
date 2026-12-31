@@ -74,6 +74,7 @@ There are three places, and the app always says which one it is: in the choice o
 | Pictures | When the model can look at pictures |
 | Web search | **No** |
 | Connections | **No** |
+| A [workspace](../README.md#workspaces) | **No** |
 | Read a project folder | **No.** Where you allow it to suggest changes to files, the app sends it the texts of the files it needs, as it does for ChatGPT |
 
 **When does the app choose it by itself?** Only when none of the four can answer, and only when you allowed it with **The app may choose this AI when none of the others can answer**. It takes your own computers first. A company is asked that way only after the screen has named it. `@all` takes the four and then your own computers.

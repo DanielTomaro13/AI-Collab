@@ -145,7 +145,7 @@ Claude Code and Grok also put a file into the prompt themselves when the text na
   - The rules in the settings file only use actions that `agy` knows: `command`, `unsandboxed`, `read_file`, `write_file`, `read_url`, `execute_url`, `download_url` and `mcp`. It skips others, so there is no rule for web search. A rule for a folder covers everything below it, and `*` only works on its own.
   - `antigravity-guard.ts` covers what the rules cannot. `agy` runs `ai-collab-guard.cjs` before every tool call (`PreToolUse`). The script lets `finish` through, `search_web` when web search is on, and the file, list and search tools when every path they name exists inside the project folder, links followed, and does not hold secrets. It takes plain paths only, so an address that starts with `file:` is refused. It refuses everything else, apart from the tools of a turn with connections, and also refuses calls it cannot read, because `agy` would let a call through if the script failed.
   - The hook is registered in `.agents/hooks.json` in an empty working folder, `antigravity-<hash>` in the sandbox folder, one per set of limits. Your own Antigravity settings are not changed. The Seatbelt profile keeps the script and the hook file closed for writing.
-  - `agy` offers its model no tool that lists files unless it may run commands. `folder-list.ts` therefore adds the paths of up to 300 files to the system prompt of a turn with a folder, without secrets, links, hidden folders and folders such as `node_modules`.
+  - `agy` offers its model no tool that lists files unless it may run commands on this computer, which it never may. `folder-list.ts` therefore adds the paths of up to 300 files to the system prompt of a turn with a folder, without secrets, links, hidden folders and folders such as `node_modules`.
   - `withoutFileMentions()` puts a space after an `@` in front of a path that exists, so the prompt never pulls in a file by itself.
   - `tests/real-agy.test.ts` runs the real program on a Mac against a stand-in for its model that asks for every tool. It needs no account, so what `agy` does with yours is not covered: run `npm run doctor -- --check-access` with the real program before you switch its access on. `tests/real-clis.test.ts` does the same for Claude, Grok and ChatGPT. It takes the names of the tools from the version of Grok it is given in `AI_COLLAB_REAL_GROK`.
 
@@ -218,14 +218,14 @@ ChatGPT is the fourth subscription and is **optional**. Until the official [Code
 - `environments.toml` contains `include_local = false`, which leaves the CLI without a computer to work on. A patch or command the model asks for anyway is refused by the CLI, and shown as refused.
 - `HOME` points at the same private folder, because a `$name` in a message would otherwise load a skill from the owner's home folder.
 - `--strict-config` stops a CLI version that does not know one of these settings. The reply then fails with `SANDBOX_ERROR` instead of running with more access.
-- It names no MCP server. Only a turn with [connections](#connections-adapterturnrequestgateway) gets one, that of the app, on the command line.
+- It names no MCP server. Only a turn with [connections](#connections-adapterturnrequestgateway) or a [workspace](#a-workspace-adapterturnrequestaccessmachine) gets one, that of the app, on the command line.
 - If a command, a file change, or an app that is not from AI-Collab shows up in the output in spite of all this, the adapter ends the process and the reply fails.
 
 A few tools without access to the computer stay, because the CLI has no switch for them: a JavaScript calculator without files, network or modules, a clock, and a list of connected servers, which is empty or names only that of the app.
 
 **Web access** is the CLI's own web search in its `cached` mode. Answers come from OpenAI's index, so no address the model picks is opened from outside it. The CLI does not output its sources, so the links in the answer become the reply's sources.
 
-**No tool for files** (`capabilities.access.files` is `false`). Where the owner has switched file changes on, the app puts the text of the files it needs into the prompt instead; with reading alone ChatGPT gets nothing from a folder. Codex reads files only by running commands, which agents may not do here. Its sandbox can limit reads to a folder, but leaves system folders such as `/etc` readable, and on macOS it cannot run inside the Seatbelt wrapper that AI-Collab uses.
+**No tool for files** (`capabilities.access.files` is `false`). Where the owner has switched file changes on, the app puts the text of the files it needs into the prompt instead; with reading alone ChatGPT gets nothing from a folder. Codex reads files only by running commands, which agents never do on this computer. Its sandbox can limit reads to a folder, but leaves system folders such as `/etc` readable, and on macOS it cannot run inside the Seatbelt wrapper that AI-Collab uses.
 
 **Images** work: ChatGPT is the only CLI that accepts them. Each run gets copies with neutral names in its own folder inside the sandbox folder, which is deleted afterwards.
 

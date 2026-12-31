@@ -86,7 +86,7 @@ npm run dev:mock
 
 Open **`http://localhost:5173`** in your browser. The answers are made up, so nothing costs anything and nothing leaves your Mac. This trial has its own data folder (`data-mock/`) and its own port, so it can run next to a real AI-Collab.
 
-Things to try: a short question, a request that starts with "Work together on…", the same with "ask me" (the team asks you something first) or "ask each other" (the agents ask each other), and one of the suggestions from the [library](#the-library).
+Things to try: a short question, a request that starts with "Work together on…", the same with "ask me" (the team asks you something first) or "ask each other" (the agents ask each other), and one of the suggestions from the [library](#the-library). Or tap **Chat only**, switch on **Workspace**, and ask for a price list.
 
 ---
 
