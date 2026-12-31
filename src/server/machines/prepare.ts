@@ -8,7 +8,7 @@ import { MACHINE_LIMITS, MACHINE_SIZES } from '../../shared/machines.js';
 import { Msb, MsbFailed, type MsbOptions } from './msb.js';
 import { areWhole, loadPackage, unpack, type NpmPackage } from './npm-package.js';
 import { PlaceTrouble, type MakeStep, type PlaceCheck } from './places/types.js';
-import { folderProblem, makeFolder, readPrepared, removeFolder, writePrepared, type Prepared, type VmFolder } from './vm-folder.js';
+import { folderProblem, isSetUp, makeFolder, readPrepared, removeFolder, writePrepared, type Prepared, type VmFolder } from './vm-folder.js';
 
 /**
  * Brings what the workspaces need to this computer: the program that runs them, exactly one version of it, and Linux.
@@ -183,7 +183,7 @@ export async function prepare(o: PrepareOptions): Promise<Prepared> {
   const { folder, signal } = o;
   const problem = folderProblem(folder);
   if (problem) throw new PlaceTrouble('folder', problem);
-  const wasReady = readPrepared(folder) !== null;
+  const wasReady = readPrepared(folder) !== null || isSetUp(folder);
   try {
     makeFolder(folder);
     await getProgram(o);

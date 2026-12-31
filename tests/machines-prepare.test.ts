@@ -194,6 +194,18 @@ describe('prepare', () => {
     expect(vm.place.prepared()).not.toBeNull();
     expect(await vm.place.list()).toEqual([{ ref, isOn: false }]);
   });
+
+  it('stopped where workspaces were set up, it deletes none of them, also when nobody knows any more what was prepared', async () => {
+    await npm();
+    const vm = vmHere();
+    await vm.place.prepare();
+    const ref = await vm.place.make({ id: 'a1', size: { processors: 2, memoryMb: 2_048, diskGb: 20 } });
+    fs.writeFileSync(path.join(vm.dir, 'ai-collab-0a1b2c3d.json'), '{}');
+    fs.writeFileSync(path.join(vm.dir, 'prepared.json'), 'broken');
+    await expect(vm.place.prepare(undefined, AbortSignal.abort())).rejects.toThrow(/abort/i);
+    await vm.place.prepare();
+    expect(await vm.place.list()).toEqual([{ ref, isOn: false }]);
+  });
 });
 
 describe('what is missing', () => {

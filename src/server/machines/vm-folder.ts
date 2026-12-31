@@ -67,6 +67,12 @@ export function replaceFile(file: string, text: string): void {
   fs.renameSync(fresh, file);
 }
 
+/** Each set-up leaves a file with this name in the folder. */
+const SETUP_MARK = /^ai-collab-[\w-]+\.json$/;
+
+/** Whether workspaces were ever set up here, by whichever app. Then there can be some that somebody still wants. */
+export const isSetUp = ({ dir }: VmFolder): boolean => fs.existsSync(dir) && fs.readdirSync(dir).some((name) => SETUP_MARK.test(name));
+
 /** Why the workspaces cannot live in this folder, in words for the owner, or null. */
 export function folderProblem(folder: VmFolder): string | null {
   const { dir, state } = folder;
@@ -76,7 +82,7 @@ export function folderProblem(folder: VmFolder): string | null {
   }
   const own = fs.lstatSync(dir, { throwIfNoEntry: false });
   if (own && !own.isDirectory()) return `“${dir}” is not a folder.`;
-  if (own && !fs.existsSync(path.join(dir, OURS)) && fs.readdirSync(dir).some((name) => !/^ai-collab-[\w-]+\.json$/.test(name))) {
+  if (own && !fs.existsSync(path.join(dir, OURS)) && fs.readdirSync(dir).some((name) => !SETUP_MARK.test(name))) {
     return `There is something else in “${dir}”. Choose a folder that is empty or does not exist: AI_COLLAB_WORKSPACES_DIR in .env.`;
   }
   for (let above = path.dirname(dir); ; above = path.dirname(above)) {
