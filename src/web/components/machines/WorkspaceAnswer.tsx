@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState, type ReactNode } from 'react';
-import { GO_ON, isClosedOff, MACHINE_END_WORDS, type MachineAnswer, type MachineEnd, type MachinesOverview, type MadeFile } from '../../../shared/machines.js';
+import { FILES_STAY, GO_ON, isClosedOff, MACHINE_END_WORDS, type MachineAnswer, type MachineEnd, type MachinesOverview, type MadeFile } from '../../../shared/machines.js';
 import type { MessageRecord } from '../../../shared/types.js';
 import { agentName } from '../../../shared/wording.js';
 import { machinesApi } from '../../lib/api-machines.js';
@@ -7,6 +7,7 @@ import {
   describeSteps, describeWait, endOf, fileNameOf, formatMinutes, formatSize, goOnText, isWorthTrying, plainLine, stepEnd, stepTitle, tryItText, waysToOpen,
   whoCouldTry, whyStaysClosed,
 } from '../../lib/machines.js';
+import { NO_WAY_BACK } from '../../lib/moments.js';
 import { hasChanged, isLost, mayWorkThere, sayTakenOut } from '../../lib/projects.js';
 import { openMade } from '../../lib/open-made.js';
 import { saveFile, saveFromAddress } from '../../lib/save-file.js';
@@ -15,17 +16,19 @@ import { formatCount } from '../../lib/work.js';
 import { AgentMark } from '../AgentMark.js';
 import { ChevronIcon, FileIcon, RetryIcon, WorkspaceIcon } from '../Icons.js';
 import { WithCode } from '../WithCode.js';
+import { GoBackHere, TakenBack } from './GoBack.js';
 import { ProjectNotes } from './ProjectFound.js';
 import { StepList, useClock } from './Steps.js';
 import { useAct } from './use-act.js';
 
 /** What this answer did in the workspace. Undefined until the Mac has said it, and null when it had none. */
 function useAnswer({ id, status }: MessageRecord): MachineAnswer | null | undefined {
-  const { answers, load, online } = useContext(WorkspaceHere);
-  // Its finished files are there when the answer ends.
+  const { answers, load, online, backs, news } = useContext(WorkspaceHere);
+  const wentBackAt = news?.wentBackAt;
+  // Its finished files are there when the answer ends. After somebody went back, on this device or on another, it can be taken back.
   useEffect(() => {
     if (online) void load(id);
-  }, [id, status, load, online]);
+  }, [id, status, load, online, backs, wentBackAt]);
   return answers[id];
 }
 
@@ -133,13 +136,14 @@ const GOES_ON: readonly MachineEnd[] = ['time', 'app', 'stopped'];
 
 /** At another try after an answer that was stopped: what that one changed in the project was not taken back by it. */
 export function StoppedBefore({ message }: { message: MessageRecord }) {
-  const { triesAgain, news, answers, load, online } = useContext(WorkspaceHere);
+  const { triesAgain, news, answers, load, online, backs } = useContext(WorkspaceHere);
+  const wentBackAt = news?.wentBackAt;
   const stopped = triesAgain?.messageId === message.id && news?.project?.state === 'in' ? triesAgain.stopped : null;
   // It may not be on screen any more, and then nobody has asked for its steps.
   useEffect(() => {
     if (stopped && online) void load(stopped);
-  }, [stopped, load, online]);
-  if (!stopped || !hasChanged(answers[stopped]?.steps ?? [])) return null;
+  }, [stopped, load, online, backs, wentBackAt]);
+  if (!stopped || answers[stopped]?.takenBackAt !== undefined || !hasChanged(answers[stopped]?.steps ?? [])) return null;
   return <p className="project-notes option-card-desc">What the stopped answer changed is still there.</p>;
 }
 
@@ -150,16 +154,19 @@ export function WorkspaceDone({ message }: { message: MessageRecord }) {
   if (answer === undefined) {
     return here.online ? null : <p className="used-line">In the workspace. What it did there needs your Mac.</p>;
   }
-  // An answer with an error says itself how it ended.
-  const endedBy = message.status === 'error' ? undefined : answer?.endedBy;
-  const notes = answer?.project?.notes ?? [];
-  if (answer === null || (answer.steps.length === 0 && answer.made.length === 0 && notes.length === 0 && !endedBy)) return null;
-  const { steps, made, moreMade = 0, sentBytes } = answer;
+  if (answer === null) return null;
+  const isTakenBack = answer.takenBackAt !== undefined;
+  // An answer with an error says itself how it ended. What was taken back does not go on.
+  const endedBy = message.status === 'error' || isTakenBack ? undefined : answer.endedBy;
+  const notes = answer.project?.notes ?? [];
+  if (answer.steps.length === 0 && answer.made.length === 0 && notes.length === 0 && !endedBy && !isTakenBack && !answer.back) return null;
+  const { steps, made, sentBytes, back } = answer;
+  const moreMade = isTakenBack ? 0 : (answer.moreMade ?? 0);
   const isNewest = here.tryAfter === message.id;
   // With the workspace still on, it was the project that was taken away.
   const isOut = endedBy === 'taken' && answer.project !== undefined && here.switched?.isOn === true && here.news?.project?.state !== 'in';
   const ready = here.ready.filter((one) => mayWorkThere(one, here.news?.project, here.access));
-  const other = message.agentId && isNewest && here.switched?.isOn && isWorthTrying(message, steps, made) ? whoCouldTry({ ...here, ready, agentId: message.agentId }) : null;
+  const other = message.agentId && isNewest && !isTakenBack && here.switched?.isOn && isWorthTrying(message, steps, made) ? whoCouldTry({ ...here, ready, agentId: message.agentId }) : null;
   return (
     <>
       <ProjectNotes notes={notes} />
@@ -169,7 +176,7 @@ export function WorkspaceDone({ message }: { message: MessageRecord }) {
           <ul className="plain-list">
             {made.map((file) => (
               <li key={file.id}>
-                <Made file={file} here={here} />
+                <Made file={file} here={here} isGone={isTakenBack && !file.isHere} />
               </li>
             ))}
           </ul>
@@ -208,21 +215,26 @@ export function WorkspaceDone({ message }: { message: MessageRecord }) {
             <ChevronIcon size={14} className="chevron" />
           </summary>
           <StepList steps={steps} now={Date.now()} />
+          {back && 'why' in back && !isTakenBack && <p className="option-card-desc">{NO_WAY_BACK[back.why]}</p>}
         </details>
       )}
-      {other && (
-        <div className="machine-buttons">
+      <TakenBack message={message} />
+      <div className="machine-buttons machine-next">
+        {other && (
           <button type="button" className="pill-btn" onClick={() => here.onPutInBox(tryItText(other, message.agentId!))}>
             <AgentMark agentId={other} size={20} />
             Let {agentName(other)} try it
           </button>
-        </div>
-      )}
+        )}
+        {/* An answer with an error has it in its box, beside Retry. */}
+        {message.status !== 'error' && <GoBackHere message={message} />}
+      </div>
     </>
   );
 }
 
-function Made({ file, here }: { file: MadeFile; here: WorkspaceHereState }) {
+/** `isGone`: it was only in the workspace, and that is as it was before. */
+function Made({ file, here, isGone }: { file: MadeFile; here: WorkspaceHereState; isGone: boolean }) {
   const [busy, setBusy] = useState<'open' | 'save' | null>(null);
   const name = plainLine(file.name);
   const way = waysToOpen(file);
@@ -256,25 +268,27 @@ function Made({ file, here }: { file: MadeFile; here: WorkspaceHereState }) {
         <span className="option-card-title">{name}</span>
         <span className="option-card-desc">
           {formatSize(file.bytes)}
-          {!file.isHere && ', in the workspace'}
+          {isGone ? '. This file is not there any more.' : !file.isHere && ', in the workspace'}
         </span>
       </span>
-      <span className="machine-buttons">
-        {way && (
-          <button
-            type="button"
-            className="btn-secondary"
-            aria-label={`Open ${name}`}
-            disabled={!here.online || busy !== null}
-            onClick={() => does('open', async () => (here.onExpand(await openMade(file, way)), null))}
-          >
-            {busy === 'open' ? 'Opening…' : 'Open'}
+      {!isGone && (
+        <span className="machine-buttons">
+          {way && (
+            <button
+              type="button"
+              className="btn-secondary"
+              aria-label={`Open ${name}`}
+              disabled={!here.online || busy !== null}
+              onClick={() => does('open', async () => (here.onExpand(await openMade(file, way)), null))}
+            >
+              {busy === 'open' ? 'Opening…' : 'Open'}
+            </button>
+          )}
+          <button type="button" className="btn-secondary" aria-label={`Save ${name}`} disabled={!here.online || busy !== null} onClick={() => does('save', save)}>
+            {busy === 'save' ? (file.isHere ? 'Loading…' : 'One moment…') : 'Save'}
           </button>
-        )}
-        <button type="button" className="btn-secondary" aria-label={`Save ${name}`} disabled={!here.online || busy !== null} onClick={() => does('save', save)}>
-          {busy === 'save' ? (file.isHere ? 'Loading…' : 'One moment…') : 'Save'}
-        </button>
-      </span>
+        </span>
+      )}
     </div>
   );
 }
@@ -288,10 +302,13 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
     setIsAsking(true);
     void what().finally(() => setIsAsking(false));
   };
-  const steps = here.answers[message.id]?.steps ?? [];
+  const answer = here.answers[message.id];
+  const steps = answer?.steps ?? [];
+  const isTakenBack = answer?.takenBackAt !== undefined;
   const words = plainLine(message.errorDetail ?? '') || 'The workspace went away.';
-  const why = here.answers[message.id]?.endedBy ?? endOf(message.errorDetail);
-  const { title, rest } = inTwo(words);
+  const why = answer?.endedBy ?? endOf(message.errorDetail);
+  const { title, rest: more } = inTwo(words);
+  const rest = isTakenBack && more === FILES_STAY ? '' : more;
   const name = message.agentId ? agentName(message.agentId) : 'The agent';
   const machineId = here.news?.machine?.id;
   const off = !here.online || busy !== null;
@@ -303,14 +320,15 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
         {label}
       </button>
     );
-  const goOn = (
+  // Where the owner went back, there is nothing to go on with.
+  const goOn = isTakenBack ? null : (
     <button type="button" className="btn-primary" disabled={off} onClick={() => here.onSay(goOnText(message.agentId))}>
       {GO_ON}
     </button>
   );
   const buttons: Record<NonNullable<typeof why> | 'other', ReactNode> = {
-    time: goOn,
-    app: goOn,
+    time: goOn ?? again(),
+    app: goOn ?? again(),
     stopped: (
       <>
         {goOn}
@@ -405,8 +423,20 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
           <WithCode text={rest} />
         </span>
       )}
-      <div className="error-box-actions">{buttons[why ?? 'other']}</div>
+      <div className="error-box-actions">
+        {buttons[why ?? 'other']}
+        <WayBackInBox message={message} />
+      </div>
     </>
+  );
+}
+
+/** In the box of an answer that failed. The box is read out by itself when it changes, and here whoever taps is led through it. */
+export function WayBackInBox({ message }: { message: MessageRecord }) {
+  return (
+    <div className="way-back-in-box" aria-live="off">
+      <GoBackHere message={message} />
+    </div>
   );
 }
 

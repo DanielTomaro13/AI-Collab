@@ -357,6 +357,59 @@
   }
 }
 
+/* ---- Going back ----------------------------------------------------------- */
+
+.machine-next:empty,
+.way-back-in-box:empty {
+  display: none;
+}
+
+/* What is said before it has the whole width, wherever its button stood. */
+.way-back,
+.way-back-in-box:has(> .way-back) {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.going-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: calc(13.5 * var(--px));
+  color: var(--text-secondary);
+}
+
+.going-back:focus,
+.machine-buttons > p:focus {
+  outline: none;
+}
+
+.taken-back {
+  margin: 6px 0;
+  font-size: calc(13.5 * var(--px));
+}
+
+.taken-back > p,
+.machine-fold-body > .machine-buttons > p {
+  flex: 1 1 calc(180 * var(--px));
+  min-width: 0;
+  margin: 0;
+}
+
+.moment-list {
+  gap: 0;
+}
+
+.moment-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+
 /* ---- A project in the workspace ------------------------------------------- */
 
 .project-choice h3,

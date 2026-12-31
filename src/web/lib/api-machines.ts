@@ -1,6 +1,6 @@
 import type { AnswerResult } from '../../shared/connections.js';
 import type {
-  ChangeProject, ChooseProject, GivenFile, LowerMachines, MachineAnswer, MachineDetail, MachinesOverview, ProjectFound, ProjectOffer,
+  ChangeProject, ChooseProject, GivenFile, GoBack, LowerMachines, MachineAnswer, MachineDetail, MachinesOverview, ProjectFound, ProjectOffer, WentBack,
 } from '../../shared/machines.js';
 import type { ThreadRecord } from '../../shared/types.js';
 import { apiFetch, ApiClientError } from './api.js';
@@ -40,6 +40,8 @@ export const machinesApi = {
   fresh: (id: string): Promise<MachinesOverview> => post(`${of(id)}/fresh`),
   wake: (id: string): Promise<MachinesOverview> => post(`${of(id)}/wake`),
   remove: (id: string): Promise<MachinesOverview> => apiFetch(of(id), { method: 'DELETE', timeoutMs: SLOW_MS }),
+  /** To how it was before an answer, or to how it was before that. How it is now is kept first, which can take a while. */
+  goBack: (id: string, to: GoBack): Promise<WentBack> => apiFetch(`${of(id)}/back`, { method: 'POST', body: JSON.stringify(to), timeoutMs: SLOW_MS }),
 
   /** A folder, or a part of a text. `from`: where the part before ended. */
   look: (id: string, path: string, from = 0): Promise<InWorkspace> =>

@@ -110,6 +110,13 @@
   margin: 0;
 }
 
+/* Several sentences, each about something else. */
+.second-tap > .option-card-desc:has(> p) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .second-tap:focus {
   outline: none;
 }
