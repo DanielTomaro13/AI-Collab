@@ -75,10 +75,8 @@ export function pretendPlace({ dir, config, groups = true, node = process.execPa
       if (!fs.existsSync(switchOf(ref))) return;
       const running = [...(helpers.get(ref) ?? [])].filter((child) => child.exitCode === null && child.signalCode === null);
       await Promise.all(running.map((child) => (child.kill('SIGKILL'), once(child, 'exit'))));
-      // A real machine takes everything along when it goes off. Here a new helper finds what the others have left.
-      const line = await MachineLine.open(start(ref), folders(ref));
-      await line.stopAll();
-      await line.close();
+      // A real machine takes everything along when it goes off. Here a new helper ends what the others have left, before it answers.
+      await (await MachineLine.open(start(ref), folders(ref))).close();
       fs.rmSync(switchOf(ref), { force: true });
     },
 
