@@ -17,9 +17,14 @@ export interface TurnToTell {
   message: Pick<MessageRecord, 'kind'>;
   systemPrompt: string;
   adoptSources?: boolean;
+  /** The lines that this agent gets, as `Memory.blockFor` writes them. */
+  standing?: string;
 }
 
-/** Puts what the owner's saved team says about jobs, and what is chosen from the library, before the prompt of the turn. */
+/**
+ * Puts what is remembered, what the owner's saved team says about jobs, and what is chosen from the library before the
+ * prompt of the turn.
+ */
 export function instructionsFor(repo: Pick<Repository, 'getRun'>, turn: TurnToTell): string {
   const run = repo.getRun(turn.runId);
   const jobs = describeJobs(run?.configSnapshot.team as ThreadTeam | undefined, {
@@ -32,6 +37,7 @@ export function instructionsFor(repo: Pick<Repository, 'getRun'>, turn: TurnToTe
     kind: turn.message.kind,
     agent: turn.agentId,
     lastStep: turn.message.kind === 'relay_step' && turn.adoptSources === true,
+    standing: turn.standing,
   });
 }
 

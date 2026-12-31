@@ -95,6 +95,7 @@ import { assertCalled, assertLinked } from '../linked/check.js';
 import { PICTURE_TOKENS, tokensOf } from '../linked/fit.js';
 import { whyNoCompany } from '../linked/money.js';
 import { createLogger, sanitizePublicErrorDetail, type Logger } from '../logger.js';
+import { NOTHING_STANDING, type StandingBlock } from '../memory/block.js';
 import { instructionsFor, whatIsKnown } from '../memory/goes-along.js';
 import { NO_MEMORY, type Memory } from '../memory/memory.js';
 import { TraceStore, type RunTracer } from '../observability/trace.js';
@@ -961,7 +962,7 @@ export class OrchestrationEngine {
   private readonly hooks: HookRegistry;
   private readonly changes: ChangeService;
   private readonly connections: Connections;
-  readonly memory: Memory;
+  private readonly memory: Memory;
   private readonly traceStore: TraceStore;
   private readonly logger: Logger;
   private readonly serverBootId: string;
@@ -6174,7 +6175,8 @@ export class OrchestrationEngine {
 
     const isLinked = !isBuiltIn(opts.agentId);
     if (isLinked) this.noteLinked(opts.runId, opts.agentId, { quality: opts.quality });
-    const smallRoom = opts.fit ? this.adapters.roomOf(opts.agentId, opts.quality) : null;
+    const takesIn = this.adapters.roomOf(opts.agentId, opts.quality);
+    const smallRoom = opts.fit ? takesIn : null;
     let missed: ReadonlySet<Missed> = new Set();
     const extras = readExtras(this.repo.getRun(opts.runId));
     // Only the user can send this one answer over the paid API after all.
@@ -6350,7 +6352,9 @@ export class OrchestrationEngine {
             // A further round only corrects file changes.
             const tools: TurnGateway | null = !followUp && gateway?.facts.services.length ? gateway : null;
             const toolFacts: TurnGateway['facts'] | undefined = tools?.facts;
-            const systemPrompt = prependTurnFacts(instructionsFor(this.repo, opts), {
+            // Read again for every turn, so that a line that was deleted is gone at once.
+            const standing = this.standingFor(opts.threadId, opts.agentId, opts.message.kind, takesIn);
+            const systemPrompt = prependTurnFacts(instructionsFor(this.repo, { ...opts, standing: standing.text }), {
               now: new Date(this.clock.now()),
               zone: extras?.partOf?.task?.zone,
               web: access?.web ?? false,
@@ -6369,7 +6373,7 @@ export class OrchestrationEngine {
                 before: [turn?.rules ?? ''],
                 behind,
               };
-              const small = this.fitToReader(opts, opts.fit, { systemPrompt, around }, smallRoom);
+              const small = this.fitToReader(opts, opts.fit, { systemPrompt, around, leftOut: standing.leftOut > 0 }, smallRoom);
               if (followUp && !small.fits) break;
               texts = small.texts;
               missed = small.missed;
@@ -6378,7 +6382,7 @@ export class OrchestrationEngine {
               const room =
                 this.roomForTexts(opts.agentId, prompt, turn?.rules ?? '') -
                 Buffer.byteLength(followUp?.projectText ?? '') -
-                instructionBytes(extras, [opts.agentId]);
+                this.takenByInstructions(this.repo.getRun(opts.runId), opts.threadId, [opts.agentId]);
               if (followUp && room < 0) break;
               const projectText = [readFiles(room), followUp?.projectText].filter(Boolean).join('\n\n');
               texts = {
@@ -6464,10 +6468,12 @@ export class OrchestrationEngine {
               goesFirst: opts.userInitiated === true || (!extras?.partOf && !extras?.unattended),
               noAutoApi: opts.handle?.noAutoApi,
               onQueue,
-              // It can wait for many minutes, and the owner may have taken something away meanwhile.
+              // It can wait for many minutes, and the owner may have taken something away or deleted a line meanwhile.
               stillFits: (): boolean => {
                 const now = this.turnAccess(opts.runId, opts.agentId, overApi, copy?.dir).access;
-                outOfDate = JSON.stringify([now, tools?.facts]) !== JSON.stringify([access, toolFacts]);
+                const remembered = this.standingFor(opts.threadId, opts.agentId, opts.message.kind, takesIn).text;
+                outOfDate =
+                  remembered !== standing.text || JSON.stringify([now, tools?.facts]) !== JSON.stringify([access, toolFacts]);
                 return !outOfDate;
               },
             })) {
@@ -6968,14 +6974,16 @@ export class OrchestrationEngine {
   private fitToReader(
     turn: RunRef & { message: MessageRecord; agentId: ProviderId; quality: QualityTier; attachments?: AttachmentRecord[] },
     fit: FitPrompt,
-    { systemPrompt, around }: { systemPrompt: string; around: AroundQuestion },
+    { systemPrompt, around, leftOut }: { systemPrompt: string; around: AroundQuestion; leftOut: boolean },
     room: number,
   ): { texts: PromptTexts; fits: boolean; missed: ReadonlySet<Missed> } {
     const taken = tokensOf(systemPrompt) + (turn.attachments?.length ?? 0) * PICTURE_TOKENS;
     const told = new Set<Missed>();
     const build = (tokens: number): FittedPrompt => {
       const fitted = fit(Math.min(this.config.contextBudgetTokens, tokens - taken), around);
-      const news = fitted.missed.filter((one) => !told.has(one));
+      // The lines that did not fit are missing in the system prompt already.
+      const missed: readonly Missed[] = leftOut ? ['notes', ...fitted.missed] : fitted.missed;
+      const news = missed.filter((one) => !told.has(one));
       if (news.length > 0) {
         news.forEach((one) => told.add(one));
         this.noteLinked(turn.runId, turn.agentId, { quality: turn.quality, missed: [...told] });
@@ -7507,7 +7515,11 @@ export class OrchestrationEngine {
     systemPrompt = (agentId: ProviderId) => buildDirectSystemPrompt({ agentId, quality: run.quality }),
   ) {
     const question = this.questionOf(run.id);
-    if (!readExtras(run)) return { ...this.buildContextForThread(thread, question, run.id), systemPrompt };
+    if (!readExtras(run)) {
+      const build = (budget?: number) => this.buildContextForThread(thread, question, run.id, [], undefined, budget);
+      const isTold = this.takenByInstructions(run, thread.id, whoShares(readers)) > 0;
+      return { ...(isTold ? this.asOneArgument(run, thread.id, readers, build) : build()), systemPrompt };
+    }
 
     const nonce = generateNonce();
     const notes = { runId: run.id, triggerPrompt: question, userSteers: this.earlierNotes(run.id) };
@@ -7586,13 +7598,21 @@ export class OrchestrationEngine {
       after,
     });
 
-    const run = this.repo.getRun(notes.runId);
-    const maxBytes = MAX_ARGUMENT_PROMPT_BYTES - instructionBytes(readExtras(run), whoShares(opts.readers));
-    let budget = this.contextBudgetOf(run);
+    return { ...this.asOneArgument(this.repo.getRun(notes.runId), thread.id, opts.readers, build), fit };
+  }
+
+  /** The Antigravity CLI takes its prompt as an argument, which the system limits in bytes. */
+  private asOneArgument<Built extends AssembledContext>(
+    run: RunRecord | undefined,
+    threadId: string,
+    readers: readonly ProviderId[],
+    build: (budget: number) => Built,
+  ): Built {
+    const maxBytes = MAX_ARGUMENT_PROMPT_BYTES - this.takenByInstructions(run, threadId, whoShares(readers));
+    let budget = this.contextBudgetOf(run, threadId);
     let context = build(budget);
-    // The Antigravity CLI takes its prompt as an argument, which the system limits in bytes.
     if (
-      opts.readers.includes('antigravity') &&
+      readers.includes('antigravity') &&
       this.adapters.getConfiguredTransport('antigravity') === 'cli-oneshot'
     ) {
       for (let attempt = 0; attempt < MAX_ARGUMENT_FIT_ATTEMPTS; attempt++) {
@@ -7603,7 +7623,7 @@ export class OrchestrationEngine {
         context = build(budget);
       }
     }
-    return { ...context, fit };
+    return context;
   }
 
   /** A prompt that is built again only while it is sent is checked there. */
@@ -8344,7 +8364,7 @@ export class OrchestrationEngine {
     budgetTokens?: number,
   ): RunContext {
     const run = this.repo.getRun(currentRunId);
-    const budget = budgetTokens ?? this.contextBudgetOf(run);
+    const budget = budgetTokens ?? this.contextBudgetOf(run, thread.id);
     const assemble = (blocks: readonly string[]) =>
       this.assembleContext(thread, currentPrompt, currentRunId, [...blocks, ...volatileBlocks], nonce, budget);
     const fit = this.fitFor(thread, currentPrompt, currentRunId, nonce, { before: volatileBlocks });
@@ -8359,9 +8379,25 @@ export class OrchestrationEngine {
     return { ...assemble(fenceResults(results)), shortened, fit };
   }
 
-  /** What the instructions of a run take comes off the room for everything else. */
-  private contextBudgetOf(run: RunRecord | undefined): number {
-    const taken = instructionBytes(readExtras(run), whoShares(run?.selectedAgents ?? []));
+  /** What one agent is told now of all that is remembered. `room`: the tokens that it can take in, when it is a linked AI. */
+  private standingFor(threadId: string, agent: ProviderId, kind: MessageKind, room: number | null): StandingBlock {
+    const thread = this.repo.getThread(threadId);
+    return thread ? this.memory.blockFor({ thread, agent, kind, ...(room === null ? {} : { room }) }) : NOTHING_STANDING;
+  }
+
+  /** The most bytes that the instructions of a run and what is remembered take in the system prompt of one of these agents. */
+  private takenByInstructions(run: RunRecord | undefined, threadId: string, agents: readonly ProviderId[]): number {
+    const quality = run?.quality ?? 'fast';
+    return instructionBytes(
+      readExtras(run),
+      agents,
+      (agent) => this.standingFor(threadId, agent, 'reply', this.adapters.roomOf(agent, quality)).text,
+    );
+  }
+
+  /** What the instructions of a run and what is remembered take comes off the room for everything else. */
+  private contextBudgetOf(run: RunRecord | undefined, threadId: string): number {
+    const taken = this.takenByInstructions(run, threadId, whoShares(run?.selectedAgents ?? []));
     return Math.max(0, this.config.contextBudgetTokens - Math.ceil(taken / 4));
   }
 
