@@ -137,22 +137,50 @@ if [ "${DISABLE_TAILSCALE}" -eq 1 ]; then
   fi
 fi
 
+# A folder that .env may name, or where it is at first.
+resolve_dir() {
+  local dir=""
+  dir="$(env_get "$1")"
+  case "${dir}" in
+    "") dir="$2" ;;
+    "~") dir="${HOME}" ;;
+    "~/"*) dir="${HOME}/${dir#"~/"}" ;;
+    /*) ;;
+    *) dir="${REPO_DIR}/${dir}" ;;
+  esac
+  printf '%s' "${dir%/}"
+}
+
 # Where the app installs the programs of connections: `programsDirFor` in src/server/connections/programs-dir.ts.
 resolve_programs_dir() {
   local sandbox=""
-  sandbox="$(env_get AI_COLLAB_SANDBOX_DIR)"
-  case "${sandbox}" in
-    "") sandbox="${HOME}/.local/state/ai-collab/sandbox" ;;
-    "~") sandbox="${HOME}" ;;
-    "~/"*) sandbox="${HOME}/${sandbox#"~/"}" ;;
-    /*) ;;
-    *) sandbox="${REPO_DIR}/${sandbox}" ;;
-  esac
+  sandbox="$(resolve_dir AI_COLLAB_SANDBOX_DIR "${HOME}/.local/state/ai-collab/sandbox")"
   printf '%s/programs-%s' "$(dirname "${sandbox}")" "$(basename "${sandbox}")"
+}
+
+# A program may have closed a folder of its own for everybody.
+delete_folder() {
+  echo "==> Purging $1..."
+  if ! rm -rf "$1" 2>/dev/null; then
+    find "$1" -type d -exec chmod 700 {} \;
+    rm -rf "$1"
+  fi
+  echo "[ok] Deleted $1"
+}
+
+# Workspaces go on without the app, and nothing else would end them once their folder is gone.
+end_workspaces() {
+  local pid="" command=""
+  ps -axww -o pid=,command= | while read -r pid command; do
+    case "${command}" in
+      "$1/program/bin/msb "*) kill -9 "${pid}" 2>/dev/null || true ;;
+    esac
+  done
 }
 
 DATA_DIR="${REPO_DIR}/data"
 PROGRAMS_DIR="$(resolve_programs_dir)"
+WORKSPACES_DIR="$(resolve_dir AI_COLLAB_WORKSPACES_DIR "${HOME}/.ai-collab-vm")"
 if [ "${PURGE_DATA}" -eq 1 ]; then
   if [ -n "${DATA_DIR}" ] && [ "${DATA_DIR}" != "/" ] && [ "${DATA_DIR}" != "${HOME}" ] && [ -d "${DATA_DIR}" ]; then
     echo "==> Purging ${DATA_DIR}..."
@@ -162,18 +190,19 @@ if [ "${PURGE_DATA}" -eq 1 ]; then
     echo "[ok] No data directory to purge at ${DATA_DIR}"
   fi
   if [ -d "${PROGRAMS_DIR}" ]; then
-    echo "==> Purging ${PROGRAMS_DIR}..."
-    if ! rm -rf "${PROGRAMS_DIR}" 2>/dev/null; then
-      # A program may have closed a folder of its own for everybody.
-      find "${PROGRAMS_DIR}" -type d -exec chmod 700 {} \;
-      rm -rf "${PROGRAMS_DIR}"
-    fi
-    echo "[ok] Deleted ${PROGRAMS_DIR}"
+    delete_folder "${PROGRAMS_DIR}"
   fi
-elif [ -d "${PROGRAMS_DIR}" ]; then
-  echo "[ok] Preserved ${DATA_DIR} and ${PROGRAMS_DIR} (pass --purge-data to delete them)"
+  # The app writes this file into the folder that it has made, so a wrong name in .env deletes nothing.
+  if [ -f "${WORKSPACES_DIR}/AI-Collab workspaces.txt" ]; then
+    end_workspaces "$(cd "${WORKSPACES_DIR}" && pwd -P)"
+    delete_folder "${WORKSPACES_DIR}"
+  fi
 else
-  echo "[ok] Preserved ${DATA_DIR} (pass --purge-data to delete it)"
+  KEPT="${DATA_DIR}"
+  IT="it"
+  if [ -d "${PROGRAMS_DIR}" ]; then KEPT="${KEPT} and ${PROGRAMS_DIR}"; IT="them"; fi
+  if [ -d "${WORKSPACES_DIR}" ]; then KEPT="${KEPT} and ${WORKSPACES_DIR}"; IT="them"; fi
+  echo "[ok] Preserved ${KEPT} (pass --purge-data to delete ${IT})"
 fi
 
 echo "AI-Collab LaunchAgent uninstall complete."
