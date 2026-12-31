@@ -1,0 +1,115 @@
+name: Trial
+
+# Saves the state of a small computer with the real program and goes back to it, on computers that are thrown away. Everything
+# it finds out stands in lines with "TRIAL". It reads this repository, and it uses no keys.
+on:
+  push:
+    branches: ["claude/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Saved states on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Look for real virtualization, and open it to a normal user
+        run: |
+          if [ ! -c /dev/kvm ]; then
+            echo "::error::This computer has no /dev/kvm. Nothing was tried."
+            exit 1
+          fi
+          sudo chmod 0666 /dev/kvm
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js 25.x
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "25.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The program refuses a folder when others could put something else in the place of a folder above it.
+      - name: Close the folders above the one for the workspaces
+        run: |
+          folder="$RUNNER_TEMP"
+          while [ "$folder" != / ]; do
+            sudo chmod go-w "$folder"
+            folder="$(dirname "$folder")"
+          done
+
+      # A file that only takes what is written into it. The disk of this computer itself must never be full.
+      - name: Make a small disk that can be filled
+        run: |
+          truncate -s 6G "$RUNNER_TEMP/small.img"
+          mkfs.ext4 -q -F -m 0 "$RUNNER_TEMP/small.img"
+          mkdir "$RUNNER_TEMP/d"
+          sudo mount -o loop,discard "$RUNNER_TEMP/small.img" "$RUNNER_TEMP/d"
+          sudo chown "$USER" "$RUNNER_TEMP/d"
+          sudo chmod 0755 "$RUNNER_TEMP/d"
+          df -h / "$RUNNER_TEMP/d"
+
+      - name: Lay out a made-up home around this computer
+        run: sudo env "PATH=$PATH" bash tests/made-up-home/lay-out.sh "$RUNNER_TEMP/knocks.txt"
+
+      # The name of the file comes before the flags. After "--disable-console-intercept" it would count as the value of
+      # that flag, and then all tests run.
+      - name: Save, go back, end it in the middle and fill the disk
+        timeout-minutes: 54
+        shell: bash
+        run: |
+          sudo ip netns exec mac sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" CI=true NO_COLOR=1 \
+            AI_COLLAB_REAL_WORKSPACE="$RUNNER_TEMP/vm" \
+            AI_COLLAB_REAL_WORKSPACE_SMALL="$RUNNER_TEMP/d/vm" \
+            AI_COLLAB_REAL_WORKSPACE_KNOCKS="$RUNNER_TEMP/knocks.txt" \
+            npx vitest run tests/real-states.test.ts --reporter=verbose --disable-console-intercept 2>&1 | tee "$RUNNER_TEMP/trial.txt"
+
+      - name: Only the numbers
+        if: always()
+        run: grep TRIAL "$RUNNER_TEMP/trial.txt" || echo "There are none."
+
+  # The Macs of GitHub cannot start machines. What a saved state takes on their disk can perhaps be measured all the same.
+  mac:
+    name: Saved states on a Mac
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js 25.x
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "25.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Close the folders above the one for the workspaces
+        run: |
+          folder="$RUNNER_TEMP"
+          while [ "$folder" != / ]; do
+            sudo chmod go-w "$folder" || true
+            folder="$(dirname "$folder")"
+          done
+
+      - name: Save one that did not start, in the lock and without it
+        shell: bash
+        run: |
+          NO_COLOR=1 AI_COLLAB_REAL_WORKSPACE="$RUNNER_TEMP/vm" \
+            npx vitest run tests/real-states.test.ts --reporter=verbose --disable-console-intercept 2>&1 | tee "$RUNNER_TEMP/trial.txt"
+
+      - name: Only the numbers
+        if: always()
+        run: grep TRIAL "$RUNNER_TEMP/trial.txt" || echo "There are none."
