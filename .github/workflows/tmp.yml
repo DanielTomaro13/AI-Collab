@@ -1,0 +1,393 @@
+name: Temporary
+on:
+  push:
+    branches: ["claude/**"]
+permissions:
+  contents: read
+jobs:
+  each:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "25.x"
+          cache: "npm"
+      - run: npm ci
+      - name: tests/check-workspaces.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/check-workspaces.test.ts
+      - name: tests/connection-sandbox-macos.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/connection-sandbox-macos.test.ts
+      - name: tests/mac-page-look.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/mac-page-look.test.ts
+      - name: tests/mac-page-workspaces.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/mac-page-workspaces.test.ts
+      - name: tests/mac-page.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/mac-page.test.ts
+      - name: tests/machine-sandbox-macos.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/machine-sandbox-macos.test.ts
+      - name: tests/machine-sandbox.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/machine-sandbox.test.ts
+      - name: tests/machines-allowed.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/machines-allowed.test.ts
+      - name: tests/machines-by-owner.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/machines-by-owner.test.ts
+      - name: tests/machines-ground.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/machines-ground.test.ts
+      - name: tests/machines-holder.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/machines-holder.test.ts
+      - name: tests/machines-joined.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/machines-joined.test.ts
+      - name: tests/machines-prepare.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/machines-prepare.test.ts
+      - name: tests/machines-routes.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/machines-routes.test.ts
+      - name: tests/machines-vm.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/machines-vm.test.ts
+      - name: tests/machines-wall.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/machines-wall.test.ts
+      - name: tests/machines-web.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/machines-web.test.ts
+      - name: tests/real-workspace-mac.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/real-workspace-mac.test.ts
+      - name: tests/real-workspace.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/real-workspace.test.ts
+      - name: tests/seatbelt-macos.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/seatbelt-macos.test.ts
+      - name: tests/workspace-program.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/workspace-program.test.ts
+      - name: tests/workspaces-command.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/workspaces-command.test.ts
+      - name: tests/ais-sheet.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/ais-sheet.test.ts
+      - name: tests/ais-web.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/ais-web.test.ts
+      - name: tests/changes-together.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/changes-together.test.ts
+      - name: tests/closed-ranges.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/closed-ranges.test.ts
+      - name: tests/connection-sandbox.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/connection-sandbox.test.ts
+      - name: tests/connections-programs.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/connections-programs.test.ts
+      - name: tests/connections-sign-in.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/connections-sign-in.test.ts
+      - name: tests/connections-store.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/connections-store.test.ts
+      - name: tests/file-changes-contract.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/file-changes-contract.test.ts
+      - name: tests/library-places.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/library-places.test.ts
+      - name: tests/memory-accept.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/memory-accept.test.ts
+      - name: tests/memory-block.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/memory-block.test.ts
+      - name: tests/memory-routes.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/memory-routes.test.ts
+      - name: tests/memory-store.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/memory-store.test.ts
+      - name: tests/memory-trailers.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/memory-trailers.test.ts
+      - name: tests/memory-web.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/memory-web.test.ts
+      - name: tests/memory-whole-way.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/memory-whole-way.test.ts
+      - name: tests/notes-sheet.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/notes-sheet.test.ts
+      - name: tests/order-made.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/order-made.test.ts
+      - name: tests/panel-history.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/panel-history.test.ts
+      - name: tests/sandbox-access.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/sandbox-access.test.ts
+      - name: tests/schedule-web.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/schedule-web.test.ts
+      - name: tests/server-routes.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/server-routes.test.ts
+      - name: tests/server-scripts.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/server-scripts.test.ts
+      - name: tests/typed-questions.test.ts
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          ulimit -u 3000
+          (while sleep 5; do free -m | sed -n 2p; ps -e --no-headers | wc -l; done) &
+          npx vitest run --reporter=verbose tests/typed-questions.test.ts
