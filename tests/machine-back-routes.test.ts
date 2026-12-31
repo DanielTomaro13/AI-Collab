@@ -89,15 +89,37 @@ describe('going back', { timeout: 60_000 }, () => {
     const one = await talk.ask(note('one'));
     // Both stand on the same moment, and only the second one did something.
     expect((await talk.detail()).moments!.list.map(({ to }) => to)).toEqual([one]);
+    // Without it the first one leads there.
+    const listed = async () => (await talk.detail()).moments!.list.map(({ to }) => to);
     for (const why of ['no_room', 'too_large', 'failed']) {
       t.server.repo.db.run('UPDATE machine_answers SET before_state = ? WHERE message_id = ?', why, one);
       expect((await talk.answer(one)).back).toEqual({ why });
+      expect(await listed()).toEqual([quiet]);
       await expectRefused(() => talk.back({ to: one }), 409, GONE);
+      await expectRefused(() => talk.back({ to: one, again: true }), 409, GONE);
     }
     t.server.repo.db.run('UPDATE machine_answers SET before_state = ? WHERE message_id = ?', `${talk.id}-s00000000`, one);
     expect((await talk.answer(one)).back).toEqual({ why: 'gone' });
+    expect(await listed()).toEqual([quiet]);
+    // An answer from before anything was kept, also when how it is now is kept meanwhile.
     t.server.repo.db.run('UPDATE machine_answers SET before_state = NULL WHERE message_id = ?', one);
-    expect(await talk.answer(one)).not.toHaveProperty('back');
+    for (const same of [null, 'empty']) {
+      t.server.repo.db.run('UPDATE machines SET same_state = ?', same);
+      expect(await talk.answer(one)).not.toHaveProperty('back');
+      expect(await listed()).toEqual(same === null ? [quiet] : []);
+    }
+  });
+
+  it('has no undo any more when how it was then had to go', async () => {
+    const [, two] = [await talk.ask(note('one')), await talk.ask(note('two'))];
+    await talk.back({ to: two });
+    const { undo_state: undo } = t.server.repo.db.get<{ undo_state: string }>('SELECT undo_state FROM machines')!;
+    t.server.repo.db.run('DELETE FROM machine_states WHERE id = ?', undo);
+    expect(await talk.answer(two)).toMatchObject({ takenBackAt: expect.any(Number) });
+    expect(await talk.answer(two)).not.toHaveProperty('undo');
+    expect((await talk.detail()).moments).toMatchObject({ wentBackAt: expect.any(Number) });
+    expect((await talk.detail()).moments).not.toHaveProperty('undo');
+    await expectRefused(() => talk.back({ undo: true }), 409, GONE);
   });
 
   it('names a moment by its question, in one line and with every sign to be seen', async () => {

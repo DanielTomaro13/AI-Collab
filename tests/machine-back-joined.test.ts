@@ -101,6 +101,8 @@ describe('going back with a project', { timeout: 120_000 }, () => {
     expect((await talk.answer(one)).back).toMatchObject({ answers: 3, steps: 4, project: { name: 'shop', isAnew: true } });
     expect((await talk.answer(two)).back).toMatchObject({ answers: 2, steps: 3, project: { name: 'shop', isAnew: false } });
     expect(app.news()).toMatchObject({ hasMoments: true });
+    // An answer stands on how it was before anything went in for it.
+    expect(isWay((await talk.answer(one)).back)!.at).toBeLessThan(app.here()!.putIn!.at);
 
     expect((await talk.back({ to: two })).status).toBe(200);
     expect(app.copy()).toEqual(ON_MAC);
@@ -170,6 +172,19 @@ describe('going back with a project', { timeout: 120_000 }, () => {
     expect((await talk.answer(last.messageId)).takenBackAt).toEqual(expect.any(Number));
     expect((await app.ask(run('ls -A'))).content).not.toContain('shop');
     expect(app.names()).not.toContain('shop');
+  });
+
+  it('says before it that the project goes in anew when nobody knows any more how it was then', async () => {
+    const { app, three } = await shop();
+    const talk = talkOf(app);
+    expect((await talk.answer(three)).back).toMatchObject({ project: { isAnew: false } });
+    app.t.server.repo.db.run('DELETE FROM machine_project_files');
+    expect((await talk.answer(three)).back).toMatchObject({ project: { isAnew: true } });
+    expect((await talk.back({ to: three })).status).toBe(200);
+    expect(app.here()).toMatchObject({ state: 'wanted' });
+    const next = await app.ask(run('ls shop'));
+    expect(next.notices).toEqual(['In: 3 files of “shop”.']);
+    expect(app.onMac()).toEqual(ON_MAC);
   });
 
   it('keeps the folder on the Mac as it is meanwhile, and does not go back while it is written to', async () => {
@@ -487,17 +502,22 @@ describe('without a project', { timeout: 120_000 }, () => {
     expect(talk.noted()).toBe('apples');
   });
 
-  it('a second try of the same answer can go back again after going back', async () => {
+  it('a second try of the same answer can go back again after going back, also when it was the first one', async () => {
     const t = await bootMachines();
     const talk = await Talk.in(t);
-    await talk.ask(note('one'));
-    const two = await talk.ask(note('two'));
-    await talk.back({ to: two });
-    const { message } = await t.retry(two);
-    expect(talk.noted()).toBe('two');
-    expect((await talk.answer(message!.id)).back).toMatchObject({ answers: 1, steps: 1 });
-    expect((await talk.back({ to: message!.id })).status).toBe(200);
-    expect(talk.noted()).toBe('one');
+    let last = await talk.ask(note('one'));
+    for (const [text, before] of [['one', null], ['two', 'one']] as const) {
+      if (before !== null) last = await talk.ask(note(text));
+      expect((await talk.back({ to: last })).status).toBe(200);
+      expect(talk.noted()).toBe(before);
+      const { message } = await t.retry(last);
+      expect(talk.noted()).toBe(text);
+      expect((await talk.answer(message!.id)).back).toMatchObject({ answers: 1, steps: 1 });
+      expect((await talk.back({ to: message!.id })).status).toBe(200);
+      expect(talk.noted()).toBe(before);
+      expect((await talk.back({ undo: true })).status).toBe(200);
+      expect(talk.noted()).toBe(text);
+    }
   });
 
   it('the AI is told nothing new until somebody went back, and then exactly that', async () => {

@@ -40,7 +40,6 @@ function wayTo({ states, project }: WaysBackDeps, { machineId, messageId, isRela
 function undoIn({ states }: WaysBackDeps, machineId: string): UndoBack | undefined {
   const now = states.now(machineId);
   if (!now || now.undo === null || now.wentBackAt === null) return undefined;
-  if (now.undo !== EMPTY && states.get(now.undo) === null) return undefined;
   return { at: now.wentBackAt, answers: states.takes(machineId, now.undo).answers };
 }
 
@@ -66,11 +65,10 @@ export function backAt(deps: WaysBackDeps, messageId: string): Pick<MachineAnswe
 export function momentsOf(deps: WaysBackDeps, machineId: string): Moments {
   const { store, states } = deps;
   const now = states.now(machineId);
-  const kept = new Set([EMPTY, ...states.list(machineId).map(({ id }) => id)]);
   const byState = new Map<string, Moment & { hadSteps: boolean }>();
   for (const answer of store.standing(machineId)) {
     const { before, runId, messageId, agent, hadSteps } = answer;
-    if (before === null || before === now?.same || !kept.has(before)) continue;
+    if (before === null || before === now?.same) continue;
     const known = byState.get(before);
     if (known && (known.hadSteps || !hadSteps)) continue;
     const way = wayTo(deps, answer);
