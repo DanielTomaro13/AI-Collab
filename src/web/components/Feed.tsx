@@ -62,6 +62,7 @@ import { ParallelTurnView } from './ParallelTurnView.js';
 import type { PlanWait } from './PlanCard.js';
 import { RelayTurnView } from './RelayTurnView.js';
 import { SentFiles } from './SentFiles.js';
+import { GivenFiles } from './machines/GivenFiles.js';
 import { SentPictures } from './SentPictures.js';
 import { StandInLine } from './StandInLine.js';
 import { TryAgain } from './TryAgain.js';
@@ -311,6 +312,7 @@ const TurnBlock = memo(function TurnBlock({
           <div className="user-bubble" data-message-id={turn.promptMessage.id}>
             {sentPictures.length > 0 && <SentPictures pictures={sentPictures} onExpand={onExpand} />}
             {sentFiles.length > 0 && <SentFiles files={sentFiles} onExpand={onExpand} />}
+            <GivenFiles messageId={turn.promptMessage.id} />
             <div>{turn.promptMessage.content}</div>
             {singleRun && (
               <div className="user-bubble-meta">

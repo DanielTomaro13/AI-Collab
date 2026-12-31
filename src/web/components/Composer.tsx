@@ -6,6 +6,7 @@ import type {
   QualityTier,
   RunRecord,
 } from '../../shared/types.js';
+import { MACHINE_LIMITS } from '../../shared/machines.js';
 import type { WaitsFor } from '../../shared/waiting.js';
 import type { BoxFile } from '../lib/again.js';
 import {
@@ -26,6 +27,7 @@ import {
 import { agentName } from '../../shared/wording.js';
 import { resizeImageFile } from '../lib/image-resize.js';
 import { AIS_COMMAND, linkedViews, sayNobodyReady } from '../lib/linked.js';
+import { formatSize } from '../lib/machines.js';
 import { isPdf } from '../lib/pdf-files.js';
 import { usePendingPdfs, type ChangePdf, type PdfPart, type PendingPdf } from '../lib/pending-pdfs.js';
 import { pictureNote, whoCanLook } from '../lib/pictures.js';
@@ -43,6 +45,18 @@ interface PendingAttachment extends PdfPart {
   id: string;
 }
 
+/** A file for the workspace. It goes there as it is, and nothing here looks into it. */
+interface PendingGiven {
+  id: string;
+  file: File;
+}
+
+/**
+ * Where a file goes that is added now. `goes_in`: into the workspace. `not_asked`: a workspace is on, but the next question does
+ * not use it.
+ */
+export type BoxWorkspace = 'off' | 'not_asked' | 'goes_in';
+
 /** A message that goes into the box again, in place of what is there. */
 export interface PutBack {
   threadId: string | null;
@@ -50,17 +64,25 @@ export interface PutBack {
   files: BoxFile[];
 }
 
+/** Why files that were added for the workspace cannot be sent now. */
+const whyNotIn = (workspace: BoxWorkspace): string =>
+  `These files can only go into the workspace. ${workspace === 'off' ? 'Switch it on, or take them out.' : 'To use it, ask one AI or a Relay.'}`;
+
 const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 /** What was added to a conversation but not sent yet. */
 interface Unsent {
   attachments: PendingAttachment[];
   pdfs: PendingPdf[];
+  given: PendingGiven[];
   steerText: string;
 }
 
-const NOTHING_UNSENT: Unsent = { attachments: [], pdfs: [], steerText: '' };
+const NOTHING_UNSENT: Unsent = { attachments: [], pdfs: [], given: [], steerText: '' };
 const MAX_PICTURES = 3;
+/** Three rows on a phone. */
+const MANY_GIVEN = 6;
+const { filesInMessage: MAX_GIVEN, fileInBytes: MAX_GIVEN_BYTES } = MACHINE_LIMITS;
 
 interface ComposerProps {
   threadId: string | null;
@@ -98,9 +120,12 @@ interface ComposerProps {
   readOnly?: boolean;
   /** Shows and changes what agents may use in this conversation. */
   accessControl?: ReactNode;
+  workspace?: BoxWorkspace;
   onDraftChange: (value: string) => void;
   onOpenModeSheet: () => void;
-  onSend: (prompt: string, attachments: AttachmentInput[]) => Promise<boolean>;
+  onSend: (prompt: string, attachments: AttachmentInput[], files: File[]) => Promise<boolean>;
+  /** A file for the workspace was taken out again, and it may be on the Mac already. */
+  onTakeBack?: (file: File) => void;
   onSteer: (text: string) => Promise<boolean>;
   /** The agents that this message could wait for, because they are at their limit. */
   agentsAtLimit?: ProviderId[];
@@ -157,9 +182,11 @@ export function Composer({
   sending,
   readOnly = false,
   accessControl,
+  workspace = 'off',
   onDraftChange,
   onOpenModeSheet,
   onSend,
+  onTakeBack,
   onSteer,
   agentsAtLimit = [],
   onSendLater,
@@ -172,7 +199,7 @@ export function Composer({
   // Pictures and notes belong to the conversation they were added to and wait there.
   const [unsent, setUnsent] = useState<Record<string, Unsent>>({});
   const place = threadId ?? 'new';
-  const { attachments, pdfs, steerText } = unsent[place] ?? NOTHING_UNSENT;
+  const { attachments, pdfs, given, steerText } = unsent[place] ?? NOTHING_UNSENT;
   const change = useCallback((at: string, next: (before: Unsent) => Partial<Unsent>) => {
     setUnsent((prev) => {
       const before = prev[at] ?? NOTHING_UNSENT;
@@ -215,8 +242,10 @@ export function Composer({
   const pictureCount =
     attachments.length - textFiles.length + pdfs.reduce((sum, pdf) => sum + pdf.pictures, 0);
   // Auto looks for somebody who can look at pictures. The steps of a workflow name who does them.
-  const picturesNote = pictureCount > 0 ? pictureNote(hasWorkflow ? 'parallel' : intent, selectedAgents, providers) : null;
+  const goesIn = workspace === 'goes_in' && !hasWorkflow;
+  const picturesNote = pictureCount > 0 && !goesIn ? pictureNote(hasWorkflow ? 'parallel' : intent, selectedAgents, providers) : null;
   const longFiles =
+    !goesIn &&
     textFiles.reduce((sum, file) => sum + file.sizeBytes, 0) > MAX_FILE_TEXT_BYTES;
   const isTeam = Boolean(teamName) && !hasWorkflow;
   const pillLabel = hasWorkflow ? 'Workflow' : (teamName ?? composerPillLabel({ intent, providers, selectedAgents }));
@@ -251,20 +280,20 @@ export function Composer({
 
   useEffect(() => {
     if (!putBack || putBack.threadId !== threadId) return;
-    const fill = (text: string, files: PendingAttachment[]) => {
+    const fill = (text: string, files: PendingAttachment[], forWorkspace: PendingGiven[] = []) => {
       if (running) setSteerText(text);
       else onDraftChange(text);
-      change(place, () => ({ attachments: files }));
+      change(place, () => ({ attachments: files, given: forWorkspace }));
     };
     fill(
       putBack.text,
       putBack.files.map((file) => ({ ...file, id: newId() }))
     );
     const wasThere = currentValue.trim() && currentValue.trim() !== putBack.text.trim();
-    if (wasThere || attachments.length > 0) {
+    if (wasThere || attachments.length + given.length > 0) {
       onToast('What you had written was replaced.', {
         actionLabel: 'Undo',
-        onAction: () => fill(currentValue, attachments),
+        onAction: () => fill(currentValue, attachments, given),
       });
     }
     textareaRef.current?.focus();
@@ -289,6 +318,18 @@ export function Composer({
     const files = Array.from(e.target.files ?? [], withPlainName);
     e.target.value = '';
     if (files.length === 0) return;
+    if (goesIn) {
+      const fitting = files.filter((file) => {
+        if (file.size === 0) onToast(`"${file.name}" is empty.`);
+        else if (file.size > MAX_GIVEN_BYTES) onToast(`"${file.name}" is too big. A file can have ${formatSize(MAX_GIVEN_BYTES)}.`);
+        else return true;
+        return false;
+      });
+      const added = fitting.slice(0, Math.max(0, MAX_GIVEN - given.length)).map((file) => ({ id: newId(), file }));
+      if (added.length < fitting.length) onToast(`You can add up to ${MAX_GIVEN} files to a message.`);
+      if (added.length > 0) change(place, (before) => ({ given: [...before.given, ...added] }));
+      return;
+    }
 
     const isPicture = (file: File) => file.type.startsWith('image/') && !isTextFileName(file.name);
     const pictures = files.filter(isPicture).slice(0, Math.max(0, MAX_PICTURES - pictureCount));
@@ -325,6 +366,7 @@ export function Composer({
     !noneReady &&
     !obstacle &&
     pdfs.length === 0 &&
+    (goesIn || given.length === 0) &&
     (intent === 'auto' || intent === 'team' || selectedAgents.length > 0);
 
   const handleSubmit = async () => {
@@ -355,23 +397,32 @@ export function Composer({
       onToast('A PDF is not ready yet. Wait for it, or take it out.');
       return;
     }
+    if (!goesIn && given.length > 0) {
+      onToast(whyNotIn(workspace));
+      return;
+    }
     const sent = await onSend(
       cleaned,
-      attachments.map((a) => a.attachment)
+      attachments.map((a) => a.attachment),
+      given.map(({ file }) => file)
     );
-    if (sent) dropPictures(attachments);
+    if (sent) dropFiles(attachments, given);
   };
 
   useEffect(() => {
     if (sendCount > 0) void handleSubmit();
   }, [sendCount]);
 
-  const dropPictures = (gone: PendingAttachment[]) =>
+  const dropFiles = (gone: PendingAttachment[], goneGiven: PendingGiven[] = []) =>
     setUnsent((prev) =>
       Object.fromEntries(
         Object.entries(prev).map(([at, was]) => [
           at,
-          { ...was, attachments: was.attachments.filter((a) => !gone.includes(a)) },
+          {
+            ...was,
+            attachments: was.attachments.filter((a) => !gone.includes(a)),
+            given: was.given.filter((one) => !goneGiven.includes(one)),
+          },
         ])
       )
     );
@@ -387,7 +438,7 @@ export function Composer({
       );
       if (!left) return;
       if (running) setSteerText('');
-      dropPictures(attachments);
+      dropFiles(attachments);
     } finally {
       setLeaving(false);
     }
@@ -423,6 +474,7 @@ export function Composer({
     </button>
   );
 
+  const addLabel = goesIn ? 'Add files for the workspace' : 'Add a picture, PDF or text file';
   const idlePlaceholder = sending
     ? 'Sending your message…'
     : readOnly
@@ -434,14 +486,16 @@ export function Composer({
       className="field-group"
       data-unsent={
         Object.values(unsent).some(
-          (u) => u.attachments.length > 0 || u.pdfs.length > 0 || u.steerText.trim()
+          (u) => u.attachments.length + u.pdfs.length + u.given.length > 0 || u.steerText.trim()
         )
           ? ''
           : undefined
       }
     >
-      {attachments.length + pdfs.length > 0 && (
-        <div className={attachments.length > 2 ? 'composer-attachments many' : 'composer-attachments'}>
+      {attachments.length + pdfs.length + given.length > 0 && (
+        <div
+          className={`composer-attachments${attachments.length + given.length > 2 ? ' many' : ''}${given.length > MANY_GIVEN ? ' scrolls' : ''}`}
+        >
           {attachments.map((att) => (
             <div key={att.id} className="attachment-chip">
               {att.previewUrl ? (
@@ -481,6 +535,29 @@ export function Composer({
               onRemove={() => pendingPdfs.remove(pdf.id)}
             />
           ))}
+          {given.map((one) => (
+            <div key={one.id} className="attachment-chip">
+              <span className="attachment-thumb attachment-file-icon">
+                <FileIcon />
+              </span>
+              <span className="attachment-text">
+                <span className="attachment-name" dir="auto">{one.file.name}</span>
+                <span className="attachment-size">{formatSize(one.file.size)}</span>
+              </span>
+              <button
+                type="button"
+                className="icon-btn attachment-remove-btn"
+                aria-label={`Remove ${one.file.name}`}
+                disabled={sending}
+                onClick={() => {
+                  change(place, (before) => ({ given: before.given.filter(({ id }) => id !== one.id) }));
+                  onTakeBack?.(one.file);
+                }}
+              >
+                <CloseIcon size={14} />
+              </button>
+            </div>
+          ))}
           {attachments.map(
             (att) =>
               att.note && (
@@ -492,6 +569,11 @@ export function Composer({
           {(running || picturesNote) && (
             <div className="attachment-warning" role="status">
               {running ? 'Pictures and files go with your next message, not with a note.' : picturesNote}
+            </div>
+          )}
+          {!running && !goesIn && given.length > 0 && (
+            <div className="attachment-warning" role="status">
+              {whyNotIn(workspace)}
             </div>
           )}
           {longFiles && (
@@ -521,7 +603,7 @@ export function Composer({
           <button
             type="button"
             className="btn-secondary"
-            disabled={leaving || pdfs.length > 0}
+            disabled={leaving || pdfs.length + given.length > 0}
             onClick={() => void handleSendLater()}
           >
             <ClockIcon />
@@ -530,13 +612,14 @@ export function Composer({
               : `Send when ${describeReturn(agentsAtLimit, providers)}`}
           </button>
           {running && modePill}
+          {given.length > 0 && <span className="option-card-desc">Files for the workspace go with a message that you send yourself.</span>}
         </div>
       )}
 
       <div className="composer-box">
-        {note && (
+        {(note || (sending && given.length > 0)) && (
           <p className="before-sending" role="status">
-            {note}
+            {sending && given.length > 0 ? 'Bringing your files to your Mac…' : note}
           </p>
         )}
         <textarea
@@ -597,16 +680,16 @@ export function Composer({
                   type="button"
                   className="icon-btn composer-photo-btn"
                   onClick={() => fileInputRef.current?.click()}
-                  aria-label="Add a picture, PDF or text file"
-                  title="Add a picture, PDF or text file"
-                  disabled={pictureCount >= MAX_PICTURES && fileCount >= MAX_TEXT_FILES}
+                  aria-label={addLabel}
+                  title={addLabel}
+                  disabled={goesIn ? given.length >= MAX_GIVEN : pictureCount >= MAX_PICTURES && fileCount >= MAX_TEXT_FILES}
                 >
                   <PaperclipIcon />
                 </button>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept={`image/*,application/pdf,.pdf,text/*,application/json,${TEXT_FILE_ACCEPT}`}
+                  accept={goesIn ? undefined : `image/*,application/pdf,.pdf,text/*,application/json,${TEXT_FILE_ACCEPT}`}
                   multiple
                   className="hidden-file-input"
                   aria-hidden="true"

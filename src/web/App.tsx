@@ -33,6 +33,7 @@ import { describeNotReady, whyNotThere } from '../shared/readiness.js';
 import { readExtras } from '../shared/run-extras.js';
 import { briefHas } from '../shared/brief.js';
 import { ERROR_CODES } from '../shared/errors.js';
+import type { GivenFile, MachineNews, MachineStep, ThreadMachine } from '../shared/machines.js';
 import { mentionInstead } from '../shared/mentions.js';
 import type { SavedTeam, ThreadTeam } from '../shared/saved-teams.js';
 import type { SearchHit } from '../shared/search.js';
@@ -81,6 +82,7 @@ import {
   usableAgents,
   type ComposerIntent,
 } from './lib/format.js';
+import { machinesApi } from './lib/api-machines.js';
 import { workflowsApi, type WorkflowAct } from './lib/api-workflows.js';
 import { extrasOf, NO_EXTRAS, type ConversationExtras } from './lib/conversation-extras.js';
 import { withPeerNames } from './lib/council.js';
@@ -94,6 +96,7 @@ import { LiveText } from './lib/live-text.js';
 import { goToPath, usePanelHistory } from './lib/panel-history.js';
 import { registerWorker, renewPush, turnOnPush } from './lib/push.js';
 import { deployedShellIsNewer, isBusy } from './lib/pwa-update.js';
+import { isInWorkspace, otherUsed, withoutWorkspace, workspaceBlock } from './lib/machines.js';
 import { visibleText } from './lib/readable.js';
 import {
   describeAbsent,
@@ -144,6 +147,7 @@ import { MemoryHere, ShowAi } from './lib/ais-context.js';
 import { useAisSheet } from './lib/use-ais-sheet.js';
 import { useMemory } from './lib/use-memory.js';
 import { useSchedules } from './lib/use-schedules.js';
+import { useWorkspaces, whatHappened, WorkspaceHere, WorkspaceOfTurns, type WorkspaceHereState } from './lib/use-workspaces.js';
 import { agentsAtLimit, intentOf as intentOfMessage } from './lib/waiting.js';
 import { countWorking, describeChange, describeWorkElsewhere } from './lib/work.js';
 import { withPartEvent, withTeamQuestion } from './lib/team.js';
@@ -399,6 +403,10 @@ export function App() {
   const [planWait, setPlanWait] = useState<PlanWait | null>(null);
   const [waiting, setWaiting] = useState<WaitingMessage | null>(null);
   const waitingAskRef = useRef(0);
+  /** The workspace of a conversation that does not exist yet. */
+  const [newMachine, setNewMachine] = useState<ThreadMachine | null>(null);
+  /** Files that are on the Mac already, so that a message tried again does not send them twice. */
+  const givenRef = useRef(new WeakMap<File, { threadId: string; file: GivenFile }>());
   const [extras, setExtras] = useState<ConversationExtras>(NO_EXTRAS);
   const extrasAskRef = useRef(0);
   /** Counts up to load the open conversation again and to follow it from there. */
@@ -581,6 +589,8 @@ export function App() {
     onToast: pushToast,
   });
   const { reloadSoon: reloadMemorySoon } = memory;
+  const workspaces = useWorkspaces({ live: canUseLiveSession, allowed: canViewApp, shown: aisSheet.open || accessSheetOpen });
+  const { setHere: showWorkspace, onNews: onWorkspaceNews, onStep: onWorkspaceStep, onGiven: onFilesGiven } = workspaces;
   const { notices, tell: showNotice } = useRunNotices(activeThreadId, toolCalls.calls.some(isWaitingCall));
   const { show: showChanges, reload: reloadChanges, reloadSoon: reloadChangesSoon } = changes;
 
@@ -1272,6 +1282,7 @@ export function App() {
         showSetup(data.thread);
         setPlanWait(data.planWaiting ?? null);
         setWaiting(data.waiting ?? null);
+        showWorkspace(threadId, data);
         setServingOfflineCache(false);
 
         readUpToRef.current = { threadId, seq: data.latestSeq };
@@ -1303,7 +1314,7 @@ export function App() {
         window.clearTimeout(early);
       }
     },
-    [handleThreadGone, showChanges, showSetup, tellTeam]
+    [handleThreadGone, showChanges, showSetup, showWorkspace, tellTeam]
   );
 
   /** The message is out, so its text no longer waits in the prompt box. */
@@ -1395,6 +1406,7 @@ export function App() {
                 ...sentPictures,
               ]);
             }
+            onFilesGiven(ev.threadId, (p.givenFiles ?? []) as GivenFile[]);
             const sent = sentRef.current;
             if (sent?.threadId === ev.threadId && sent.prompt === promptMessage.content) {
               sent.started = true;
@@ -1712,6 +1724,17 @@ export function App() {
           break;
         }
 
+        case 'machine.updated': {
+          const { machine = null, wait = null } = p as Partial<MachineNews>;
+          onWorkspaceNews(ev.threadId, { machine, wait });
+          break;
+        }
+
+        case 'machine_step.updated': {
+          if (p.step) onWorkspaceStep(p.step as MachineStep);
+          break;
+        }
+
         case 'run.notice': {
           if (typeof p.message === 'string') {
             showNotice(ev.threadId, p.message);
@@ -1821,7 +1844,10 @@ export function App() {
           break;
       }
     },
-    [forgetSentText, liveText, pushToast, refreshThreads, reloadCallsSoon, reloadChangesSoon, reloadMemorySoon, reloadThread, showNotice, showSetup]
+    [
+      forgetSentText, liveText, onFilesGiven, onWorkspaceNews, onWorkspaceStep, pushToast, refreshThreads, reloadCallsSoon, reloadChangesSoon,
+      reloadMemorySoon, reloadThread, showNotice, showSetup,
+    ]
   );
 
   // Manage active thread load + ThreadEventStream lifecycle
@@ -1846,6 +1872,7 @@ export function App() {
       setCustomRelay([]);
       setPlanWait(null);
       setWaiting(null);
+      showWorkspace(activeThreadId);
       setThreadLoad((prev) =>
         !canViewApp || !activeThreadId ? 'ready' : prev === 'failed' && !opened ? prev : 'loading'
       );
@@ -1898,6 +1925,7 @@ export function App() {
     liveText,
     refreshThreads,
     showChanges,
+    showWorkspace,
   ]);
 
   // Keeps the copy on this device up to date, for when the Mac cannot be reached.
@@ -2129,7 +2157,14 @@ export function App() {
   });
 
   /** What is switched on for a conversation that does not exist yet. */
-  const newServices = services?.forNewThread.length ? { connections: services.forNewThread } : {};
+  const newServices = {
+    // One of the two at most, and the workspace is what was switched on last.
+    ...(newMachine?.isOn
+      ? { machine: { knowsYou: newMachine.knowsYou } }
+      : services?.forNewThread.length
+        ? { connections: services.forNewThread }
+        : {}),
+  };
 
   // A team chosen on the start screen waits there no longer when another conversation is opened.
   useEffect(() => {
@@ -2171,10 +2206,60 @@ export function App() {
       : (threads.find((t) => t.id === activeThreadId) ?? null);
   const choices = activeThreadId && !gone ? readChoices(currentThread) : newChoices;
   const choicesLoading = Boolean(activeThreadId) && !currentThread;
+  const machineHere = draftThreadId ? (currentThread?.machine ?? null) : newMachine;
+  /** What the Mac has not said counts as it was. Where workspaces are off, the switch of a conversation does nothing. */
+  const hasWorkspace = machineHere?.isOn === true && (workspaces.overview === null || workspaces.overview.setup?.isOn === true);
+  const { given: filesGiven } = workspaces;
+  const inWorkspace = useMemo(() => ({ runs: new Set(runs.filter(isInWorkspace).map(({ id }) => id)), given: filesGiven }), [runs, filesGiven]);
+  const { runs: workspaceRuns } = inWorkspace;
+  /** Neither a folder nor a connection is read here any more. */
+  const isApart = machineHere?.isOn === true || (draftThreadId !== null && machineHere !== null && workspaceRuns.size > 0);
   const teamNow = draftThreadId ? (currentThread?.team ?? null) : newTeam;
   teamNowRef.current = teamNow;
 
-  const changeChoices = (wanted: ChoicePatch, onFail?: () => void) => {
+  /** Shows a change to the open conversation at once, saves it after those before it, and takes it back when that fails. */
+  const saveInTurn = <T extends Partial<ThreadRecord>>(
+    threadId: string,
+    { values, before, save, whyNot, onFail }: {
+      values: T;
+      before: T;
+      /** What it resolves to is shown instead of `values`. */
+      save: () => Promise<Partial<ThreadRecord> | void>;
+      whyNot: (err: unknown) => string | null;
+      onFail?: () => void;
+    },
+  ) => {
+    const show = (shown: Partial<ThreadRecord>) => {
+      setActiveThread((prev) => (prev?.id === threadId ? { ...prev, ...shown } : prev));
+      setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, ...shown } : t)));
+    };
+    show(values);
+    const earlier = savingChoicesRef.current ?? Promise.resolve(true);
+    const saving: Promise<boolean> = earlier.then(async () => {
+      try {
+        const saved = await save();
+        // The conversation may have been loaded again meanwhile, from before this change.
+        if (savingChoicesRef.current === saving) show(saved ?? values);
+        return true;
+      } catch (err) {
+        const words = whyNot(err);
+        if (words === null) return true;
+        show(before);
+        onFail?.();
+        pushToast(words);
+        return false;
+      }
+    });
+    savingChoicesRef.current = saving;
+    void saving.finally(() => {
+      if (savingChoicesRef.current === saving) savingChoicesRef.current = null;
+    });
+  };
+
+  const changeChoices = (asked: ChoicePatch, onFail?: () => void) => {
+    // A saved team or something from the library can bring a folder along. It never goes together with the workspace.
+    const wanted = isApart && asked.workspaceId ? { ...asked, workspaceId: null, changeFiles: false } : asked;
+    if (wanted !== asked) pushToast('A project folder does not go together with the workspace, so it stays off.', { durationMs: 6000 });
     const patch = withFolderChange(wanted, choices);
     if (!activeThreadId || gone) {
       setNewChoices((prev) => readChoices({ ...prev, ...patch }));
@@ -2186,38 +2271,53 @@ export function App() {
     const before = Object.fromEntries(
       Object.keys(patch).map((key) => [key, now[key as keyof ChoicePatch]])
     ) as ChoicePatch;
-    const show = (values: ChoicePatch) => {
-      setActiveThread((prev) => (prev?.id === threadId ? { ...prev, ...values } : prev));
-      setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, ...values } : t)));
-    };
-
-    show(patch);
-    const earlier = savingChoicesRef.current ?? Promise.resolve(true);
-    const saving: Promise<boolean> = earlier.then(async () => {
-      try {
+    saveInTurn(threadId, {
+      values: patch,
+      before,
+      onFail,
+      save: async () => {
         if (patch.team) untoldTeamRef.current = null;
         else await tellTeam(threadId);
         await api.updateThread(threadId, patch);
-        // The conversation may have been loaded again meanwhile, from before this change.
-        if (savingChoicesRef.current === saving) show(patch);
-        return true;
-      } catch (err) {
+      },
+      whyNot: (err) => {
         if (patch.team && err instanceof ApiClientError && err.status === 0) {
           untoldTeamRef.current = { threadId, patch };
-          return true;
+          return null;
         }
-        show(before);
-        onFail?.();
         // Only the Mac knows which of its folders is in the way, and what to do about it.
         const reason =
-          err instanceof ApiClientError && (err.code === 'CHANGES_WAITING' || err.code === 'CHANGES_CLOSED');
-        pushToast(reason ? err.message : 'Could not save that. Nothing was changed.');
-        return false;
-      }
+          err instanceof ApiClientError &&
+          (err.code === 'CHANGES_WAITING' || err.code === 'CHANGES_CLOSED' || err.problem === 'machine_not_together');
+        return reason ? err.message : 'Could not save that. Nothing was changed.';
+      },
     });
-    savingChoicesRef.current = saving;
-    void saving.finally(() => {
-      if (savingChoicesRef.current === saving) savingChoicesRef.current = null;
+  };
+
+  /** Switches the workspace of the open conversation, or of the next one. What never goes together with it goes off. */
+  const changeMachine = (isOn: boolean, knowsYou = machineHere?.knowsYou ?? false) => {
+    if (!draftThreadId) {
+      setNewMachine(isOn ? { isOn, knowsYou } : null);
+      if (!isOn) return;
+      setNewChoices((prev) => ({ ...prev, workspaceId: null, changeFiles: false }));
+      for (const { id } of servicesOn) void services?.switchOff(id);
+      return;
+    }
+    const threadId = draftThreadId;
+    const machine = { isOn, knowsYou };
+    saveInTurn<Partial<ThreadRecord>>(threadId, {
+      values: { machine, ...(isOn ? { workspaceId: null, changeFiles: false, connections: undefined } : {}) },
+      before: {
+        machine: currentThread?.machine, workspaceId: currentThread?.workspaceId ?? null, changeFiles: currentThread?.changeFiles ?? false,
+        connections: currentThread?.connections,
+      },
+      save: async () => {
+        const saved = await (isOn ? machinesApi.switchOn(threadId, knowsYou) : machinesApi.switchOff(threadId));
+        void workspaces.refresh();
+        if (isOn) void services?.refresh();
+        return { ...(isOn ? { workspaceId: null, changeFiles: false, connections: undefined } : {}), machine: saved.machine };
+      },
+      whyNot: whatHappened,
     });
   };
 
@@ -2336,9 +2436,17 @@ export function App() {
   // Whoever chooses something else has answered it.
   const asksNow = askFirst?.threadId === draftThreadId && askFirst?.way === nextQuestion.intent ? askFirst : null;
   const chosenProject = findProject(access, choices.workspaceId);
+  /** Several AIs side by side never share a workspace, and neither does a team or a workflow. */
+  const asksWorkspace =
+    !nextWorkflow && (intent === 'relay' || (intent === 'auto' && !mentionOverride) || nextAgents.length === 1) && intent !== 'team';
+  const goesInWorkspace =
+    hasWorkspace &&
+    asksWorkspace &&
+    (workspaces.overview === null || nextAgents.some((id) => workspaceBlock(id, workspaces.overview!, providers) === null));
   const accessIneffective =
+    !goesInWorkspace &&
     access !== null &&
-    (choices.webAccess || chosenProject !== null || servicesOn.length > 0) &&
+    (choices.webAccess || chosenProject !== null || servicesOn.length > 0 || hasWorkspace) &&
     nextAgents.length > 0 &&
     describeAgentAccess(access, nextAgents, choices).every(
       (state) =>
@@ -2439,10 +2547,11 @@ export function App() {
     showChanges([]);
     setExtras(NO_EXTRAS);
     setLatestSeq(0);
+    showWorkspace(thread.id);
   };
 
-  /** Creates a conversation and opens it. `text` moves along from the empty screen. */
-  const openNewThread = async (profileId: string | null, text = ''): Promise<ThreadRecord> => {
+  /** Creates a conversation and opens it. `text` moves along from the message box, and `withWorkspace` switches one on there. */
+  const openNewThread = async (profileId: string | null, text = '', withWorkspace = false): Promise<ThreadRecord> => {
     // A team belongs to its conversation. The next one starts plain, or with a team of its own.
     const plain = Boolean(draftThreadId && teamNow);
     const thread = await api.createThread({
@@ -2457,18 +2566,50 @@ export function App() {
           }),
       profileId,
       ...(draftThreadId ? NEW_CONVERSATION : { ...newChoices, team: newTeam, ...library.forThread, ...newServices }),
+      ...(withWorkspace ? { machine: {} } : {}),
     });
     setNewChoices({ ...NEW_CONVERSATION });
     setNewTeam(null);
+    setNewMachine(null);
     showCreatedThread(thread);
     writeStoredIntent(thread.id, plain ? 'auto' : intent);
     if (text) {
       writeDraft(thread.id, text);
-      writeDraft(null, '');
+      writeDraft(draftThreadId, '');
       setCreatedThreadId(thread.id);
     }
     navigateToThread(thread.id);
     return thread;
+  };
+
+  /** What was used in a conversation stays in it, so whoever wants the other thing goes on in a new one. */
+  const goOnInNew = async (withWorkspace: boolean) => {
+    try {
+      await openNewThread(currentThread?.profileId ?? null, draft, withWorkspace);
+      setAccessSheetOpen(false);
+      pushToast(withWorkspace ? 'A new conversation, with the workspace.' : 'A new conversation, without the workspace.');
+      await refreshThreads();
+    } catch (err) {
+      pushToast(whatHappened(err));
+    }
+  };
+
+  /** Brings files to the Mac, for the message that is sent next. One that was brought before is not brought again. */
+  const giveFiles = async (threadId: string, files: readonly File[]): Promise<GivenFile[]> => {
+    const given: GivenFile[] = [];
+    for (const file of files) {
+      const before = givenRef.current.get(file);
+      const now = before?.threadId === threadId ? before.file : await machinesApi.give(threadId, file);
+      givenRef.current.set(file, { threadId, file: now });
+      given.push(now);
+    }
+    return given;
+  };
+  const takeFileBack = (file: File) => {
+    const before = givenRef.current.get(file);
+    givenRef.current.delete(file);
+    // One that is never sent goes away by itself as well.
+    if (before) void machinesApi.takeBack(before.threadId, before.file.id).catch(() => {});
   };
 
   const handleCreateThread = async (profileId: string | null) => {
@@ -2568,6 +2709,9 @@ export function App() {
       return [];
     });
     if (activeThreadIdRef.current !== message.threadId) return;
+    if (workspaces.given.some(({ messageId }) => messageId === message.id)) {
+      pushToast('The files you sent with it are still in the workspace.');
+    }
     const { texts = [], partOf } = readExtras(run) ?? {};
     // Who did the last step of a workflow is not a choice of the owner.
     putIntoBox(message.content, run && !partOf ? choicesOfRun(run) : null, loaded);
@@ -2690,7 +2834,7 @@ export function App() {
     }
   };
 
-  const handleSend = async (prompt: string, attachments: AttachmentInput[]): Promise<boolean> => {
+  const handleSend = async (prompt: string, attachments: AttachmentInput[], files: readonly File[] = []): Promise<boolean> => {
     if (readOnly) {
       pushToast('You are offline. You can read, but not send.');
       return false;
@@ -2734,6 +2878,7 @@ export function App() {
         targetThreadId = created.id;
         setNewChoices({ ...NEW_CONVERSATION });
         setNewTeam(null);
+        setNewMachine(null);
         showCreatedThread(created);
         writeStoredIntent(created.id, intent);
         // The text moves along, so it is still there if the message cannot be sent.
@@ -2756,11 +2901,13 @@ export function App() {
         reloadThread();
         return false;
       }
+      const given = await giveFiles(targetThreadId, files);
       const shownCompanies = [...new Set([...companiesAmong(nextAgents, providers), ...yesToRef.current])];
       const startInput: StartRunInput = {
         ...startInputFor(prompt, attachments),
         ...library.forMessage,
         ...(linkedViews(providers).length > 0 ? { shownCompanies } : {}),
+        ...(given.length > 0 ? { givenFiles: given.map(({ id }) => id) } : {}),
       };
       setAskFirst(null);
 
@@ -2804,6 +2951,7 @@ export function App() {
       // The owner may be reading another conversation by now.
       if (activeThreadIdRef.current !== sent.threadId) return true;
 
+      onFilesGiven(sent.threadId, given.map((file) => ({ ...file, messageId: res.promptMessage.id })));
       setRuns((prev) =>
         prev.some((r) => r.id === res.run.id) ? prev : [...prev, normalizeRunRecord(res.run)]
       );
@@ -2828,6 +2976,10 @@ export function App() {
         if (err.problem === 'switch_on_again') void services?.refresh();
       } else if (err instanceof ApiClientError && err.status === 404 && targetThreadId) {
         handleThreadGone(targetThreadId);
+      } else if (files.length > 0 && err instanceof ApiClientError && err.status === 409 && err.code !== ERROR_CODES.RUN_CONFLICT) {
+        // The Mac keeps files that were never sent only for a while.
+        files.forEach((file) => givenRef.current.delete(file));
+        pushToast('One of the files was not on your Mac any more. Send again to bring it along.', { durationMs: 6000 });
       } else if (err instanceof ApiClientError && err.status === 409 && targetThreadId) {
         pushToast('An answer is already being written here. Send this when it is done.');
         if (activeThreadIdRef.current === targetThreadId) reloadThread();
@@ -3154,6 +3306,7 @@ export function App() {
     setUsage(null);
     setNewChoices({ ...NEW_CONVERSATION });
     setNewTeam(null);
+    setNewMachine(null);
     pushToast('Signed out. Your conversations were removed from this device.');
   };
 
@@ -3270,6 +3423,47 @@ export function App() {
       box?.focus();
       box?.setSelectionRange(box.value.length, box.value.length);
     }, 0);
+  };
+  /** What the answers of this conversation say about the workspace, and the pages about all of them. */
+  const lastRunMessage = lastRun && !isRunActive(lastRun.status) ? messages.findLast((m) => m.runId === lastRun.id && m.agentId) : undefined;
+  const workspaceHere: WorkspaceHereState = {
+    ...workspaces,
+    online: canUseLiveSession && online,
+    switched: machineHere,
+    tryAfter: lastRunMessage?.id ?? null,
+    providers,
+    ready: listReadyProviders(providers),
+    onOpen: (id) => {
+      closeAroundAis();
+      if (id) aisSheet.showMachine(id);
+      else aisSheet.showMachines();
+    },
+    onExpand: setFullscreenItem,
+    onPutInBox: (text) => {
+      keepUnsentText(draftThreadId, text);
+      setFocusCount((n) => n + 1);
+    },
+    onSay: (text) => {
+      if (draft.trim()) {
+        // What stands there would otherwise be sent, or lost.
+        keepUnsentText(draftThreadId, text);
+        setFocusCount((n) => n + 1);
+      } else void handleSend(text, []);
+    },
+    onGoOnWithout: async (runId) => {
+      try {
+        const { ok } = await machinesApi.goOnWithout(runId);
+        if (ok) setRuns((prev) => prev.map((run) => (run.id === runId ? withoutWorkspace(run) : run)));
+        return null;
+      } catch (err) {
+        return whatHappened(err);
+      }
+    },
+    onThread: (thread) => {
+      showThread(thread);
+      void refreshThreads();
+    },
+    onToast: pushToast,
   };
   const retryConnection = () => {
     if (readOnly) {
@@ -3731,7 +3925,8 @@ export function App() {
                 <AccessChip
                   choices={choices}
                   project={chosenProject}
-                  services={services?.namesOn}
+                  services={hasWorkspace ? [] : services?.namesOn}
+                  hasWorkspace={hasWorkspace}
                   ineffective={accessIneffective}
                   loading={choicesLoading}
                   onOpen={() => setAccessSheetOpen(true)}
@@ -3739,7 +3934,9 @@ export function App() {
               }
               onDraftChange={handleDraftChange}
               onOpenModeSheet={() => setModeSheetOpen(true)}
+              workspace={hasWorkspace ? (goesInWorkspace ? 'goes_in' : 'not_asked') : 'off'}
               onSend={handleSend}
+              onTakeBack={takeFileBack}
               onSteer={handleSteer}
               agentsAtLimit={limitedAgents}
               onSendLater={waiting || nextWorkflow ? undefined : handleSendLater}
@@ -3914,6 +4111,19 @@ export function App() {
           )
         }
         services={services}
+        workspace={{
+          overview: workspaces.overview,
+          isOn: machineHere?.isOn === true,
+          knowsYou: machineHere?.knowsYou === true,
+          wasUsed: workspaceRuns.size > 0,
+          otherUsed: draftThreadId ? otherUsed(runs) : null,
+          hasSaid: draftThreadId !== null && runs.some((run) => !workspaceRuns.has(run.id)),
+          isAsked: asksWorkspace,
+          online: canDecideChanges,
+          onSwitch: (isOn) => changeMachine(isOn),
+          onLetIn: (knowsYou) => changeMachine(true, knowsYou),
+          onNew: goOnInNew,
+        }}
         onChange={changeChoices}
         onOpenAis={() => {
           setAccessSheetOpen(false);
@@ -4098,7 +4308,11 @@ export function App() {
 
   return (
     <ShowAi.Provider value={aisSheet.showAi}>
-      <MemoryHere.Provider value={memory}>{app}</MemoryHere.Provider>
+      <MemoryHere.Provider value={memory}>
+        <WorkspaceHere.Provider value={workspaceHere}>
+          <WorkspaceOfTurns.Provider value={inWorkspace}>{app}</WorkspaceOfTurns.Provider>
+        </WorkspaceHere.Provider>
+      </MemoryHere.Provider>
     </ShowAi.Provider>
   );
 }

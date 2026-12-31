@@ -20,11 +20,13 @@ import {
 } from '../lib/format.js';
 import { hasNoPrice, hintFor, sayMissed, stageWords, whereItWas, type AnswerNotes } from '../lib/linked.js';
 import { visibleText } from '../lib/readable.js';
+import { WorkspaceOfTurns } from '../lib/use-workspaces.js';
 import { AgentMark } from './AgentMark.js';
 import { AiDoor } from './ais/AiDoor.js';
 import { SourceList, UsedList } from './AnswerExtras.js';
 import { CopyIcon, ExpandIcon, RetryIcon, StarIcon, StopIcon } from './Icons.js';
 import { MarkdownView, type FullscreenContent } from './MarkdownView.js';
+import { WorkspaceDone, WorkspaceEnded, WorkspaceLines } from './machines/WorkspaceAnswer.js';
 import { WithCode } from './WithCode.js';
 
 /** The role from the library that the answers of this run were written in. */
@@ -76,6 +78,8 @@ export function MessageCard({
   const isLinked = message.agentId !== null && message.agentId !== undefined && !isBuiltIn(message.agentId);
   const asked = useContext(LinkedOfTurn)[message.agentId ?? ''];
   const { stage, missed = asked?.missed } = useContext(NotesOfAnswers)[message.id] ?? {};
+  /** Its question was asked with the workspace. */
+  const isInIt = useContext(WorkspaceOfTurns).runs.has(message.runId ?? '');
   const transportTag = isLinked ? whereItWas(asked, providerHealth) : getTransportLabel(message.transportMode);
   const modelId = message.modelId || asked?.model;
   const latencyStr = formatDurationMs(message.latencyMs);
@@ -103,6 +107,25 @@ export function MessageCard({
   ]
     .filter(Boolean)
     .join(' ');
+
+  const doesNow = activityNow ?? (text ? 'Writing…' : 'Thinking…');
+  const indicator = (
+    <div className="streaming-indicator">
+      {stage && !text && !message.thinking && !activityNow ? (
+        <>
+          <span className="streaming-dot" />
+          <span>{stageWords(stage, message.kind, isStep)}</span>
+        </>
+      ) : gotPlace(message) ? (
+        <>
+          <span className="streaming-dot" />
+          <span>{doesNow}</span>
+        </>
+      ) : (
+        <span>{waitsFor(message.agentId)}</span>
+      )}
+    </div>
+  );
 
   return (
     <article className={cardClasses} data-message-id={message.id}>
@@ -229,25 +252,22 @@ export function MessageCard({
           </div>
         )}
 
-        {message.status === 'streaming' && (
-          <div className="streaming-indicator">
-            {stage && !text && !message.thinking && !activityNow ? (
-              <>
-                <span className="streaming-dot" />
-                <span>{stageWords(stage, message.kind, isStep)}</span>
-              </>
-            ) : gotPlace(message) ? (
-              <>
-                <span className="streaming-dot" />
-                <span>{activityNow ?? (text ? 'Writing…' : 'Thinking…')}</span>
-              </>
-            ) : (
-              <span>{waitsFor(message.agentId)}</span>
-            )}
+        {message.status === 'streaming' &&
+          (isInIt ? (
+            <WorkspaceLines message={message} words={doesNow}>
+              {indicator}
+            </WorkspaceLines>
+          ) : (
+            indicator
+          ))}
+
+        {message.status === 'error' && message.errorCode === ERROR_CODES.MACHINE_ENDED && (
+          <div className="error-box" role="alert">
+            <WorkspaceEnded message={message} onRetry={onRetry && (() => onRetry(message.id, false))} />
           </div>
         )}
 
-        {message.status === 'error' && (
+        {message.status === 'error' && message.errorCode !== ERROR_CODES.MACHINE_ENDED && (
           <div className="error-box" role="alert">
             <span className="error-box-title">
               {describeFailure(message.errorCode, meta?.name, isLinked)}
@@ -289,6 +309,7 @@ export function MessageCard({
           <p className="answer-missed">{sayMissed(meta.name, missed)}</p>
         )}
 
+        {isInIt && message.status !== 'streaming' && <WorkspaceDone message={message} />}
         <UsedList messageId={message.id} activity={message.activity} />
         <SourceList citations={citations ?? message.citations} />
       </div>

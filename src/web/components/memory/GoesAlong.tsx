@@ -4,6 +4,7 @@ import type { ProviderId } from '../../../shared/types.js';
 import { MemoryHere } from '../../lib/ais-context.js';
 import { memoryApi } from '../../lib/api-memory.js';
 import { sayLeftOut } from '../../lib/memory.js';
+import { WorkspaceHere } from '../../lib/use-workspaces.js';
 import { ChevronIcon } from '../Icons.js';
 
 interface GoesAlongProps {
@@ -28,6 +29,8 @@ export function GoesAlong(props: GoesAlongProps) {
 
 function Texts({ agent, threadId }: GoesAlongProps) {
   const { view, online } = useContext(MemoryHere);
+  const { switched } = useContext(WorkspaceHere);
+  const staysOut = threadId !== null && switched?.isOn === true && !switched.knowsYou;
   const [found, setFound] = useState<WhatGoesAlong | null>(null);
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
@@ -49,7 +52,7 @@ function Texts({ agent, threadId }: GoesAlongProps) {
       isOver = true;
     };
     // Whatever changed in the memory changes these texts too.
-  }, [agent, threadId, view.lines, online, tries]);
+  }, [agent, threadId, view.lines, online, tries, staysOut]);
 
   if (failed || (!online && !found)) {
     return (
@@ -69,13 +72,14 @@ function Texts({ agent, threadId }: GoesAlongProps) {
   return (
     <>
       <p className="option-card-desc">{threadId ? 'In the conversation that is open now.' : 'In a new conversation.'}</p>
+      {staysOut && <p>What they know about you stays out here, because the workspace is on.</p>}
       {found.parts.map(({ title, text }) => (
         <section key={title}>
           <h4>{title}</h4>
           <pre className="goes-along-text">{text}</pre>
         </section>
       ))}
-      {found.parts.length === 0 && <p>Nothing that you wrote down goes along.</p>}
+      {found.parts.length === 0 && !staysOut && <p>Nothing that you wrote down goes along.</p>}
       {leftOut && <p>{leftOut}</p>}
       <p className="option-card-desc">
         {found.parts.length > 0 ? 'Besides, it gets' : 'It gets'} your question, the newest messages of the conversation, and
