@@ -8,7 +8,7 @@ import { lowerSetup, writeSetup, writeWall } from '../src/server/machines/setup.
 import { MACHINE_LIMITS } from '../src/shared/machines.js';
 import type { ProviderId } from '../src/shared/types.js';
 import { GB, ground, setupOf, type Ground } from './machines-holding.js';
-import { goesOn, isAlive, numbersIn } from './machines-harness.js';
+import { goesOn, isAlive, numbersIn, until } from './machines-harness.js';
 import { SIZE } from './machines-made-up.js';
 
 const MINUTE = 60_000;
@@ -467,6 +467,27 @@ describe('what the owner does', { timeout: 60_000 }, () => {
     const fourth = await at.take(thread);
     expect((await fourth.wake()).found).toBe('asleep');
     await fourth.release();
+  });
+
+  it('stops one at once, also while a look at the network before the next question takes long', async () => {
+    let look: () => Promise<string | null> = async () => null;
+    const at = held({ mayWake: () => look() });
+    const thread = at.thread('A');
+    for (const end of ['stop', 'app'] as const) {
+      look = async () => null;
+      const first = await at.take(thread);
+      await first.wake();
+      await first.release();
+      let isAsked = false;
+      look = () => ((isAsked = true), new Promise(() => {}));
+      const second = await at.take(thread);
+      const woken = whyOf(second.wake());
+      expect(await until(() => isAsked)).toBe(true);
+      const stopped = end === 'stop' ? second.release({ isStopped: true }) : at.holder.end();
+      expect(await Promise.race([stopped.then(() => 'off'), sleep(5_000, 'still on')])).toBe('off');
+      expect(await woken).toBe(end === 'stop' ? 'stopped' : 'app');
+      expect(await at.areOn()).toEqual([]);
+    }
   });
 });
 
