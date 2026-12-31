@@ -3854,6 +3854,10 @@ select.field-input {
   z-index: 60;
   pointer-events: none;
 }
+/* Above the button that leads to what is new, which lies in the same place. */
+body:has(.live-updates-pill) .toast-stack {
+  bottom: calc(var(--dock-height, 90px) + 64px);
+}
 
 .toast-item {
   pointer-events: auto;

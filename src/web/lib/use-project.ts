@@ -1,4 +1,5 @@
 import type { ChangeProject, ProjectChoice, ProjectHere, ProjectOffer } from '../../shared/machines.js';
+import { ApiClientError } from './api.js';
 import { projectApi } from './api-machines.js';
 import { asWanted, isInside, withChange } from './projects.js';
 import { proofProblem } from './use-connections.js';
@@ -10,6 +11,8 @@ export type NewProject = ProjectChoice & { name: string };
 
 /** The project in the workspace of the open conversation, or of the next one, and what a tap does with it. */
 export interface ProjectState {
+  /** Of the conversation that it is about. Null: the next one. What was offered for one counts for no other. */
+  threadId: string | null;
   /** Null: none was chosen. */
   here: ProjectHere | null;
   /** There are moments to go back to, and a copy can be in them. */
@@ -22,8 +25,11 @@ export interface ProjectState {
   putIn: (offer: ProjectOffer, media: boolean) => Promise<string | null>;
   change: (body: ChangeProject) => Promise<string | null>;
   takeOut: () => Promise<string | null>;
-  /** Looks what has changed in the workspace. Nothing is written to the folder by that. */
-  find: () => Promise<{ isNew: boolean } | { problem: string }>;
+  /**
+   * Looks what has changed in the workspace. Nothing is written to the folder by that. `isInUse`: somebody works in it just now, so
+   * it is worth another try in a moment.
+   */
+  find: () => Promise<{ isNew: boolean } | { problem: string; isInUse?: true }>;
   /** The yes for the next conversation does not count any more, so nothing goes along with it. */
   onNotBegun: () => void;
 }
@@ -55,6 +61,7 @@ export function projectState({ threadId, workspaces, isNew, onNew, credentialId 
   };
 
   return {
+    threadId,
     here,
     hasMoments: threadId !== null && news?.hasMoments === true,
     canSayYes: credentialId !== null,
@@ -94,7 +101,7 @@ export function projectState({ threadId, workspaces, isNew, onNew, credentialId 
       try {
         return await projectApi.find(threadId);
       } catch (err) {
-        return { problem: whatHappened(err) };
+        return { problem: whatHappened(err), ...(err instanceof ApiClientError && err.problem === 'machine_in_use' ? { isInUse: true } : {}) };
       }
     },
     onNotBegun: () => {

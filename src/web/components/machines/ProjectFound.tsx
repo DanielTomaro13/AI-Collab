@@ -12,6 +12,13 @@ import { Said, WithCode } from '../WithCode.js';
 /** So many files that stay there have a line of their own at first. */
 const LINES = 5;
 
+/** What a tap led to. `isInUse`: only for a moment. */
+interface Told {
+  words: string;
+  isInUse?: boolean;
+  isNothing?: boolean;
+}
+
 /**
  * Below the newest answer: what is different in the project of the workspace and does not stand on the card, each with the one
  * thing that helps. Nothing at all where there is no project, and while an answer is written.
@@ -19,25 +26,30 @@ const LINES = 5;
 export function ProjectFound() {
   const { news, project, access, online, onOpenAis, onToast } = useContext(WorkspaceHere);
   const [busy, setBusy] = useState<string | null>(null);
-  const [said, setSaid] = useState<string | null>(null);
+  const [said, setSaid] = useState<Told | null>(null);
   const here = news?.project;
   const look = here?.look;
+  const isUsed = news?.machine?.state === 'working' && busy === null;
+  useEffect(() => {
+    // What was in the way is over by the time that this is on screen again.
+    if (isUsed) setSaid((now) => (now?.isInUse ? null : now));
+  }, [isUsed]);
   if (!here || !project || here.state !== 'in') return null;
   // Somebody works there now, so all of this may be different in a moment. A look from here counts as work as well.
-  if (news.machine?.state === 'working' && busy === null) return null;
+  if (isUsed) return null;
 
-  const act = (name: string, what: () => Promise<string | null>) => {
+  const act = (name: string, what: () => Promise<Told | string | null>) => {
     setBusy(name);
     setSaid(null);
-    void what().then((words) => {
+    void what().then((told) => {
       setBusy(null);
-      if (words) setSaid(words);
+      if (told) setSaid(typeof told === 'string' ? { words: told } : told);
     });
   };
-  const find = async (): Promise<string | null> => {
+  const find = async (): Promise<Told | null> => {
     const found = await project.find();
-    if ('problem' in found) return found.problem;
-    return found.isNew ? null : 'Nothing new to look at.';
+    if ('problem' in found) return { words: found.problem, isInUse: found.isInUse };
+    return found.isNew ? null : { words: 'Nothing new to look at.', isNothing: true };
   };
   /** The next look does something else than the one before, so that has to be known first. */
   const changeAndFind = (name: string, body: Parameters<typeof project.change>[0]) =>
@@ -50,7 +62,10 @@ export function ProjectFound() {
   const heldBack = held.filter((one) => one !== null);
   const hasLines =
     isUnseen || heldBack.length > 0 || (look !== undefined && (look.stays.length > 0 || look.moreStay > 0 || look.ignored > 0 || look.notTaken > 0 || look.tooMany !== undefined || look.isMostGone));
-  if (!hasLines && !said) return null;
+  // Somebody else has looked meanwhile, and nothing is left to do here.
+  if (!hasLines && (!said || said.isInUse)) return null;
+  // Above it stands why nothing came.
+  const isSaidAlready = said?.isNothing === true && Boolean(look?.tooMany?.waiting);
 
   return (
     <section className="project-found" aria-label={`“${here.name}” in the workspace`}>
@@ -80,11 +95,16 @@ export function ProjectFound() {
       {look?.tooMany && (
         <TooMany key={look.tooMany.groups.map(({ folder }) => folder).join('\n')} {...look.tooMany} busy={busy === 'part'} off={off} onChoose={(part) => changeAndFind('part', { part })} />
       )}
-      {heldBack.map(({ words, command, isLimit }, i) => (
+      {heldBack.map(({ words, command, isLimit, isSwitch }, i) => (
         <Line key={i} words={<>{words}{command && <> <code>{command}</code></>}</>}>
           {isLimit && (
             <button type="button" className="pill-btn" onClick={onOpenAis}>
               Change this under Your AIs
+            </button>
+          )}
+          {isSwitch && (
+            <button type="button" className="pill-btn" disabled={off} onClick={() => changeAndFind('suggest', { suggests: true })}>
+              {busy === 'suggest' ? 'Looking for changes…' : 'Switch it on'}
             </button>
           )}
         </Line>
@@ -99,7 +119,7 @@ export function ProjectFound() {
       {look && <Stays here={here} look={look} machine={news.machine} online={online} />}
       {look && look.ignored > 0 && <Line words={sayIgnored(look.ignored)} />}
       <p className="project-said" role="status">
-        {said}
+        {!isSaidAlready && said?.words}
       </p>
     </section>
   );

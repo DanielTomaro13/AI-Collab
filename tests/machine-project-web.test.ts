@@ -198,7 +198,7 @@ const show = (what: ReactElement, more: Partial<WorkspaceHereState> = {}) =>
   act(async () => root.render(createElement(WorkspaceHere.Provider, { value: { ...NO_WORKSPACE_HERE, online: true, access: accessOf(), ...more } }, what)));
 /** One that takes everything. */
 const stateOf = (more: Partial<ProjectState> = {}): ProjectState => ({
-  here: null, hasMoments: false, canSayYes: true, look: async () => offer(), putIn: vi.fn(async () => null), change: vi.fn(async () => null), takeOut: vi.fn(async () => null),
+  threadId: 't', here: null, hasMoments: false, canSayYes: true, look: async () => offer(), putIn: vi.fn(async () => null), change: vi.fn(async () => null), takeOut: vi.fn(async () => null),
   find: vi.fn(async () => ({ isNew: true })), onNotBegun: () => {}, ...more,
 });
 
@@ -248,7 +248,7 @@ describe('a folder goes in', () => {
   // This page could ask for a face.
   beforeEach(() => void vi.spyOn(yes, 'whyNoYes').mockReturnValue(null));
   const choice = (project: ProjectState, more: Partial<Parameters<typeof ProjectChoice>[0]> = {}) =>
-    createElement(ProjectChoice, { project, access: accessOf(), without: [], isAnswering: false, online: true, onSetUpYes: () => {}, ...more });
+    createElement(ProjectChoice, { project, access: accessOf(), without: [], isAnswering: false, online: true, isShown: true, onSetUpYes: () => {}, onToast: () => {}, ...more });
   const choose = async () => {
     vi.useFakeTimers();
     await act(async () => place.querySelectorAll<HTMLInputElement>('input[type=radio]')[1]!.click());
@@ -297,6 +297,71 @@ describe('a folder goes in', () => {
     expect(onSetUpYes).toHaveBeenCalled();
   });
 
+  it('is offered anew for a device that was set up, for the conversation that began, and before what is signed is too old', async () => {
+    const looked = vi.fn(async () => offer({ challenges: null }));
+    const project = stateOf({ threadId: null, canSayYes: false, look: looked });
+    await show(choice(project));
+    await choose();
+    await tap(/^Yes, with /);
+    expect(place.textContent).toContain('First let this device say yes.');
+    vi.useFakeTimers();
+    try {
+      const wait = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+      // It is on its way, so the old one cannot be said yes to.
+      let give = (_next: ProjectOffer): void => {};
+      const next = { ...project, canSayYes: true, look: vi.fn(() => new Promise<ProjectOffer>((resolve) => (give = resolve))) };
+      await show(choice(next));
+      expect(button(/^Yes, with /)!.disabled).toBe(true);
+      await wait(1);
+      await act(async () => give(offer()));
+      expect(place.textContent).not.toContain('First let this device say yes.');
+      expect(button(/^Yes, with /)!.disabled).toBe(false);
+
+      const begun = { ...next, threadId: 't', look: vi.fn(async () => offer({ files: 413 })) };
+      await show(choice(begun));
+      await wait(1);
+      expect(begun.look).toHaveBeenCalledTimes(1);
+      expect(place.textContent).toContain('413 files');
+      await wait(4 * 60_000);
+      expect(begun.look).toHaveBeenCalledTimes(2);
+
+      // Behind a closed sheet nobody looks into the folder, and with the next opening at once.
+      await show(choice(begun, { isShown: false }));
+      await wait(20 * 60_000);
+      expect(begun.look).toHaveBeenCalledTimes(2);
+      await show(choice(begun));
+      await wait(1);
+      expect(begun.look).toHaveBeenCalledTimes(3);
+      expect(begun.putIn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is said to stay out when the sheet closes without a yes', async () => {
+    const onToast = vi.fn();
+    const project = stateOf();
+    await show(choice(project, { onToast }));
+    await show(choice(project, { onToast, isShown: false }));
+    expect(onToast).not.toHaveBeenCalled();
+    await show(choice(project, { onToast }));
+    await choose();
+    await show(choice(project, { onToast, isShown: false }));
+    expect(onToast.mock.calls).toEqual([['“shop” stays out, because you have not said yes to it.']]);
+  });
+
+  it('leads to what it says now, wherever the button was', async () => {
+    const project = stateOf();
+    await show(choice(project));
+    await choose();
+    await tap('Not now');
+    expect(document.activeElement).toBe(place.querySelector('input[type=radio]'));
+    await choose();
+    await tap(/^Yes, with /);
+    await show(choice({ ...project, here: here({ state: 'wanted', putIn: undefined }) }));
+    expect(document.activeElement!.textContent).toContain('Goes in with your next question.');
+  });
+
   it('is taken out with a second tap once something of it is there', async () => {
     const wanted = stateOf({ here: here({ state: 'wanted', putIn: undefined }) });
     await show(choice(wanted));
@@ -343,6 +408,8 @@ describe('what changed on the Mac', () => {
     expect(buttons()).toEqual(['Take the one from the Mac', 'and 1 more']);
     await tap('Take the one from the Mac');
     expect(place.textContent).toContain('What the AI changed in it is gone. Take it?');
+    // Not beside the opposite of it.
+    expect(place.textContent).not.toContain('It stays as the AI has it.');
     expect(onChange).not.toHaveBeenCalled();
     await tapAfter('Yes, take it');
     expect(onChange).toHaveBeenLastCalledWith({ over: ['src/cart.ts'] });
@@ -378,6 +445,50 @@ describe('below the newest answer', () => {
     await tap('Look for changes now');
     expect(place.querySelector('[role=status]')!.textContent).toBe('Nothing new to look at.');
     expect(project.change).not.toHaveBeenCalled();
+  });
+
+  it('says that somebody else works there only as long as it is so', async () => {
+    const problem = 'The workspace is in use. Try again when it is done.';
+    const project = stateOf({ find: vi.fn(async () => ({ problem, isInUse: true as const })) });
+    const at = (state: 'awake' | 'working', more: Partial<ProjectHere>) =>
+      show(createElement(ProjectFound), { news: { machine: { id: 'm-1', state } as never, wait: null, project: here(more) }, project, access: accessOf() });
+    await at('awake', { isUnseen: true });
+    await tap('Look for changes now');
+    expect(place.textContent).toContain(problem);
+    await at('working', { isUnseen: true });
+    expect(place.textContent).toBe('');
+    await at('awake', { look: look({ ignored: 2 }) });
+    expect(place.textContent).toBe('2 files that Git ignores stayed there.');
+    // Also when nobody heard of the other one.
+    await at('awake', { isUnseen: true });
+    await tap('Look for changes now');
+    await at('awake', {});
+    expect(place.textContent).toBe('');
+  });
+
+  it('what is held back only by the switch comes with one tap, and a closed folder says what to do on the Mac', async () => {
+    const project = stateOf();
+    const held = look({ held: [{ agent: 'claude', files: 1, why: 'off' }] });
+    await found(project, { suggests: false, look: held });
+    expect(place.textContent).toContain('1 file changed in the workspace. It stays there, because Suggest file changes is off.');
+    await tap('Switch it on');
+    expect(project.change).toHaveBeenLastCalledWith({ suggests: true });
+    expect(project.find).toHaveBeenCalledTimes(1);
+    // The switch cannot be moved before that.
+    await found(project, { suggests: false, look: held }, accessOf([], [], false));
+    expect(place.textContent).toContain('It stays there, because “shop” is closed for changes. Allow it on the Mac: npm run projects -- changes shop on');
+    expect(buttons()).toEqual([]);
+  });
+
+  it('says when a part does not fit beside what waits on the card', async () => {
+    const project = stateOf({ find: vi.fn(async () => ({ isNew: false })) });
+    const groups = [{ folder: 'b', files: 150 }, { folder: 'c', files: 149 }];
+    await found(project, { look: look({ tooMany: { files: 450, groups, waiting: 151, moreGroups: 2 } }) });
+    expect(place.textContent).toContain('This does not fit beside the 151 files to look at above. Decide about them first, or choose a smaller part:');
+    expect(place.textContent).toContain('2 more folders come when you are through with these.');
+    await act(async () => place.querySelector<HTMLInputElement>('input[type=checkbox]')!.click());
+    await tap('Look at these');
+    expect(place.textContent).not.toContain('Nothing new to look at.');
   });
 
   it('asks for another look once what was in the way is gone', async () => {
@@ -555,6 +666,17 @@ describe('the changes of a workspace', () => {
     expect(report.className).toBe('changes-untested');
     expect(place.textContent).toContain('These were written by a computer that reads the internet.');
     expect(place.textContent).toContain('Made by tools');
+  });
+
+  it('says what becomes of a change that is thrown away', async () => {
+    await sheet(setOf({ workspace: { tried: null } }));
+    await tap('Throw everything away');
+    expect(place.textContent).toContain('In the workspace they stay as they are, and so does your folder “shop”.');
+    expect(place.textContent).not.toContain('They cannot be brought back.');
+    await sheet(setOf({ files: [FILES[1]!], workspace: { tried: null } }));
+    expect(place.textContent).toContain('In the workspace it stays as it is, and so does your folder “shop”.');
+    await sheet(setOf());
+    expect(place.textContent).toContain('They cannot be brought back. Your folder “shop” stays as it is.');
   });
 
   it('those of a copy have the words of before', async () => {

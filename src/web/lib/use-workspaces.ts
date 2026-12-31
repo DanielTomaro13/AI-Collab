@@ -1,7 +1,7 @@
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GivenFile, MachineAnswer, MachineNews, MachinesOverview, MachineStep, ProjectHere, ThreadMachine } from '../../shared/machines.js';
 import type { AccessOverview } from '../../shared/access.js';
-import type { ProviderHealth, ProviderId, ThreadRecord } from '../../shared/types.js';
+import type { AgentMap, ProviderHealth, ProviderId, ThreadRecord } from '../../shared/types.js';
 import type { FullscreenContent } from '../components/MarkdownView.js';
 import { ApiClientError } from './api.js';
 import { machinesApi } from './api-machines.js';
@@ -176,8 +176,10 @@ export function useWorkspaces(opts: {
 export interface WorkspaceOfTurnsState extends Pick<WorkspacesState, 'given'> {
   /** Runs that were asked with the workspace. */
   runs: ReadonlySet<string>;
+  /** By run: which AI answered without it although a project is in it, with the reason. */
+  without: ReadonlyMap<string, AgentMap<string>>;
 }
-export const WorkspaceOfTurns = createContext<WorkspaceOfTurnsState>({ given: NO_FILES, runs: new Set() });
+export const WorkspaceOfTurns = createContext<WorkspaceOfTurnsState>({ given: NO_FILES, runs: new Set(), without: new Map() });
 
 /** For what answers did in the workspace of the open conversation and for the pages about all of them, wherever they stand. */
 export interface WorkspaceHereState extends Pick<WorkspacesState, 'overview' | 'news' | 'answers' | 'load' | 'act'> {
