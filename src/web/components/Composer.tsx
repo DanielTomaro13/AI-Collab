@@ -6,7 +6,7 @@ import type {
   QualityTier,
   RunRecord,
 } from '../../shared/types.js';
-import { MACHINE_LIMITS } from '../../shared/machines.js';
+import { MACHINE_LIMITS, type GivenFile } from '../../shared/machines.js';
 import type { WaitsFor } from '../../shared/waiting.js';
 import type { BoxFile } from '../lib/again.js';
 import {
@@ -45,10 +45,11 @@ interface PendingAttachment extends PdfPart {
   id: string;
 }
 
-/** A file for the workspace. It goes there as it is, and nothing here looks into it. */
+/** A file for the workspace, on this device or on the Mac already. It goes there as it is, and nothing here looks into it. */
+export type ForWorkspace = File | GivenFile;
 interface PendingGiven {
   id: string;
-  file: File;
+  file: ForWorkspace;
 }
 
 /**
@@ -62,11 +63,14 @@ export interface PutBack {
   threadId: string | null;
   text: string;
   files: BoxFile[];
+  given?: GivenFile[];
 }
 
 /** Why files that were added for the workspace cannot be sent now. */
 const whyNotIn = (workspace: BoxWorkspace): string =>
   `These files can only go into the workspace. ${workspace === 'off' ? 'Switch it on, or take them out.' : 'To use it, ask one AI or a Relay.'}`;
+
+const bytesOf = (file: ForWorkspace): number => (file instanceof File ? file.size : file.bytes);
 
 const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
@@ -123,9 +127,9 @@ interface ComposerProps {
   workspace?: BoxWorkspace;
   onDraftChange: (value: string) => void;
   onOpenModeSheet: () => void;
-  onSend: (prompt: string, attachments: AttachmentInput[], files: File[]) => Promise<boolean>;
+  onSend: (prompt: string, attachments: AttachmentInput[], files: ForWorkspace[]) => Promise<boolean>;
   /** A file for the workspace was taken out again, and it may be on the Mac already. */
-  onTakeBack?: (file: File) => void;
+  onTakeBack?: (file: ForWorkspace) => void;
   onSteer: (text: string) => Promise<boolean>;
   /** The agents that this message could wait for, because they are at their limit. */
   agentsAtLimit?: ProviderId[];
@@ -133,7 +137,8 @@ interface ComposerProps {
   onSendLater?: (
     text: string,
     attachments: AttachmentInput[],
-    waitsFor: WaitsFor
+    waitsFor: WaitsFor,
+    files: ForWorkspace[]
   ) => Promise<boolean>;
   onStopRun: () => void;
   onReconnectProvider: (provider: ProviderId) => Promise<void>;
@@ -287,7 +292,8 @@ export function Composer({
     };
     fill(
       putBack.text,
-      putBack.files.map((file) => ({ ...file, id: newId() }))
+      putBack.files.map((file) => ({ ...file, id: newId() })),
+      putBack.given?.map((file) => ({ id: newId(), file }))
     );
     const wasThere = currentValue.trim() && currentValue.trim() !== putBack.text.trim();
     if (wasThere || attachments.length + given.length > 0) {
@@ -413,7 +419,7 @@ export function Composer({
     if (sendCount > 0) void handleSubmit();
   }, [sendCount]);
 
-  const dropFiles = (gone: PendingAttachment[], goneGiven: PendingGiven[] = []) =>
+  const dropFiles = (gone: PendingAttachment[], goneGiven: PendingGiven[]) =>
     setUnsent((prev) =>
       Object.fromEntries(
         Object.entries(prev).map(([at, was]) => [
@@ -429,16 +435,21 @@ export function Composer({
 
   const handleSendLater = async () => {
     if (!onSendLater) return;
+    if (!goesIn && given.length > 0) {
+      onToast(whyNotIn(workspace));
+      return;
+    }
     setLeaving(true);
     try {
       const left = await onSendLater(
         currentValue.trim(),
         attachments.map((a) => a.attachment),
-        running ? 'answer' : 'agents'
+        running ? 'answer' : 'agents',
+        given.map(({ file }) => file)
       );
       if (!left) return;
       if (running) setSteerText('');
-      dropFiles(attachments);
+      dropFiles(attachments, given);
     } finally {
       setLeaving(false);
     }
@@ -474,6 +485,7 @@ export function Composer({
     </button>
   );
 
+  const isBringing = (sending || leaving) && given.some(({ file }) => file instanceof File);
   const addLabel = goesIn ? 'Add files for the workspace' : 'Add a picture, PDF or text file';
   const idlePlaceholder = sending
     ? 'Sending your message…'
@@ -542,7 +554,7 @@ export function Composer({
               </span>
               <span className="attachment-text">
                 <span className="attachment-name" dir="auto">{one.file.name}</span>
-                <span className="attachment-size">{formatSize(one.file.size)}</span>
+                <span className="attachment-size">{formatSize(bytesOf(one.file))}</span>
               </span>
               <button
                 type="button"
@@ -603,7 +615,7 @@ export function Composer({
           <button
             type="button"
             className="btn-secondary"
-            disabled={leaving || pdfs.length + given.length > 0}
+            disabled={leaving || pdfs.length > 0}
             onClick={() => void handleSendLater()}
           >
             <ClockIcon />
@@ -612,14 +624,13 @@ export function Composer({
               : `Send when ${describeReturn(agentsAtLimit, providers)}`}
           </button>
           {running && modePill}
-          {given.length > 0 && <span className="option-card-desc">Files for the workspace go with a message that you send yourself.</span>}
         </div>
       )}
 
       <div className="composer-box">
-        {(note || (sending && given.length > 0)) && (
+        {(note || isBringing) && (
           <p className="before-sending" role="status">
-            {sending && given.length > 0 ? 'Bringing your files to your Mac…' : note}
+            {isBringing ? 'Bringing your files to your Mac…' : note}
           </p>
         )}
         <textarea

@@ -11,6 +11,7 @@ import { AiWorkspace } from '../src/web/components/machines/AiWorkspace.js';
 import { GivenFiles } from '../src/web/components/machines/GivenFiles.js';
 import { WorkspaceDone, WorkspaceEnded } from '../src/web/components/machines/WorkspaceAnswer.js';
 import { MessageCard } from '../src/web/components/MessageCard.js';
+import { api } from '../src/web/lib/api.js';
 import { machinesApi, typeOfFile } from '../src/web/lib/api-machines.js';
 import { describeAccessLeft, describeChoices, NEW_CONVERSATION, readRunAccess } from '../src/web/lib/access.js';
 import {
@@ -358,6 +359,14 @@ describe('what a page knows', () => {
 
     const asked = await t.start(threadId, 'parallel', { selectedAgents: ['claude'], content: run('echo one > a.txt') });
     await t.finish(asked.id);
+    // One file waits together with its message, until the answer before it is done.
+    const { id: later } = await machinesApi.give(threadId, new File(['PK'], 'plan.docx'));
+    await api.leaveForLater(threadId, {
+      content: 'What is this?', mode: 'parallel', routing: 'manual', selectedAgents: ['claude'], quality: 'fast', givenFiles: [later], waitsFor: 'answer', agents: [], id: 'later-1',
+    });
+    const sent = await t.waitFor(() => t.server.repo.getRunByIdempotencyKey(threadId, 'later-1'), 'the message that waited');
+    await t.finish(sent.id);
+    expect((await api.getThread(threadId)).givenFiles).toEqual([{ id: later, messageId: sent.triggerMsgId, name: 'plan.docx', bytes: 2 }]);
     await act(() => state.refresh());
     const { id } = state.overview!.machines[0]!;
     expect((await machinesApi.look(id, '')).kind).toBe('folder');

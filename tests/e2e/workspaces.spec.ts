@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { MACHINES_COMMAND } from '../../src/shared/machines.js';
-import type { ThreadRecord } from '../../src/shared/types.js';
+import type { ProviderHealth, ThreadRecord } from '../../src/shared/types.js';
 import { aiRow, aisSheet, misfits, openAi, openAis } from './ais.js';
 import { FakeConnections, fakeConnection } from './connection-fakes.js';
 import { fakeMade, FakeMachines, fakeStep, SETUP, someMachines, someSteps, WALL } from './fakes-machines.js';
 import { emit, openFake, RUN_ID, THREAD_ID } from './fakes.js';
 import { startOwnServer } from './servers.js';
+import { ALL_READY } from './work-fakes.js';
 import { allowed, askedInWorkspace, misfitsIn, workingInWorkspace } from './workspaces.js';
 
 const PNG = fs.readFileSync('tests/e2e/fixtures/tiny.png');
@@ -445,6 +446,33 @@ test('files of any kind go with a message, and only into the workspace', async (
   await expect(list.getByRole('listitem')).toHaveText([/^prices\.xlsx82 KB/, /^house\.png/]);
 });
 
+test('a file that waited with its message comes back into the box and is not brought again', async ({ page }) => {
+  const conversation = askedInWorkspace();
+  const machines = new FakeMachines(conversation).switchOn({}, {});
+  machines.given = [{ id: 'given-1', messageId: null, name: 'plan.docx', bytes: 84_000 }];
+  await machines.serve(page);
+  const waiting = { id: 'w1', text: 'What is this?', pictures: 0, files: 1, waitsFor: 'agents', agents: ['claude'], untilMs: null, problem: 'Claude is signed out.' };
+  await page.route(`**/api/threads/${THREAD_ID}/waiting`, (route) => route.fulfill({ json: { waiting } }));
+  await page.route(`**/api/threads/${THREAD_ID}/waiting/w1`, (route) =>
+    route.fulfill({ json: { message: { content: waiting.text, mode: 'parallel', routing: 'manual', selectedAgents: ['claude'], quality: 'fast', givenFiles: ['given-1'] } } }));
+  const asked: { givenFiles?: string[] }[] = [];
+  await page.route(`**/api/threads/${THREAD_ID}/runs`, (route) => {
+    asked.push(route.request().postDataJSON() as (typeof asked)[number]);
+    return route.fulfill({ status: 503, json: { error: { code: 'UNAVAILABLE', message: 'Not now.', retryable: true } } });
+  });
+  await openFake(page, conversation);
+  await emit(page, 'waiting.updated', {});
+  await page.getByRole('region', { name: 'Message for later' }).getByRole('button', { name: 'Put it back' }).click();
+  await expect(page.locator('.attachment-chip')).toHaveText(['plan.docx82 KB']);
+  await page.getByRole('button', { name: 'Send prompt' }).click();
+  await expect(page.getByText(/^Not now\./)).toBeVisible();
+  expect(asked.map(({ givenFiles }) => givenFiles)).toEqual([['given-1']]);
+  expect(machines.sent).toEqual([]);
+  // Taken out of the box, the Mac does not keep it either.
+  await page.getByRole('button', { name: 'Remove plan.docx' }).click();
+  await expect.poll(() => machines.sent.map(({ what }) => what)).toEqual([`DELETE /api/threads/${THREAD_ID}/machine/files/given-1`]);
+});
+
 test('without the Mac it can be read, and nothing pretends to work', async ({ page }) => {
   const conversation = askedInWorkspace();
   const machines = new FakeMachines(conversation).switchOn({}, { state: 'asleep' });
@@ -530,6 +558,18 @@ test('from the switch to the steps with a server that has made-up workspaces', a
     await page.reload();
     await expect(answer(page).getByText(/^In the workspace: 1 step/)).toBeVisible();
     await expect(page.getByRole('list', { name: 'Your files for the workspace' })).toContainText('prices.xlsx');
+
+    // A file waits together with its message. Here the Mac sends it at once, because nobody is at a limit there.
+    const providers = (ALL_READY.providers as ProviderHealth[]).map((health) =>
+      health.provider === 'claude' ? { ...health, ready: false, circuitState: 'open_quota', resetsAtMs: Date.now() + 3_600_000 } : health);
+    await page.route('**/api/providers/health**', (route) => route.fulfill({ json: { providers } }));
+    await page.reload();
+    await page.locator('input.hidden-file-input').setInputFiles([{ name: 'plan.docx', mimeType: '', buffer: Buffer.from('PK') }]);
+    await box(page).fill('@claude And what is this?');
+    await page.getByRole('button', { name: /^Send when Claude is back/ }).click();
+    await expect(page.locator('.user-bubble')).toHaveCount(2);
+    await expect(page.locator('.user-bubble').last().getByRole('list', { name: 'Your files for the workspace' })).toContainText('plan.docx');
+    await expect(page.locator('.attachment-chip')).toHaveCount(0);
   } finally {
     await server.stop();
   }

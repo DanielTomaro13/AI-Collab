@@ -173,7 +173,7 @@ import { AskInstead, whyNobodyAsked } from './components/AskInstead.js';
 import { BeforeSending } from './components/BeforeSending.js';
 import { BriefSheet, MAX_BRIEF_CHARS } from './components/BriefSheet.js';
 import { ChangesSheet } from './components/ChangesSheet.js';
-import { Composer, type PutBack } from './components/Composer.js';
+import { Composer, type ForWorkspace, type PutBack } from './components/Composer.js';
 import { Feed } from './components/Feed.js';
 import type { PlanWait } from './components/PlanCard.js';
 import { ConversationMenu } from './components/ConversationMenu.js';
@@ -2595,9 +2595,13 @@ export function App() {
   };
 
   /** Brings files to the Mac, for the message that is sent next. One that was brought before is not brought again. */
-  const giveFiles = async (threadId: string, files: readonly File[]): Promise<GivenFile[]> => {
+  const giveFiles = async (threadId: string, files: readonly ForWorkspace[]): Promise<GivenFile[]> => {
     const given: GivenFile[] = [];
     for (const file of files) {
+      if (!(file instanceof File)) {
+        given.push(file);
+        continue;
+      }
       const before = givenRef.current.get(file);
       const now = before?.threadId === threadId ? before.file : await machinesApi.give(threadId, file);
       givenRef.current.set(file, { threadId, file: now });
@@ -2605,9 +2609,9 @@ export function App() {
     }
     return given;
   };
-  const takeFileBack = (file: File) => {
-    const before = givenRef.current.get(file);
-    givenRef.current.delete(file);
+  const takeFileBack = (file: ForWorkspace) => {
+    const before = file instanceof File ? givenRef.current.get(file) : draftThreadId && { threadId: draftThreadId, file };
+    if (file instanceof File) givenRef.current.delete(file);
     // One that is never sent goes away by itself as well.
     if (before) void machinesApi.takeBack(before.threadId, before.file.id).catch(() => {});
   };
@@ -2673,7 +2677,7 @@ export function App() {
   };
 
   /** Fills the message box with a text and what was chosen for it, to be changed and sent. */
-  const putIntoBox = (text: string, chosen: BoxChoices | null, boxFiles: BoxFile[]) => {
+  const putIntoBox = (text: string, chosen: BoxChoices | null, boxFiles: BoxFile[], given: GivenFile[] = []) => {
     if (chosen) {
       agentSelectionLockedRef.current = true;
       const team = chosen.team ?? null;
@@ -2699,7 +2703,7 @@ export function App() {
         ...(team || teamNow ? { team } : {}),
       });
     }
-    setPutBack({ threadId: activeThreadId, text, files: boxFiles });
+    setPutBack({ threadId: activeThreadId, text, files: boxFiles, given });
   };
 
   const handleChangeMessage = async (message: MessageRecord, run: RunRecord | null) => {
@@ -2736,9 +2740,10 @@ export function App() {
   const handleSendLater = async (
     text: string,
     pictures: AttachmentInput[],
-    waitsFor: WaitsFor
+    waitsFor: WaitsFor,
+    files: readonly ForWorkspace[]
   ): Promise<boolean> => {
-    const message = { ...laterInputFor(text, pictures), ...library.forMessage, waitsFor, agents: waitsFor === 'agents' ? limitedAgents : [] };
+    const written = { ...laterInputFor(text, pictures), ...library.forMessage, waitsFor, agents: waitsFor === 'agents' ? limitedAgents : [] };
     const typed = draft;
     try {
       // What was just switched off must be off before the message is left with what is allowed now.
@@ -2749,6 +2754,8 @@ export function App() {
         reloadThread();
         return false;
       }
+      const given = await giveFiles(threadId, files);
+      const message = { ...written, ...(given.length > 0 ? { givenFiles: given.map(({ id }) => id) } : {}) };
       // The same message left again keeps its id, so the Mac never sends it twice.
       const signature = JSON.stringify([threadId, message]);
       if (laterRef.current.signature !== signature) {
@@ -2761,7 +2768,10 @@ export function App() {
         writeDraft(threadId, '');
         if (activeThreadIdRef.current === threadId) setDraft('');
       }
-      if (activeThreadIdRef.current === threadId) setWaiting(left);
+      if (activeThreadIdRef.current === threadId) {
+        setWaiting(left);
+        onFilesGiven(threadId, given);
+      }
       if (!draftThreadId) void refreshThreads();
       return true;
     } catch (err) {
@@ -2778,6 +2788,8 @@ export function App() {
     if (!waiting || !activeThreadId) return;
     try {
       const { message } = await api.takeWaiting(activeThreadId, waiting.id);
+      // They are on the Mac and were never sent, so they can go with the next message.
+      const given = workspaces.given.filter(({ id, messageId }) => messageId === null && message.givenFiles?.includes(id));
       if (activeThreadIdRef.current !== activeThreadId) return;
       setWaiting(null);
       then(() => {
@@ -2793,7 +2805,8 @@ export function App() {
             team: message.team ?? null,
             ...choices,
           },
-          (message.attachments ?? []).map(toBoxFile)
+          (message.attachments ?? []).map(toBoxFile),
+          given
         );
       });
     } catch (err) {
@@ -2834,7 +2847,7 @@ export function App() {
     }
   };
 
-  const handleSend = async (prompt: string, attachments: AttachmentInput[], files: readonly File[] = []): Promise<boolean> => {
+  const handleSend = async (prompt: string, attachments: AttachmentInput[], files: readonly ForWorkspace[] = []): Promise<boolean> => {
     if (readOnly) {
       pushToast('You are offline. You can read, but not send.');
       return false;
@@ -2978,8 +2991,9 @@ export function App() {
         handleThreadGone(targetThreadId);
       } else if (files.length > 0 && err instanceof ApiClientError && err.status === 409 && err.code !== ERROR_CODES.RUN_CONFLICT) {
         // The Mac keeps files that were never sent only for a while.
-        files.forEach((file) => givenRef.current.delete(file));
-        pushToast('One of the files was not on your Mac any more. Send again to bring it along.', { durationMs: 6000 });
+        files.forEach((file) => file instanceof File && givenRef.current.delete(file));
+        const canBeBrought = files.every((file) => file instanceof File);
+        pushToast(`One of the files was not on your Mac any more. ${canBeBrought ? 'Send again to bring it along.' : 'Take it out and add it again.'}`, { durationMs: 6000 });
       } else if (err instanceof ApiClientError && err.status === 409 && targetThreadId) {
         pushToast('An answer is already being written here. Send this when it is done.');
         if (activeThreadIdRef.current === targetThreadId) reloadThread();
