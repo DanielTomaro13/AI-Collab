@@ -3,7 +3,8 @@ import { act, createElement, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  MACHINE_END_WORDS, MACHINES_COMMAND, macFullWords, type MachineAnswer, type MachineEnd, type MachineStep, type MachineTool, type WallLine,
+  MACHINE_END_WORDS, MACHINES_COMMAND, macFullWords, wallMarks, wallWords, type MachineAnswer, type MachineEnd, type MachineSetup, type MachineStep, type MachineTool,
+  type WallCheck, type WallLine,
 } from '../src/shared/machines.js';
 import type { AccessOverview } from '../src/shared/access.js';
 import { PROVIDER_IDS, type ProviderHealth, type ProviderId, type RunRecord } from '../src/shared/types.js';
@@ -15,7 +16,7 @@ import { api } from '../src/web/lib/api.js';
 import { machinesApi, typeOfFile } from '../src/web/lib/api-machines.js';
 import { describeAccessLeft, describeChoices, NEW_CONVERSATION, readRunAccess } from '../src/web/lib/access.js';
 import {
-  describeAll, describeCheck, describeSteps, describeWait, describeWall, endOf, fileNameOf, formatSize, isInWorkspace, isWorthTrying, otherUsed,
+  describeAll, describeCheck, describeSteps, describeWait, endOf, fileNameOf, formatSize, isInWorkspace, isWorthTrying, otherUsed,
   plainLine, plainOutput, stepEnd, stepTitle, tryItText, waysToOpen, whoCouldTry, whyStaysClosed, withoutWorkspace, withStep, workspaceBlock,
 } from '../src/web/lib/machines.js';
 import { placeOf, useAisSheet, type AisSheetState } from '../src/web/lib/use-ais-sheet.js';
@@ -75,31 +76,40 @@ describe('the words', () => {
     for (const [why, words] of Object.entries(MACHINE_END_WORDS) as [MachineEnd, string][]) expect([why, endOf(words)]).toEqual([why, why]);
     expect(endOf(macFullWords(3 * 1024 ** 3))).toBe('mac_full');
     expect(endOf(`Update first on your Mac: ${MACHINES_COMMAND}`)).toBe('closed');
+    expect(endOf(wallWords({ to: 'internet', found: 'closed', why: 'offline' }, 'your Mac'))).toBe('closed');
     expect([endOf(null), endOf('The model is overloaded.')]).toEqual([null, null]);
   });
 
   it('the wall is told line by line, and only what was tried and closed gets a tick', () => {
-    expect(describeWall(WALL).every(({ isGood }) => isGood)).toBe(true);
-    const told = describeWall({
-      ...WALL,
-      lines: [
-        { to: 'internet', found: 'not_tried' }, { to: 'home_network', found: 'open' }, { to: 'tailnet', found: 'not_tried' }, { to: 'vpn', found: 'open' } as unknown as WallLine,
-        { to: 'something_new', found: 'open' } as unknown as WallLine,
-      ],
-    });
-    expect(told).toEqual([
-      { text: 'Not tried: the internet', isGood: null },
-      { text: 'It can reach your home network', isGood: false },
-      { text: 'Not tried: cannot reach your other devices over Tailscale', isGood: null },
-      { text: 'A VPN is on', isGood: false },
+    expect(wallMarks(WALL).every(({ mark }) => mark === 'good')).toBe(true);
+    const lines: WallLine[] = [
+      { to: 'internet', found: 'not_tried' }, { to: 'this_mac', found: 'not_tried' }, { to: 'home_network', found: 'open', tried: '192.168.1.1' }, { to: 'tailnet', found: 'not_tried' },
+      { to: 'vpn', found: 'open', sign: 'vpn-1' }, { to: 'own_address', found: 'open', sign: 'router' },
+      // Nobody has these addresses at home, so they get no line.
+      { to: 'metadata', found: 'not_tried' }, { to: 'mail', found: 'not_tried' },
+      { to: 'something_new', found: 'open' } as unknown as WallLine,
+    ];
+    expect(wallMarks({ ...WALL, lines, yesTo: ['vpn-1'] }, 'your Mac')).toEqual([
+      { mark: 'none', words: 'Not tried.' },
+      { mark: 'none', words: 'Not tried: your Mac is in no network.' },
+      { mark: 'bad', words: 'It can reach your home network (tried 192.168.1.1), so it stays closed.' },
+      { mark: 'none', words: 'Not tried: Tailscale is off.' },
+      { mark: 'look', words: 'A VPN is on. The workspace would be inside that network too. You said to go on with it.' },
+      { mark: 'look', words: 'Your router answers on your internet address.' },
+      { mark: 'bad', words: 'It can reach a place that has to stay closed, so it stays closed.' },
     ]);
   });
 
   it('one that stays closed says where to look, and never that it is closed off', () => {
     const open = { ...WALL, lines: WALL.lines.map((line) => (line.to === 'this_mac' ? { ...line, found: 'open' as const } : line)) };
-    expect([whyStaysClosed(null), whyStaysClosed(WALL)]).toEqual([null, null]);
-    expect(whyStaysClosed(open)).toBe(`The workspace stays closed until you have looked at it on your Mac: \`${MACHINES_COMMAND}\``);
-    expect(whyStaysClosed({ ...open, lines: [...WALL.lines, { to: 'vpn', found: 'open' } as unknown as WallLine, open.lines[1]!] })).toMatch(/^A VPN is on/);
+    const why = (wall: WallCheck | null, place: MachineSetup['place'] = 'vm') => whyStaysClosed({ ...SETUP, place, wall });
+    expect([whyStaysClosed(null), why(WALL)]).toEqual([null, null]);
+    // A made-up one has no wall, and a real one that nobody has looked at stays closed.
+    expect([why(null, 'pretend'), why(null)]).toEqual([null, expect.stringContaining('Nobody has checked yet')]);
+    expect(why(open)).toBe('It can reach your Mac, so it stays closed.');
+    const asks = (line: WallLine) => why({ ...WALL, lines: [...WALL.lines.filter(({ to }) => to !== line.to), line] });
+    expect(asks({ to: 'vpn', found: 'open', sign: 'vpn-1' })).toBe(`A VPN is on, so the workspace stays closed. Allow it on your Mac: \`${MACHINES_COMMAND}\``);
+    expect(asks({ to: 'own_address', found: 'open', sign: 'router' })).toMatch(/^Your router answers on your internet address/);
     expect(describeCheck(open)).toBe('Stays closed');
     expect(describeCheck(null)).toBe('Not checked yet');
     expect(describeCheck({ ...WALL, at: Date.now() })).toMatch(/^Closed off · checked today /);
@@ -264,9 +274,9 @@ describe('below an answer', () => {
   });
 
   it('gives the way out that fits why it ended', async () => {
-    const buttonsFor = async (why: MachineEnd): Promise<string[]> => {
-      await show(createElement(WorkspaceEnded, { message: fakeMessage({ id: 'm', status: 'error', errorCode: 'MACHINE_ENDED', errorDetail: MACHINE_END_WORDS[why] }), onRetry: () => {} }), {
-        answers: answered(), news: { machine: { id: 'm-1' } as never, wait: null },
+    const buttonsFor = async (why: MachineEnd, words = MACHINE_END_WORDS[why], more: Partial<MachineAnswer> = {}): Promise<string[]> => {
+      await show(createElement(WorkspaceEnded, { message: fakeMessage({ id: 'm', status: 'error', errorCode: 'MACHINE_ENDED', errorDetail: words }), onRetry: () => {} }), {
+        answers: answered(more), news: { machine: { id: 'm-1' } as never, wait: null },
       });
       return [...place.querySelectorAll('button')].map((one) => one.textContent!.trim());
     };
@@ -280,6 +290,10 @@ describe('below an answer', () => {
     expect(await buttonsFor('closed')).toEqual(['Check again']);
     expect(place.querySelector('code')).toBeNull();
     expect(await buttonsFor('app')).toEqual(['Go on']);
+    // The Mac says why, whatever the words are.
+    expect(await buttonsFor('closed', 'Something that nobody has heard before.', { endedBy: 'closed' })).toEqual(['Check again']);
+    // After an update of the app only "Start fresh" helps, and that is on the page of the workspace.
+    expect(await buttonsFor('closed', 'This workspace was made with older rules, so it stays closed. Start fresh, and it gets the new ones.')).toEqual(['Open the workspace', 'Retry']);
   });
 
   it('has a row on the page of an AI that says how it stands', async () => {

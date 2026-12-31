@@ -281,11 +281,12 @@
   color: var(--success-ink);
 }
 
-.machine-wall > li.open {
+.machine-wall > li.bad {
   font-weight: 600;
 }
 
-.machine-wall > li.open > :first-child {
+.machine-wall > li.bad > :first-child,
+.machine-wall > li.look > :first-child {
   color: var(--warning-ink);
 }
 

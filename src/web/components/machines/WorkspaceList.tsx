@@ -29,7 +29,7 @@ export function WorkspaceList({ overview, providers, online, act, onOpen, onToas
   const { setup, machines, waits, bytes } = overview;
   const now = Date.now();
   const tooOld = allowedAgents(overview).filter((id) => workspaceBlock(id, overview, providers) === 'too_old');
-  const closed = whyStaysClosed(setup.wall);
+  const closed = whyStaysClosed(setup);
   const goesOn = waits.length > 0 || machines.some(({ state }) => isOn(state));
   return (
     <>

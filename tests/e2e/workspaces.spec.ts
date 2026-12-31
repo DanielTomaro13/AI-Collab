@@ -498,14 +498,14 @@ test('something open from inside keeps it closed, and the page says so', async (
   await machines.serve(page);
   await openFake(page, conversation);
   const access = await openAccess(page);
-  await expect(access.getByText(`The workspace stays closed until you have looked at it on your Mac: ${MACHINES_COMMAND}`)).toBeVisible();
+  await expect(access.getByText('It can reach your home network, so it stays closed.')).toBeVisible();
   await access.getByRole('button', { name: 'Close' }).click();
   await openAis(page);
   await aiRow(page, 'Workspaces').click();
   await aiRow(page, 'A price list as a PDF').click();
   const sheet = aisSheet(page);
   await sheet.getByText('The way out').click();
-  await expect(sheet.getByRole('listitem').filter({ hasText: 'It can reach your home network' }).last()).toHaveClass('open');
+  await expect(sheet.getByRole('listitem').filter({ hasText: 'It can reach your home network' }).last()).toHaveClass('bad');
   await sheet.getByRole('button', { name: 'Check again' }).last().click();
   await expect(sheet.getByText('Cannot reach your home network')).toBeVisible();
 });

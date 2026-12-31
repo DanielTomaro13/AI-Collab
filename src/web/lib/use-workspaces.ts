@@ -1,5 +1,5 @@
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { GivenFile, MachineAnswer, MachineEnd, MachineNews, MachinesOverview, MachineStep, ThreadMachine } from '../../shared/machines.js';
+import type { GivenFile, MachineAnswer, MachineNews, MachinesOverview, MachineStep, ThreadMachine } from '../../shared/machines.js';
 import type { ProviderHealth, ProviderId, ThreadRecord } from '../../shared/types.js';
 import type { FullscreenContent } from '../components/MarkdownView.js';
 import { ApiClientError } from './api.js';
@@ -14,14 +14,6 @@ const NEEDS_MAC = 'Your Mac is needed for that, and it cannot be reached. Try ag
 export const whatHappened = (err: unknown): string =>
   err instanceof ApiClientError ? (err.status === 0 ? NEEDS_MAC : err.message) : 'That did not work. Try again.';
 
-/** An answer as this app knows it. A Mac that does not send the last two has nothing to say about them. */
-export type SeenAnswer = MachineAnswer & {
-  /** So many more finished files are only in the workspace. */
-  moreMade?: number;
-  /** The workspace ended before the answer did. */
-  endedBy?: MachineEnd;
-};
-
 /** Does something, and resolves to a sentence for the owner when it did not work. */
 export type Act = (what: () => Promise<MachinesOverview | unknown>) => Promise<string | null>;
 
@@ -35,7 +27,7 @@ export interface WorkspacesState {
   /** Files of any kind that the owner sent along in the open conversation. */
   given: GivenFile[];
   /** By message, as far as somebody has looked. Null: that answer had no workspace. */
-  answers: Readonly<Record<string, SeenAnswer | null>>;
+  answers: Readonly<Record<string, MachineAnswer | null>>;
   load: (messageId: string) => Promise<void>;
   /** The conversation was loaded, or another one is open now. */
   setHere: (threadId: string | null, here?: { machine?: MachineNews; givenFiles?: GivenFile[] }) => void;
@@ -50,7 +42,7 @@ const isOverview = (value: unknown): value is MachinesOverview =>
   typeof value === 'object' && value !== null && Array.isArray((value as MachinesOverview).machines);
 
 /** What was seen of a step stays, when an answer from before it comes later. */
-function withKnown(next: SeenAnswer, known: SeenAnswer | null | undefined): SeenAnswer {
+function withKnown(next: MachineAnswer, known: MachineAnswer | null | undefined): MachineAnswer {
   if (!known) return next;
   const steps = known.steps.reduce((all, step) => {
     const there = all.find(({ id }) => id === step.id);
@@ -73,7 +65,7 @@ export function useWorkspaces(opts: {
   const [here, setHereState] = useState<{ threadId: string | null; news: MachineNews | null; given: GivenFile[] }>(
     { threadId: null, news: null, given: NO_FILES },
   );
-  const [answers, setAnswers] = useState<Readonly<Record<string, SeenAnswer | null>>>({});
+  const [answers, setAnswers] = useState<Readonly<Record<string, MachineAnswer | null>>>({});
   /** Counts up with every change, so that an answer from before it is not shown any more. */
   const newest = useRef(0);
 

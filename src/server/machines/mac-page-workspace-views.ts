@@ -1,5 +1,5 @@
 import { html } from 'hono/html';
-import { isClosedOff, isGood, MACHINE_LIMITS, MACHINE_SIZES, wallWords, whyClosed, type MachineSize, type WallCheck, type WallLine } from '../../shared/machines.js';
+import { isClosedOff, MACHINE_LIMITS, MACHINE_SIZES, wallMarks as marksOf, whyClosed, type MachineSize, type WallCheck } from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
 import { agentName, formatMoment, nameAgents } from '../../shared/wording.js';
 import { agentMark, markOf, type Html, type Mark, type Sheet } from '../connections/mac-page-frame.js';
@@ -187,25 +187,15 @@ ${stop === undefined ? '' : html`<div class="btns">${act(`${base}/workspaces/wai
 
 export type SecondLock = 'on' | 'missing' | 'not_here';
 
-/** These say something only where they could be tried. At most homes nobody has such an address. */
-const ONLY_IF_TRIED: WallLine['to'][] = ['own_address', 'metadata', 'ipv6', 'mail'];
-
 export function wallMarks(wall: WallCheck, secondLock?: SecondLock): Html {
   const isClosed = isClosedOff(wall);
   const row = (mark: Mark, words: string): Html => html`<li class="${mark}"><span class="mark">${markOf(mark)}</span>${mark === 'bad' ? html`<strong>${words}</strong>` : html`<span>${words}</span>`}</li>`;
-  const lines = wall.lines.filter(({ to, found }) => found !== 'not_tried' || !ONLY_IF_TRIED.includes(to)).map((line) => {
-    if (isGood(line)) return row('good', wallWords(line));
-    if (line.found === 'not_tried') return row('none', wallWords(line));
-    if (line.sign === undefined) return row('bad', wallWords(line));
-    // Here the owner decides.
-    return row('look', `${wallWords(line)}${wall.yesTo?.includes(line.sign) ? ' You said to go on with it.' : ''}`);
-  });
-  return html`<ul class="marks card">${lines}${isClosed ? row('good', 'Nothing of yours is in it') : ''}
+  return html`<ul class="marks card">${marksOf(wall).map(({ mark, words }) => row(mark, words))}${isClosed ? row('good', 'Nothing of yours is in it') : ''}
 ${secondLock === 'on' ? row('good', 'A second lock is around it') : secondLock === 'missing' ? row('none', 'There is no second lock around it: macOS did not let it start in there') : ''}</ul>`;
 }
 
 const NO_PROOF = 'This shows that these ways are closed now. It is no proof that there is no other.';
-const stateOfWall = (wall: WallCheck | null): string => whyClosed(wall, '') ?? 'Closed off';
+const stateOfWall = (wall: WallCheck | null): string => whyClosed(wall, { mac: 'this Mac', allow: '' }) ?? 'Closed off';
 
 export interface WallFacts {
   wall: WallCheck | null;

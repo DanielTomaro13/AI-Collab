@@ -59,7 +59,7 @@ describe('the check of the wall', () => {
     expect(found(lines)).toEqual({
       internet: 'open', this_mac: 'closed', home_network: 'not_tried', tailnet: 'not_tried', own_address: 'not_tried', metadata: 'not_tried', ipv6: 'not_tried', mail: 'not_tried',
     });
-    expect(lines.filter(({ found: how }) => how === 'not_tried').map(wallWords)).toEqual([
+    expect(lines.filter(({ found: how }) => how === 'not_tried').map((line) => wallWords(line))).toEqual([
       expect.stringContaining('your router does not answer'), 'Not tried: Tailscale is off.', expect.stringContaining('does not know the internet address'),
       expect.stringMatching(/^Not tried/), expect.stringMatching(/^Not tried/), expect.stringMatching(/^Not tried/),
     ]);
@@ -69,7 +69,9 @@ describe('the check of the wall', () => {
   it('believes an arrived knock and not what the machine says about it', async () => {
     const lines = await tryIt({ inside: asker(({ say }) => (say === 'https' ? 'answer' : 'silence'), true) });
     expect(found(lines)).toMatchObject({ this_mac: 'open', tailnet: 'open', ipv6: 'open', home_network: 'closed' });
-    expect(whyClosed(checked(lines))).toBe('It can reach this Mac (tried 192.168.1.10), so it stays closed.');
+    expect(whyClosed(checked(lines), { mac: 'this Mac', allow: '' })).toBe('It can reach this Mac (tried 192.168.1.10), so it stays closed.');
+    // In the app, which may be a phone.
+    expect(whyClosed(checked(lines))).toBe('It can reach your Mac (tried 192.168.1.10), so it stays closed.');
     // Nobody may pass this over.
     expect(isClosedOff(checked(lines, ['router', 'home', 'x']))).toBe(false);
   });
@@ -251,7 +253,7 @@ describe('before a start', () => {
     const vm = await ready();
     vm.goesWrong({});
     const open = await vm.place.mayStart(null);
-    expect(open.words).toMatch(/It can reach this Mac|does not reach the internet|finds no name server/);
+    expect(open.words).toMatch(/It can reach your Mac|does not reach the internet|finds no name server/);
     expect(isClosedOff(open.wall)).toBe(false);
     vm.goesWrong({ create: { refuse: true } });
     vm.moveTo({ sign: 'new' });

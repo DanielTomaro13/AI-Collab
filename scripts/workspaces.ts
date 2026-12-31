@@ -32,7 +32,7 @@ function assertSetUp(own: OwnMachines): void {
     : `Workspaces are not set up on this Mac yet. To do that: ${MACHINES_COMMAND}`);
 }
 
-const wallLine = (wall: WallCheck | null): string => (wall && isClosedOff(wall) ? `Closed off. Tried ${whenWords(wall.at)}` : whyClosed(wall)!);
+const wallLine = (wall: WallCheck | null): string => (wall && isClosedOff(wall) ? `Closed off. Tried ${whenWords(wall.at)}` : whyClosed(wall, { mac: 'this Mac' })!);
 
 async function list(own: OwnMachines): Promise<string> {
   if (!own.setup() && !own.isElsewhere()) return `Workspaces are not set up on this Mac yet.\n\n${USAGE}`;

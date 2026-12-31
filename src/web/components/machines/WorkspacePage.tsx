@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { isClosedOff, MACHINE_LIMITS, MACHINES_COMMAND, type MachineDetail, type MachinesOverview } from '../../../shared/machines.js';
+import { isClosedOff, MACHINE_LIMITS, MACHINES_COMMAND, wallMarks, type MachineDetail, type MachinesOverview } from '../../../shared/machines.js';
 import type { ThreadRecord } from '../../../shared/types.js';
 import { formatMoment } from '../../../shared/wording.js';
 import { ApiClientError } from '../../lib/api.js';
 import { machinesApi } from '../../lib/api-machines.js';
 import {
-  describeCheck, describeState, describeUnused, describeWall, formatMinutes, formatSize, isOn, plainLine, plainOutput, stepEnd, stepTitle, whyStaysClosed,
+  describeCheck, describeState, describeUnused, formatMinutes, formatSize, isOn, plainLine, plainOutput, stepEnd, stepTitle, whyStaysClosed,
 } from '../../lib/machines.js';
 import type { Act } from '../../lib/use-workspaces.js';
 import { formatCount } from '../../lib/work.js';
@@ -190,17 +190,19 @@ export function WorkspacePage({ id, overview, online, isShown, act, onOpenFiles,
               {steps.length > 0 && <StepList steps={steps} now={now} />}
             </Fold>
           </li>
-          <li>
-            <Fold title={wall && isClosedOff(wall) ? 'Closed off' : 'The way out'} line={describeCheck(wall, now).replace(/^Closed off · c/, 'C')}>
-              <Wall
-                overview={overview}
-                isBusy={busy === 'check'}
-                disabled={off}
-                isInUse={overview?.machines.some((one) => one.state === 'working' || one.state === 'waking') === true}
-                onCheck={() => void run('check', machinesApi.check)}
-              />
-            </Fold>
-          </li>
+          {overview?.setup?.place !== 'pretend' && (
+            <li>
+              <Fold title={wall && isClosedOff(wall) ? 'Closed off' : 'The way out'} line={describeCheck(wall, now).replace(/^Closed off · c/, 'C')}>
+                <Wall
+                  overview={overview}
+                  isBusy={busy === 'check'}
+                  disabled={off}
+                  isInUse={overview?.machines.some((one) => one.state === 'working' || one.state === 'waking') === true}
+                  onCheck={() => void run('check', machinesApi.check)}
+                />
+              </Fold>
+            </li>
+          )}
         </ul>
       </section>
 
@@ -290,7 +292,8 @@ interface WallProps {
 
 function Wall({ overview, isBusy, disabled, isInUse, onCheck }: WallProps) {
   const wall = overview?.setup?.wall ?? null;
-  const why = whyStaysClosed(wall);
+  const marks = wall ? wallMarks(wall, 'your Mac') : [];
+  const why = wall && whyStaysClosed(overview?.setup);
   return (
     <>
       <span className="option-card-desc">
@@ -298,15 +301,15 @@ function Wall({ overview, isBusy, disabled, isInUse, onCheck }: WallProps) {
       </span>
       {wall && (
         <ul className="plain-list machine-wall">
-          {describeWall(wall).map(({ text, isGood }) => (
-            <li key={text} className={isGood === false ? 'open' : undefined}>
-              {isGood === true ? <CheckIcon size={16} /> : isGood === false ? <WarningIcon size={16} /> : <span className="machine-no-tick" />}
-              <span>{text}</span>
+          {marks.map(({ mark, words }) => (
+            <li key={words} className={mark === 'bad' || mark === 'look' ? mark : undefined}>
+              {mark === 'good' ? <CheckIcon size={16} /> : mark === 'none' ? <span className="machine-no-tick" /> : <WarningIcon size={16} />}
+              <span>{words}</span>
             </li>
           ))}
         </ul>
       )}
-      {why && (
+      {why && !marks.some(({ words }) => words === why) && (
         <p className="notice-box">
           <WithCode text={why} />
         </p>

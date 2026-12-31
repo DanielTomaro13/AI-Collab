@@ -55,7 +55,7 @@ export function WorkspaceRow({ choice }: { choice: WorkspaceChoice }) {
       </div>
     );
   }
-  const closed = whyStaysClosed(overview?.setup?.wall ?? null);
+  const closed = whyStaysClosed(overview?.setup);
   return (
     <div className="machine-choice">
       <SwitchRow

@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState, type ReactNode } from 'react';
-import { isClosedOff, MACHINE_END_WORDS, type MachineEnd, type MachinesOverview, type MadeFile } from '../../../shared/machines.js';
+import { GO_ON, isClosedOff, MACHINE_END_WORDS, type MachineAnswer, type MachineEnd, type MachinesOverview, type MadeFile } from '../../../shared/machines.js';
 import type { MessageRecord } from '../../../shared/types.js';
 import { agentName } from '../../../shared/wording.js';
 import { machinesApi } from '../../lib/api-machines.js';
@@ -9,7 +9,7 @@ import {
 } from '../../lib/machines.js';
 import { openMade } from '../../lib/open-made.js';
 import { saveFile, saveFromAddress } from '../../lib/save-file.js';
-import { WorkspaceHere, type SeenAnswer, type WorkspaceHereState } from '../../lib/use-workspaces.js';
+import { WorkspaceHere, type WorkspaceHereState } from '../../lib/use-workspaces.js';
 import { formatCount } from '../../lib/work.js';
 import { AgentMark } from '../AgentMark.js';
 import { ChevronIcon, FileIcon, RetryIcon, WorkspaceIcon } from '../Icons.js';
@@ -18,7 +18,7 @@ import { StepList, useClock } from './Steps.js';
 import { useAct } from './use-act.js';
 
 /** What this answer did in the workspace. Undefined until the Mac has said it, and null when it had none. */
-function useAnswer({ id, status }: MessageRecord): SeenAnswer | null | undefined {
+function useAnswer({ id, status }: MessageRecord): MachineAnswer | null | undefined {
   const { answers, load, online } = useContext(WorkspaceHere);
   // Its finished files are there when the answer ends.
   useEffect(() => {
@@ -171,8 +171,8 @@ export function WorkspaceDone({ message }: { message: MessageRecord }) {
             <WithCode text={MACHINE_END_WORDS[endedBy]} />
           </span>
           {isNewest && GOES_ON.includes(endedBy) && (
-            <button type="button" className="btn-secondary" disabled={!here.online} onClick={() => here.onSay('Go on')}>
-              Go on
+            <button type="button" className="btn-secondary" disabled={!here.online} onClick={() => here.onSay(GO_ON)}>
+              {GO_ON}
             </button>
           )}
         </div>
@@ -265,7 +265,7 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
   const { busy, run } = useAct(here.act, here.onToast);
   const steps = here.answers[message.id]?.steps ?? [];
   const words = plainLine(message.errorDetail ?? '') || 'The workspace went away.';
-  const why = endOf(message.errorDetail);
+  const why = here.answers[message.id]?.endedBy ?? endOf(message.errorDetail);
   const { title, rest } = inTwo(words);
   const name = message.agentId ? agentName(message.agentId) : 'The agent';
   const machineId = here.news?.machine?.id;
@@ -279,8 +279,8 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
       </button>
     );
   const goOn = (
-    <button type="button" className="btn-primary" disabled={off} onClick={() => here.onSay('Go on')}>
-      Go on
+    <button type="button" className="btn-primary" disabled={off} onClick={() => here.onSay(GO_ON)}>
+      {GO_ON}
     </button>
   );
   const buttons: Record<NonNullable<typeof why> | 'other', ReactNode> = {
@@ -303,7 +303,15 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
         {busy ? 'Restarting…' : 'Restart it'}
       </button>
     ) : again(),
-    closed: (
+    // Made with rules from before an update. A look at the wall changes nothing about that.
+    closed: words.includes('Start fresh') && machineId ? (
+      <>
+        <button type="button" className="btn-primary" disabled={off} onClick={() => here.onOpen(machineId)}>
+          Open the workspace
+        </button>
+        {again()}
+      </>
+    ) : (
       <button
         type="button"
         className="btn-primary"
@@ -314,7 +322,7 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
             if (!worked) return;
             const wall = next?.setup?.wall ?? null;
             if (isClosedOff(wall)) onRetry?.();
-            else here.onToast((whyStaysClosed(wall) ?? words).replaceAll('`', ''));
+            else here.onToast((whyStaysClosed(next?.setup) ?? words).replaceAll('`', ''));
           });
         }}
       >

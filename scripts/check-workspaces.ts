@@ -103,8 +103,8 @@ async function stand(place: VmPlace, setup: SetupRecord): Promise<{ words: strin
   if (!isClosedOff(wall)) {
     // Without the addresses of the home network, because others may read this.
     const lines = (wall?.lines ?? []).map((line) => ({ ...line, tried: undefined }));
-    const open = lines.filter((line) => line.found === 'open' && !isGood(line)).map(wallWords);
-    return trouble('stay closed', [...new Set([whyClosed(wall && { ...wall, lines }, ''), ...open, HOW])].join('\n'));
+    const open = lines.filter((line) => line.found === 'open' && !isGood(line)).map((line) => wallWords(line));
+    return trouble('stay closed', [...new Set([whyClosed(wall && { ...wall, lines }, { mac: 'this Mac', allow: '' }), ...open, HOW])].join('\n'));
   }
   return lookedAt === null ? { words: `${words}. Nobody could look yet whether their program is still allowed` } : { words };
 }

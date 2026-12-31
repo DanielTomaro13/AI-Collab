@@ -1,8 +1,8 @@
 import type { RunAccessSnapshot } from '../../shared/access.js';
 import { showHidden } from '../../shared/hidden-signs.js';
 import {
-  isClosedOff, MACHINE_END_WORDS, MACHINE_STATE_WORDS, MACHINES_COMMAND,
-  type MachineEnd, type MachineNews, type MachinesOverview, type MachineStep, type MachineTool, type MachineView, type MadeFile, type WallCheck,
+  isClosedOff, MACHINE_END_WORDS, MACHINE_STATE_WORDS, MACHINES_COMMAND, whyClosed,
+  type MachineEnd, type MachineNews, type MachineSetup, type MachinesOverview, type MachineStep, type MachineTool, type MachineView, type MadeFile, type WallCheck,
 } from '../../shared/machines.js';
 import { inOrder, isBuiltIn, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../../shared/types.js';
 import { agentName, formatMoment, joinNames } from '../../shared/wording.js';
@@ -108,37 +108,6 @@ export function describeWait({ wait }: MachineNews): string | null {
 
 // The wall
 
-/** What was tried from inside, in words. A way that a newer app knows gets no words here, and still counts. */
-const WAYS: Partial<Record<string, readonly [closed: string, open: string]>> = {
-  this_mac: ['Cannot reach your Mac', 'It can reach your Mac'],
-  home_network: ['Cannot reach your home network', 'It can reach your home network'],
-  tailnet: ['Cannot reach your other devices over Tailscale', 'It can reach your other devices over Tailscale'],
-  own_address: ['Cannot reach your own internet address', 'Your router answers on your own internet address'],
-  metadata: ['Cannot reach the address where a rented computer keeps its keys', 'It can reach the address where a rented computer keeps its keys'],
-  ipv6: ['No way out over IPv6', 'There is a way out over IPv6'],
-  mail: ['Cannot send mail by itself', 'It can send mail by itself'],
-  vpn: ['No VPN is on', 'A VPN is on'],
-};
-
-export interface WallWords {
-  text: string;
-  /** Null gets no tick and no cross. */
-  isGood: boolean | null;
-}
-
-export function describeWall({ lines }: WallCheck): WallWords[] {
-  return lines.flatMap(({ to, found }): WallWords[] => {
-    if (to === 'internet') {
-      if (found === 'open') return [{ text: 'Reaches the internet', isGood: true }];
-      return [{ text: found === 'closed' ? 'Does not reach the internet' : 'Not tried: the internet', isGood: null }];
-    }
-    const words = WAYS[to];
-    if (!words) return [];
-    if (found === 'not_tried') return [{ text: `Not tried: ${words[0].charAt(0).toLowerCase()}${words[0].slice(1)}`, isGood: null }];
-    return [{ text: found === 'closed' ? words[0] : words[1], isGood: found === 'closed' }];
-  });
-}
-
 /** `Closed off · checked today 10:12` */
 export function describeCheck(wall: WallCheck | null, now = Date.now()): string {
   if (!wall) return 'Not checked yet';
@@ -147,24 +116,19 @@ export function describeCheck(wall: WallCheck | null, now = Date.now()): string 
   return `Closed off · checked ${isToday ? 'today ' : ''}${formatMoment(wall.at, now)}`;
 }
 
-/** What stands in the way, for somebody who is not at the Mac. Null: nothing. */
-export function whyStaysClosed(wall: WallCheck | null): string | null {
-  if (!wall || isClosedOff(wall)) return null;
-  if (wall.lines.some(({ to, found }) => (to as string) === 'vpn' && found === 'open')) {
-    return `A VPN is on, so the workspace stays closed. Allow it on your Mac: \`${MACHINES_COMMAND}\``;
-  }
-  return `The workspace stays closed until you have looked at it on your Mac: \`${MACHINES_COMMAND}\``;
-}
+/** What stands in the way of a start, for somebody who is not at the Mac. Null: nothing. A made-up one has no wall. */
+export const whyStaysClosed = (setup: MachineSetup | null | undefined): string | null =>
+  !setup || setup.place === 'pretend' ? null : whyClosed(setup.wall);
 
 // Why an answer had to stop
 
-/** From the words that came with it, which are fixed but for the free space. Null: another reason. */
+/** From the words that came with it, where the Mac does not say it otherwise. Null: another reason. */
 export function endOf(words: string | null | undefined): MachineEnd | null {
   if (!words) return null;
   const known = (Object.keys(MACHINE_END_WORDS) as MachineEnd[]).find((why) => words.startsWith(MACHINE_END_WORDS[why].split('.')[0]!));
   if (known) return known;
   if (words.startsWith('Your Mac has ')) return 'mac_full';
-  return words.includes(MACHINES_COMMAND) || /stays closed|update first/.test(words) ? 'closed' : null;
+  return words.includes(MACHINES_COMMAND) || /stays closed|update first|reach the internet|in no network/.test(words) ? 'closed' : null;
 }
 
 // Steps
