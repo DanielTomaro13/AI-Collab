@@ -11,6 +11,8 @@ import type { ProjectState } from './use-project.js';
 /** How often to look again while workspaces are on screen. They have no event of their own. */
 const LOOK_AGAIN_MS = 4_000;
 
+/** The line can break after the Mac has heard of it. */
+const NOT_KNOWN = 'Your Mac did not answer, so it is not known whether this worked. It shows here once your Mac can be reached.';
 const NEEDS_MAC = 'Your Mac is needed for that, and it cannot be reached. Try again later.';
 /** What went wrong, for the owner. */
 export const whatHappened = (err: unknown): string =>
@@ -131,11 +133,15 @@ export function useWorkspaces(opts: {
 
   const goBack = useCallback<WorkspacesState['goBack']>(async (machineId, to) => {
     let went: WentBack | null = null;
+    let isKnown = true;
     const problem = await act(async () => {
-      went = await machinesApi.goBack(machineId, to);
+      went = await machinesApi.goBack(machineId, to).catch((err: unknown) => {
+        isKnown = !(err instanceof ApiClientError && err.status === 0);
+        throw err;
+      });
     });
     setBacks((n) => n + 1);
-    return problem ?? went!;
+    return isKnown ? (problem ?? went!) : NOT_KNOWN;
   }, [act]);
 
   const load = useCallback(async (messageId: string) => {

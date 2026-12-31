@@ -128,12 +128,13 @@ it('goes back like the real server', async () => {
   news();
   await both(BACK, { to: first });
   // It was not made yet then. Only the real one knows that by itself.
-  fake.machines[0]!.size = null;
+  Object.assign(fake.machines[0]!, { size: null, isEmpty: true });
   for (const id of messages) await both(`GET /api/messages/${id}/steps`);
   await both('GET /api/machines/MACHINE');
   news();
   await both(BACK, { undo: true });
   fake.machines[0]!.size = machine.size;
+  delete fake.machines[0]!.isEmpty;
 
   const { body: again } = await both<WentBack>(BACK, { to: last, again: true });
   await t.finish(again.run!.id);

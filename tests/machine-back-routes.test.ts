@@ -174,8 +174,11 @@ describe('a tap that is refused', { timeout: 60_000 }, () => {
   it('is one to an empty workspace that was made later', async () => {
     const one = await talk.ask(note('one'));
     await talk.ask(note('two'));
+    expect(talk.news().machine).not.toHaveProperty('isEmpty');
     expect((await t.api(`/api/machines/${talk.id}/fresh`, 'POST', {})).status).toBe(200);
+    expect(talk.news().machine).toHaveProperty('isEmpty', true);
     await talk.ask(note('new'));
+    expect(talk.news().machine).not.toHaveProperty('isEmpty');
     expect((await talk.answer(one)).back).toEqual({ why: 'gone' });
     await expectRefused(() => talk.back({ to: one }), 409, GONE);
     expect(talk.noted()).toBe('new');

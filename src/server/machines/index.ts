@@ -203,6 +203,7 @@ export function createMachines(deps: MachinesDeps): Machines {
       state: state === 'asleep' && isOff ? 'off' : state,
       ...(isWork ? { work: { agent: using.agent, since: using.since, why: using.why } } : {}),
       offersDelete: offersDelete(record, clock.now()),
+      ...(record.ref === null ? { isEmpty: true as const } : {}),
     };
   }
 

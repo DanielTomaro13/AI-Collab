@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ProjectLook } from '../../src/shared/machines.js';
 import { FakeChanges, type FakeFile } from './change-fakes.js';
 import { addVirtualKey } from './connection-fakes.js';
+import { someSteps } from './fakes-machines.js';
 import { AT_LOCALHOST, FakeProject, openWith, projectHere, SHOP, withShop } from './fakes-project.js';
 import { emit, THREAD_ID, type FakeConversation } from './fakes.js';
 import { allowed, askedInWorkspace } from './workspaces.js';
@@ -182,6 +183,31 @@ test('a notice never lies on the button to what is new, and goes when it stands 
   await expect(notice).toHaveText(['Something else about node_modules.']);
   await expect(notice.locator('code')).toHaveText('node_modules');
   expect(await isOnTop(next)).toBe(true);
+});
+
+test('the button to what is new gives way while a yes to going back is asked for', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 560 });
+  const changes = new FakeChanges([changed('README.md')], { workspace: { tried: null } });
+  const conversation = changes.conversation(askedInWorkspace({ run: withShop(), message: { content: 'A long text.\n\n'.repeat(40) } }));
+  const all = around(conversation);
+  all.project = projectHere();
+  const back = { at: Date.now() - 120_000, answers: 1, steps: 1, canTryAgain: false };
+  all.answers = { 'draft-s1': { steps: someSteps(), made: [], sentBytes: null, back } };
+  await changes.serve(page);
+  await openWith(page, all, conversation);
+  await page.locator('.feed-container').evaluate((feed) => feed.scrollTo(0, 0));
+  const next = button(page, /1 file to look at$/);
+  await expect(next).toBeVisible();
+  // A tap there would first bring it into view, and with it the card.
+  await button(page, /^Go back$/).evaluate((el: HTMLElement) => el.click());
+  const box = page.getByRole('group', { name: 'Go back to before this answer?' });
+  await expect(box).toBeVisible();
+  await page.locator('.feed-container').evaluate((feed) => feed.scrollTo(0, 0));
+  await expect(next).toHaveCount(0);
+  await button(box, 'Not now').evaluate((el: HTMLElement) => el.click());
+  await expect(box).toHaveCount(0);
+  await page.locator('.feed-container').evaluate((feed) => feed.scrollTo(0, 0));
+  await expect(next).toBeVisible();
 });
 
 test('the card finds a folder that is on the list again', async ({ page }) => {

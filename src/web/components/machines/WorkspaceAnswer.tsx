@@ -25,10 +25,12 @@ import { useAct } from './use-act.js';
 function useAnswer({ id, status }: MessageRecord): MachineAnswer | null | undefined {
   const { answers, load, online, backs, news } = useContext(WorkspaceHere);
   const wentBackAt = news?.wentBackAt;
-  // Its finished files are there when the answer ends. After somebody went back, on this device or on another, it can be taken back.
+  const isEmpty = news?.machine?.isEmpty;
+  // Its finished files are there when the answer ends. After somebody went back, on this device or on another, it can be taken back,
+  // and after Start fresh nobody can go back to it.
   useEffect(() => {
     if (online) void load(id);
-  }, [id, status, load, online, backs, wentBackAt]);
+  }, [id, status, load, online, backs, wentBackAt, isEmpty]);
   return answers[id];
 }
 
@@ -161,12 +163,15 @@ export function WorkspaceDone({ message }: { message: MessageRecord }) {
   const notes = answer.project?.notes ?? [];
   if (answer.steps.length === 0 && answer.made.length === 0 && notes.length === 0 && !endedBy && !isTakenBack && !answer.back) return null;
   const { steps, made, sentBytes, back } = answer;
-  const moreMade = isTakenBack ? 0 : (answer.moreMade ?? 0);
   const isNewest = here.tryAfter === message.id;
   // With the workspace still on, it was the project that was taken away.
   const isOut = endedBy === 'taken' && answer.project !== undefined && here.switched?.isOn === true && here.news?.project?.state !== 'in';
   const ready = here.ready.filter((one) => mayWorkThere(one, here.news?.project, here.access));
-  const other = message.agentId && isNewest && !isTakenBack && here.switched?.isOn && isWorthTrying(message, steps, made) ? whoCouldTry({ ...here, ready, agentId: message.agentId }) : null;
+  const isEmpty = here.news?.machine?.isEmpty === true;
+  const moreMade = isTakenBack || isEmpty ? 0 : (answer.moreMade ?? 0);
+  // What it changed in a project went with the copy.
+  const isGone = isTakenBack || isEmpty || (answer.project !== undefined && made.length === 0 && here.news?.project?.state !== 'in');
+  const other = message.agentId && isNewest && !isGone && here.switched?.isOn && isWorthTrying(message, steps, made) ? whoCouldTry({ ...here, ready, agentId: message.agentId }) : null;
   return (
     <>
       <ProjectNotes notes={notes} />
@@ -176,7 +181,7 @@ export function WorkspaceDone({ message }: { message: MessageRecord }) {
           <ul className="plain-list">
             {made.map((file) => (
               <li key={file.id}>
-                <Made file={file} here={here} isGone={isTakenBack && !file.isHere} />
+                <Made file={file} here={here} isGone={(isTakenBack || isEmpty) && !file.isHere} />
               </li>
             ))}
           </ul>
@@ -233,7 +238,7 @@ export function WorkspaceDone({ message }: { message: MessageRecord }) {
   );
 }
 
-/** `isGone`: it was only in the workspace, and that is as it was before. */
+/** `isGone`: it was only in the workspace, and that is as it was before, or empty. */
 function Made({ file, here, isGone }: { file: MadeFile; here: WorkspaceHereState; isGone: boolean }) {
   const [busy, setBusy] = useState<'open' | 'save' | null>(null);
   const name = plainLine(file.name);
@@ -312,6 +317,8 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
   const name = message.agentId ? agentName(message.agentId) : 'The agent';
   const machineId = here.news?.machine?.id;
   const off = !here.online || busy !== null;
+  // After going back it can be in there again.
+  const isMissing = isLost(words) && here.news?.project?.state !== 'in';
 
   const again = (label = 'Retry') =>
     onRetry && (
@@ -375,7 +382,7 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
     mac_full: again(),
     project: (
       <>
-        {onRetry && here.project && isLost(words) && (
+        {onRetry && here.project && isMissing && (
           <button
             type="button"
             className="btn-primary"
@@ -399,7 +406,7 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
             Ask without the project
           </button>
         )}
-        {!isLost(words) && again()}
+        {!isMissing && again()}
       </>
     ),
     all_full: (

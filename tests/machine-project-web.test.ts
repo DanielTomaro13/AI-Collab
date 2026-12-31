@@ -626,6 +626,15 @@ describe('at an answer', () => {
     expect(still).not.toHaveBeenCalled();
     expect(onToast).toHaveBeenCalledWith('Your Mac is not reachable.');
   });
+
+  it('one that is in there again since is only asked once more', async () => {
+    const project = stateOf({ here: here() });
+    const onRetry = await ended('lost', { project, news: { machine: null, wait: null, project: here() } });
+    expect(buttons()).toEqual(['Ask without the project', 'Retry']);
+    await tap('Retry');
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(project.change).not.toHaveBeenCalled();
+  });
 });
 
 describe('the changes of a workspace', () => {

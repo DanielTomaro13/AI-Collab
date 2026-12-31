@@ -240,7 +240,7 @@ export class FakeMachines {
     if (method === 'GET' && !part) return { machine: { ...machine, state: this.stateOf(machine) } };
     if (part === 'stop') sleep(machine);
     else if (part === 'back') return this.goBack(machine, body as GoBack);
-    else if (part === 'fresh') Object.assign(sleep(machine), { bytes: 0, size: null, ...(machine.moments ? { moments: { list: [], bytes: 0 } } : {}) });
+    else if (part === 'fresh') Object.assign(sleep(machine), { bytes: 0, size: null, isEmpty: true, ...(machine.moments ? { moments: { list: [], bytes: 0 } } : {}) });
     else if (part === 'wake') {
       if (this.machines.some((one) => one !== machine && one.state === 'working')) refuse(409, 'Another workspace is in use. One is awake at a time.', 'machine_in_use');
       this.machines.filter(({ state }) => state === 'awake').forEach(sleep);

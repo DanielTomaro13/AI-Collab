@@ -22,14 +22,14 @@ interface GoingBack {
 }
 
 /** One at a time, and never without a second tap. `after`: what is on screen about it is asked for once more. */
-function useGoBack(machine: Pick<MachineView, 'id' | 'state'>, after: () => Promise<void>, isOff = false): GoingBack {
+function useGoBack(machine: Pick<MachineView, 'id' | 'state' | 'bytes'>, after: () => Promise<void>, isOff = false): GoingBack {
   const { online, onGoBack, onToast } = useContext(WorkspaceHere);
   const [asks, setAsks] = useState<string | null>(null);
   const [goes, setGoes] = useState<string | null>(null);
   return {
     asks, goes, canTap: online && !isOff && goes === null,
     ask: (way) => {
-      const problem = whyNotNow(machine.state);
+      const problem = whyNotNow(machine);
       if (problem) return onToast(problem);
       setAsks(keyOf(way));
       // What it says there changes with every later answer.
@@ -149,7 +149,7 @@ function AtAnswer({ machine, message, way, label, className = 'pill-btn' }: { ma
 
 /** The newest first, each with the question before which it was so. */
 export function MomentList({ machine, moments, now, isOff, after }: {
-  machine: Pick<MachineView, 'id' | 'state'>;
+  machine: Pick<MachineView, 'id' | 'state' | 'bytes'>;
   moments: Moments;
   now: number;
   /** Something else goes on with this workspace. */

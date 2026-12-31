@@ -1,6 +1,6 @@
 import {
-  deletedToo, MOMENTS_GO_TOO,
-  type BackHere, type BackTo, type GoBack, type MachineState, type Moment, type Moments, type ProjectHere, type UndoBack, type WentBack,
+  deletedToo, MACHINE_LIMITS, MOMENTS_GO_TOO,
+  type BackHere, type BackTo, type GoBack, type MachineView, type Moment, type Moments, type ProjectHere, type UndoBack, type WentBack,
 } from '../../shared/machines.js';
 import { formatMoment } from '../../shared/wording.js';
 import { formatSize, plainLine } from './machines.js';
@@ -78,9 +78,10 @@ export const wayToUndo = ({ at, answers }: UndoBack, now = Date.now()): Way => (
 });
 
 /** What the Mac would refuse anyway, so that nobody reads all of the above in vain. Null: it can be tried. */
-export function whyNotNow(state: MachineState): string | null {
+export function whyNotNow({ state, bytes }: Pick<MachineView, 'state' | 'bytes'>): string | null {
   if (state === 'working') return 'An answer is being written. Stop it or wait for it.';
-  return state === 'off' ? 'Switch the workspace on first.' : null;
+  if (state === 'off') return 'Switch the workspace on first.';
+  return bytes > MACHINE_LIMITS.stateBytes ? `${NO_WAY_BACK.too_large} Start fresh gives you an empty one.` : null;
 }
 
 /** After it. */

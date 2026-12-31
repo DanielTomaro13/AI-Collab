@@ -292,6 +292,8 @@ export interface MachineView {
   usedAt: number;
   /** It was not used for a long time. */
   offersDelete: boolean;
+  /** There is nothing in it: it was not made yet, or it was started fresh. */
+  isEmpty?: true;
 }
 
 /** A question that waits, because one answer at a time uses a workspace. */

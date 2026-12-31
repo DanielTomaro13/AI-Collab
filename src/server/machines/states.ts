@@ -53,7 +53,7 @@ export const NOT_BACK = {
   other: 'Another workspace is in use. One is awake at a time.',
   off: 'Switch the workspace on first.',
   noRoom: 'Not enough room to keep how it is now, so nothing was changed. Make room on your Mac, or tap Start fresh.',
-  tooLarge: 'This workspace is too large to go back.',
+  tooLarge: 'This workspace is too large to go back. Start fresh gives you an empty one.',
   older: 'This was kept with an older version of the workspace and cannot come back. Nothing was changed.',
   failed: 'Going back did not work. Nothing was changed.',
   gone: 'Going back to here is not possible any more.',

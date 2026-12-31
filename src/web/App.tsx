@@ -1124,6 +1124,16 @@ export function App() {
     void refreshAccess();
   }, [canUseLiveSession, accessSheetOpen, aisSheet.open, editedSchedule, refreshAccess]);
 
+  // It says what to allow on the Mac first, and whoever comes back from there finds it as it is now.
+  useEffect(() => {
+    if (!canUseLiveSession || !accessSheetOpen) return;
+    const look = () => {
+      if (document.visibilityState === 'visible') void refreshAccess();
+    };
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
+  }, [canUseLiveSession, accessSheetOpen, refreshAccess]);
+
   // So are other AIs, while this page may stand open beside it.
   const showsAgents = modeSheetOpen || teamsSheet.open || aisSheet.open || editedSchedule !== null;
   useEffect(() => {

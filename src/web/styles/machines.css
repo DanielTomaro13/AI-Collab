@@ -371,6 +371,11 @@
   min-width: 0;
 }
 
+/* It would lie on the button that says yes. */
+.feed-container:has(.way-back) .live-updates-pill {
+  display: none;
+}
+
 .going-back {
   display: inline-flex;
   align-items: center;

@@ -536,6 +536,11 @@ test('a folder that is closed for changes says how to open it', async ({ page })
   await expect(suggests).toBeDisabled();
   await expect(suggests).toHaveAttribute('aria-checked', 'false');
   await expect(at).toContainText('Allow it on the Mac first:');
+  // Done on the Mac, and back to the phone.
+  all.folders = [SHOP];
+  await page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')));
+  await expect(suggests).toBeEnabled();
+  await expect(at).not.toContainText('Allow it on the Mac first:');
 });
 
 test('the project was taken out while an answer was written, and what a stopped one changed stays', async ({ page }) => {

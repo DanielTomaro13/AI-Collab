@@ -5,13 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteAllSheet, machineSheet } from '../src/server/machines/mac-page-workspace-views.js';
 import { NOT_BACK } from '../src/server/machines/states.js';
 import {
-  FILES_STAY, type BackHere, type BackTo, type MachineAnswer, type MachineDetail, type Moment, type Moments, type ProjectHere, type WentBack,
+  FILES_STAY, MACHINE_LIMITS, type BackHere, type BackTo, type MachineAnswer, type MachineDetail, type MachineState, type Moment, type Moments, type ProjectHere, type WentBack,
 } from '../src/shared/machines.js';
 import { formatMoment } from '../src/shared/wording.js';
 import { MomentList } from '../src/web/components/machines/GoBack.js';
 import { StoppedBefore, WorkspaceDone, WorkspaceEnded } from '../src/web/components/machines/WorkspaceAnswer.js';
 import { WorkspacePage } from '../src/web/components/machines/WorkspacePage.js';
 import { MessageCard } from '../src/web/components/MessageCard.js';
+import { ApiClientError } from '../src/web/lib/api.js';
 import { machinesApi } from '../src/web/lib/api-machines.js';
 import {
   atMoment, describeMoments, NO_WAY_BACK, sayBefore, sayDeleteToo, sayFreshToo, sayMomentsTake, sayWent, sayWentBack, sayWhen, TAKEN_BACK, wayBack, wayToUndo, whyNotNow,
@@ -84,7 +85,9 @@ describe('what is said before the second tap', () => {
   });
 
   it('what the Mac would refuse is said in the words of the Mac', () => {
-    expect([whyNotNow('working'), whyNotNow('off'), whyNotNow('asleep'), whyNotNow('awake')]).toEqual([NOT_BACK.answers, NOT_BACK.off, null, null]);
+    const why = (state: MachineState, bytes = 1) => whyNotNow({ state, bytes });
+    expect([why('working'), why('off'), why('asleep'), why('awake')]).toEqual([NOT_BACK.answers, NOT_BACK.off, null, null]);
+    expect([why('asleep', MACHINE_LIMITS.stateBytes), why('asleep', MACHINE_LIMITS.stateBytes + 1)]).toEqual([null, NOT_BACK.tooLarge]);
   });
 });
 
@@ -363,6 +366,40 @@ describe('an answer that was taken back', () => {
   });
 });
 
+describe('an answer whose workspace is empty now', () => {
+  const film = fakeMade({ id: 'f', name: 'film.mp4', isHere: false });
+  const empty = { machine: { ...machine(), isEmpty: true as const }, wait: null };
+
+  it('is asked for again, so that it offers no way back any more', async () => {
+    const load = vi.fn(async () => {});
+    await show(done(), stateOf({ load }));
+    expect(load).toHaveBeenCalledTimes(1);
+    await show(done(), stateOf({ load, news: empty }));
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers nothing that was only in it', async () => {
+    const answers = { m: answered({ made: [fakeMade(), film], moreMade: 3, back: undefined }) };
+    await show(done(), stateOf({ answers }));
+    expect(buttons().some((words) => /^Let .+ try it$/.test(words))).toBe(true);
+    await show(done(), stateOf({ answers, news: empty }));
+    expect(buttons().filter((words) => /try it/.test(words))).toEqual([]);
+    expect(place.querySelector('[aria-label="Save prices.pdf"]')).not.toBeNull();
+    expect(place.querySelector('[aria-label="Save film.mp4"]')).toBeNull();
+    expect(place.textContent).toContain('This file is not there any more.');
+    expect(place.textContent).not.toContain('3 more');
+  });
+
+  it('nor does one whose project was taken out, unless it made something else', async () => {
+    const offers = async (state: ProjectHere['state'], made: MachineAnswer['made']) => {
+      const answers = { m: answered({ made, project: { name: 'shop', files: 4, notes: [] } }) };
+      await show(done(), stateOf({ answers, news: { machine: machine(), wait: null, project: shop({ state }) }, access: null }));
+      return buttons().some((words) => /^Let .+ try it$/.test(words));
+    };
+    expect([await offers('in', []), await offers('out', []), await offers('out', [fakeMade()])]).toEqual([true, false, true]);
+  });
+});
+
 describe('an answer that failed for another reason', () => {
   const card = (state: WorkspaceHereState, isInIt: boolean, onRetry?: () => void) => {
     const failed = message({ status: 'error', errorCode: 'PROVIDER_ERROR', errorDetail: 'It ended in the middle.' });
@@ -485,5 +522,14 @@ describe('what the page keeps of it', () => {
     await act(async () => void (said = await state.goBack('w', { undo: true })));
     expect([typeof said, state.backs]).toEqual(['string', 2]);
     expect(went.mock.calls).toEqual([['w', { to: 'm' }], ['w', { undo: true }]]);
+  });
+
+  it('when the Mac did not answer, nobody says that it did not work', async () => {
+    await act(async () => root.render(createElement(Page)));
+    vi.spyOn(machinesApi, 'overview').mockResolvedValue(overview);
+    vi.spyOn(machinesApi, 'goBack').mockRejectedValueOnce(new ApiClientError({ code: 'NETWORK', message: 'Not reachable', retryable: true, status: 0 }));
+    let said: unknown;
+    await act(async () => void (said = await state.goBack('w', { to: 'm' })));
+    expect([said, state.backs]).toEqual(['Your Mac did not answer, so it is not known whether this worked. It shows here once your Mac can be reached.', 1]);
   });
 });
