@@ -136,6 +136,8 @@ function blocksOf(text: string): Block[] {
   /** A line further up announces what comes. Once something stands right below it, that goes on up to the next blank line. */
   let announced: 'to come' | 'going on' | undefined;
   const wordsOf = ({ start, end }: Block) => text.slice(start, end);
+  const announces = (last: (typeof blocks)[number] | undefined): boolean =>
+    last !== undefined && (COLON_AT_END.test(wordsOf(last)) || (last.isHeading && !hasEnd(wordsOf(last))));
   for (const { 0: line, index } of text.matchAll(/[^\n]*(?:\n|$)/g)) {
     const mark = FENCE.exec(line)?.[1];
     if (fence || mark || line.trim() === '' || NOT_OWN.test(line)) {
@@ -147,17 +149,18 @@ function blocksOf(text: string): Block[] {
     }
     const isItem = IS_ITEM.test(line);
     const end = index + line.length;
+    const last = blocks.at(-1);
     if (open && !isItem && startsSmall(line) && !hasEnd(wordsOf(open))) {
+      // The first of what comes, in small letters. More of it can stand below.
+      if (announces(last)) announced = 'going on';
       open.end = end;
       continue;
     }
-    const last = blocks.at(-1);
-    const announces = last !== undefined && (COLON_AT_END.test(wordsOf(last)) || (last.isHeading && !hasEnd(wordsOf(last))));
-    if (announces) announced = 'to come';
+    if (announces(last)) announced = 'to come';
     if (between === 'not own' || (between === 'blank' && announced === 'going on')) announced = undefined;
     let isLed = announced !== undefined;
-    if (isItem && last?.isItem) isLed = last.isLed || announces;
-    else if (isItem) isLed = above !== undefined && (between === 'nothing' || !hasEnd(wordsOf(above)));
+    if (isItem && last?.isItem) isLed = last.isLed || announces(last);
+    else if (isItem) isLed ||= above !== undefined && (between === 'nothing' || !hasEnd(wordsOf(above)));
     if (announced && (isItem || between === 'nothing')) announced = 'going on';
 
     const block = { start: index + LIST_SIGN.exec(line)![0].length, end, isLed, isItem, isHeading: HEADING.test(line) };
