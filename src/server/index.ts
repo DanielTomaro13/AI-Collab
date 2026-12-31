@@ -36,7 +36,9 @@ import { createMemory } from './memory/memory.js';
 import { MemoryStore } from './memory/store.js';
 import { createLogger, type Logger } from './logger.js';
 import { createMachines, type Machines, type MachinesDeps } from './machines/index.js';
+import { createProject } from './machines/project/index.js';
 import { PRETEND_SETUP, readSetup, writeSetup } from './machines/setup.js';
+import { triedOf } from './machines/tried.js';
 import { TraceStore } from './observability/trace.js';
 import { OrchestrationEngine } from './orchestrator/engine.js';
 import { ThreadEventBus } from './orchestrator/event-bus.js';
@@ -356,7 +358,10 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
 
     // A computer of its own for a conversation, where that was set up. What was left on by an earlier start goes off.
     if (config.pretendMachines && !readSetup(db, config)) writeSetup(db, config, PRETEND_SETUP, Date.now());
-    machines = createMachines({ ...overrides.machines, db, config, clock, logger, publish: ({ payload, ...event }) => void bus.publish({ ...event, payload: { ...payload } }) });
+    machines = createMachines({
+      project: { create: createProject, repo, changes, triedOf },
+      ...overrides.machines, db, config, clock, logger, publish: ({ payload, ...event }) => void bus.publish({ ...event, payload: { ...payload } }),
+    });
     machines.recover();
     const activeMachines = machines;
 
