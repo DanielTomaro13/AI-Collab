@@ -42,6 +42,7 @@
     "test:e2e": "playwright test",
     "projects": "tsx --disable-warning=ExperimentalWarning scripts/projects.ts",
     "connections": "tsx --disable-warning=ExperimentalWarning scripts/connections.ts",
+    "workspaces": "tsx --disable-warning=ExperimentalWarning scripts/workspaces.ts",
     "ais": "tsx --disable-warning=ExperimentalWarning scripts/ais.ts",
     "doctor": "tsx --disable-warning=ExperimentalWarning scripts/doctor.ts",
     "auth:pair": "tsx --disable-warning=ExperimentalWarning scripts/auth-cli.ts pair",

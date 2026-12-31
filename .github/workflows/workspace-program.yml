@@ -1,0 +1,41 @@
+name: Workspace program
+
+# Once a week: are there new security notices about microsandbox, which runs the workspaces, or a new version of it? What
+# is known already stands in .github/microsandbox.json. Red means that a person has to read something and then decide:
+# load another version (src/server/machines/prepare.ts), close the old one on every Mac (workspace-program.json), or only
+# add it to the list.
+on:
+  schedule:
+    - cron: "43 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  look:
+    name: Notices and versions of microsandbox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js 25.x
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "25.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The token of this run may only read, and what is asked is public. Without it GitHub answers only a few times an hour.
+      - name: Compare them with the list
+        run: npx tsx scripts/look-at-microsandbox.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

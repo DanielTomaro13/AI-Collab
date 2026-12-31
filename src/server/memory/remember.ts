@@ -66,17 +66,53 @@ function untagged(text: string, question: string) {
   return words && sentences.includes(bare(words)) && text.slice(0, last.start).trim() ? { span: last, words } : null;
 }
 
+/** The tag in its other spellings, and as an element, in a comment or as a key. */
+const ODD_TAG = /ai[-_\u2010-\u2015]collab[-_\u2010-\u2015]remember/i;
+/**
+ * The line above that opens the fence in which the block stands. One with nothing behind its signs can also end what
+ * stands further up, so it counts only where the fence is closed behind the block.
+ */
+const fenceAbove = (behind: string): string =>
+  `[ \\t]*(?:\`{3,}|~{3,})[ \\t]*[\\w-]${/(?:`{3,}|~{3,})\s*$/.test(behind) ? '*' : '+'}[ \\t]*\\n`;
+/** Nothing but the tag and signs, in one or two lines right in front of the object, and the fence that they stand in. */
+const oddOpening = (behind: string): RegExp =>
+  new RegExp(
+    `(?:^|\\n)(?:${fenceAbove(behind)}(?![ \\t]*[\`~]{3}))?[^\\p{L}\\p{N}\\n]*(?:${ODD_TAG.source}[^\\p{L}\\p{N}]*)?$`,
+    'iu',
+  );
+
+/** The block in another dress: the very last thing in an answer. */
+function oddlyTagged(text: string) {
+  if (!ODD_TAG.test(text)) return null;
+  const last = findLooseObjects(text).at(-1);
+  const [key, ...others] = Object.keys(last?.value ?? {});
+  const isKey = key !== undefined && others.length === 0 && ODD_TAG.test(key);
+  const inner = isKey ? z.record(z.string(), z.unknown()).safeParse(last!.value[key]).data : last?.value;
+  const words = last && wordsIn(inner ?? null);
+  const behind = text.slice(last?.end);
+  if (!words || /[\p{L}\p{N}]/u.test(behind.replace(ODD_TAG, ''))) return null;
+  const opening = oddOpening(behind).exec(text.slice(0, last.start));
+  if (!opening || text.slice(0, opening.index).trim() === '') return null;
+  return isKey || ODD_TAG.test(opening[0]) ? { span: { start: opening.index, end: text.length }, words } : null;
+}
+
+/** The line that some AIs draw above the block, and that would now end the answer. */
+const withoutLastRule = (text: string): string => text.replace(/\n[ \t]*\n[ \t]*(?:-{3,}|\*{3,}|_{3,})$/, '').trimEnd();
+
 /** Takes the block off an answer. Other JSON, and blocks with another tag, are part of the answer. */
 export function extractRemember(text: string, question: string): { cleanText: string; words: string | null } {
   const blocks = findTrailerBlocks(text).filter(({ tag }) => tag === REMEMBER_TAG);
   const last = blocks.at(-1);
   if (last) {
     // An answer that was stopped can end in the middle of the closing fence.
-    if (/^\s*[`~]{1,2}\s*$/.test(text.slice(last.end))) last.end = text.length;
+    const behind = text.slice(last.end);
+    if (/^\s*[`~]{1,2}\s*$/.test(behind)) last.end = text.length;
+    const fence = /^[\s`~]*$/.test(behind) && new RegExp(`(?:^|\\n)${fenceAbove(behind)}\\s*$`).exec(text.slice(0, last.start));
+    if (fence) Object.assign(last, { start: fence.index, end: text.length });
     const words = blocks.toReversed().map(({ value }) => wordsIn(value)).find(Boolean) ?? null;
-    return { cleanText: removeSpans(text, blocks), words };
+    return { cleanText: withoutLastRule(removeSpans(text, blocks)), words };
   }
-  const found = untagged(text, question);
-  if (found) return { cleanText: removeSpans(text, [found.span]), words: found.words };
+  const found = oddlyTagged(text) ?? untagged(text, question);
+  if (found) return { cleanText: withoutLastRule(removeSpans(text, [found.span])), words: found.words };
   return { cleanText: withoutCutOpening(text), words: null };
 }

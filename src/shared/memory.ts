@@ -166,14 +166,24 @@ export function addressedTo(
 ): ProviderId | null {
   const called = splitMentions(text, linked).agents;
   if (called.length > 0) return called.length === 1 && agents.includes(called[0]!) ? called[0]! : null;
-  const sentence = comparable(text);
-  const isNamed = (name: string) =>
-    name !== '' && sentence.startsWith(comparable(name)) && /^ ?[,:]/.test(sentence.slice(comparable(name).length));
   const namesOf = (id: ProviderId) => [
     agentName(id),
     isBuiltIn(id) ? id : (linked.find((mention) => mention.id === id)?.short ?? ''),
   ];
-  return agents.find((id) => namesOf(id).some(isNamed)) ?? null;
+  /** What stands behind the name that a sentence begins with. */
+  const behindName = (sentence: string, id: ProviderId): string | undefined =>
+    namesOf(id)
+      .map(comparable)
+      .filter((name) => name !== '' && sentence.startsWith(name) && !/^[\p{L}\p{N}]/u.test(sentence.slice(name.length)))
+      // "qwen-2" also begins with "Qwen".
+      .sort((a, b) => b.length - a.length)
+      .map((name) => sentence.slice(name.length))[0];
+
+  const sentence = comparable(text);
+  const agent = agents.find((id) => /^ ?[,:]/.test(behindName(sentence, id) ?? ''));
+  // "Claude, Grok, please keep it short." is for both, and there is no choice for that.
+  const rest = agent && behindName(sentence, agent)!.replace(/^[ ,:]+/, '');
+  return agent && !agents.some((id) => id !== agent && behindName(rest!, id) !== undefined) ? agent : null;
 }
 
 const WITHOUT_LINES: ReadonlySet<MessageKind> = new Set(['team_answer', 'prompt', 'interjection']);

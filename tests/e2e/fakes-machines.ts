@@ -21,6 +21,7 @@ const GB = 1024 * MB;
 /** Everything was closed that has to be, the mail ports too. */
 export const WALL: WallCheck = {
   at: Date.now() - 2 * DAY,
+  checkedFor: 'home',
   lines: [
     { to: 'internet', found: 'open' }, { to: 'this_mac', found: 'closed' }, { to: 'home_network', found: 'closed' }, { to: 'tailnet', found: 'closed' },
     { to: 'own_address', found: 'closed' }, { to: 'metadata', found: 'closed' }, { to: 'ipv6', found: 'closed' }, { to: 'mail', found: 'closed' },
@@ -155,7 +156,11 @@ export class FakeMachines {
     const request = route.request();
     const { pathname, searchParams } = new URL(request.url());
     const what = `${request.method()} ${pathname}`;
-    const isFile = request.headers()['content-type'] === 'application/octet-stream';
+    const type = request.headers()['content-type'];
+    const isFile = type === 'application/octet-stream';
+    if (!isFile && type !== 'application/json' && !['GET', 'DELETE'].includes(request.method())) {
+      return route.fulfill({ status: 415, json: { error: { code: 'CSRF_REJECTED', message: 'Cross-site or malformed mutating request rejected.', retryable: false } } });
+    }
     const body: unknown = isFile ? { name: decodeURIComponent(request.headers()['x-file-name'] ?? ''), bytes: request.postDataBuffer()?.length ?? 0 } : request.postDataJSON();
     if (request.method() !== 'GET') this.sent.push({ what, body });
     try {

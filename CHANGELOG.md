@@ -9,7 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **When you update:** run `npm run db:backup`, `git checkout -- package-lock.json`, `git pull`, `npm run deploy:mac`, and `npm run doctor`; see [Update](README.md#update). The packages changed, `npm run deploy:mac` gets them, and Node.js must be 22.16 or newer. The first start upgrades the database, after making a copy of it. If your version has no search yet, it prepares that too: with 2,000 conversations that took about 12 seconds in a test, and the database grew from 47 MB to 131 MB. If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`.
 
-**New on 31 December 2026: Your AIs, and what they remember**
+**New on 31 December 2026: workspaces**
+- **What it is:** a computer of their own for your agents, inside your Mac and closed off from it. There they run programs, try out what they made, and hand you finished files. You can give them files of any kind, also Word and Excel.
+- **Off until you set it up:** `npm run workspaces` on the Mac is the only way, and after that every conversation begins without one. Without a workspace nothing changes. On your Mac itself agents still never run a command.
+- **What it needs:** a Mac with an Apple chip, macOS 14, and 10 GB of free space. It costs nothing.
+- **New. Tried by us on Linux only.** No workspace was started on a real Mac yet, and the agents' programs were tried with stand-ins. See [workspaces](README.md#workspaces) and [what each wall holds](SECURITY.md#workspaces).
+- **The service** gets 30 seconds to stop instead of 20. `npm run deploy:mac` sets that.
+
+**New as well: Your AIs, and what they remember**
 - **What it is:** one place for everything about each AI, at the foot of your conversation list. And you can tell all of them, or one of them, something that holds in every conversation.
 - **What moved there from Settings:** the tab **Access** with the limits of each agent and your project folders, whether each one is signed in with **I've logged in, try again**, **Subscription use**, the switches of your linked AIs, and the way to your connections. **About you and your projects** is behind **Your AIs** as well. Settings has a line that leads there.
 - **The same as before:** every limit and every choice that you made. A phone can still raise what an agent may use, and folders are still added only on the Mac.
@@ -32,6 +39,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Good to know:** it was tried with a real Ollama and llama.cpp and small models on Linux, and with no company, because nobody had a key. See [other AIs](README.md#other-ais) and what [nobody has tried yet](docs/other-ais.md#what-nobody-has-tried-yet).
 
 ### Added
+
+Workspaces
+- **`npm run workspaces`** opens a page on the Mac: one button loads what is needed, starts a first one, and tries from the inside whether it is closed off. There you also choose who may use one and how big it is, and switch off or delete. `-- list`, `-- check`, `-- off`, and `-- delete` do the same in the Terminal.
+- **In a conversation** you switch it on with the button beside **Auto**. One AI, Auto, or a Relay uses it. Each conversation has its own.
+- **While they work** the answer shows who is there and on what. Below it stand the finished files under **Made for you**, with **Open** and **Save**, each step with its command and the end of what came out, and how much was sent to the internet.
+- **Files of any kind** go in, up to ten per message with 25 MB each, also with a message for later. One with a password or a key is refused, as everywhere.
+- **Let … try it** hands the same files to another agent. **Go on** continues after 60 minutes or a stop.
+- **Your AIs → Workspaces** lists all of them, with their files, **Start fresh**, **Switch off**, and **Delete**. The page of each agent says how long it worked there, and has **Take away**.
+- **Never together** with a project folder or a connection. What your AIs know about you stays out until you tap **Let it in**.
+- **Nothing starts** while something can be reached from inside that has to stay closed, such as your home network, or while nobody could try that. It is tried again when the network, a VPN, or macOS has changed.
+- **Limits:** one is awake at a time, 20 GB for each and 40 GB together, and with less than 5 GB of free space on the Mac it is stopped.
+- When you delete a conversation, its workspace goes too. After you go back to a backup all of them are off, and what is in them is in no backup.
+- `npm run doctor` has lines about them once they are set up, the saved text of a conversation has the files and the steps, and a notification says how many files are ready.
 
 Your AIs
 - **A list** says who is ready, who is at work and in which conversation, and how full each subscription is. Below are what they all know, your project folders, and how to add an AI. It has a page for each AI; a tap on a name above an answer opens it.
@@ -59,7 +79,7 @@ Other AIs
 Connections
 - **`npm run connections`** opens a page on the Mac: connect a service by signing in or with a key, connect a program from npm, bring over what Claude, Claude Code, Codex, and Cursor already use, and take over a skill or a plugin from a link. `-- list` shows what is connected, and `-- off <name>` or `-- off all` stops it.
 - **For each tool:** Off, Asks first, or Runs without asking. At first every tool asks. A tool that the service changes is off until you have looked at it.
-- **In a conversation** you switch a connection on with the button above the prompt. Every conversation begins without one.
+- **In a conversation** you switch a connection on with the button beside **Auto**. Every conversation begins without one.
 - **Your phone says yes** with Face ID, Touch ID, or the code of the device, to exactly what stands on the card: **Allow once**, **Always in this conversation**, or **No**. A line below the answer shows each step, with what was sent and what came back.
 - **A change is made once.** It is not repeated without asking you, also when the connection broke off in the middle and nobody knows whether it was done.
 - **Agents never see a key,** and they reach no service themselves. Sign-ins and keys stay in files on the Mac that only you can read, and are not in a backup.
@@ -96,7 +116,7 @@ File changes
 - **Undo** puts the files back for 90 days, as long as nobody changed them after that. On the Mac, `npm run projects -- applied` lists what is in your folders, `-- undo <number>` puts it back, and `-- give-up <number>` ends changes that got stuck, without writing anything.
 - ChatGPT cannot open files, so where changes are on the app sends it the files it needs as text.
 - When files wait below the end of the screen, the button "↓ 4 files to look at" leads to them.
-- Files with passwords or keys, hidden files, links, and folders that tools fill are never changed. Agents still cannot run commands.
+- Files with passwords or keys, hidden files, links, and folders that tools fill are never changed. Agents run no commands there.
 - An answer that uses web search or a project folder stops within seconds when you take that away under **Your AIs** or remove the folder on the Mac. A team goes on with what is left. A folder that cannot be reached for a moment ends nothing.
 - `npm run doctor` says which folders are open for changes. `npm run doctor -- --check-access` also asks each program for three small changes and counts how many the app could use.
 
@@ -282,6 +302,7 @@ Phone and Mac
 - A phone that was signed out shows the sign-in page, deletes its saved conversations, and gets no more notifications.
 - Signing out without a connection counts: the app tells the Mac the next time it is open and reaches it.
 - Safari: menus are as high as other controls, and the conversation list gives the focus back to its button.
+- Going back twice quickly closes two pages, not a third one as well.
 - Safari on the Mac itself stays signed in at the plain `http://127.0.0.1` address, as long as Tailscale sign-in names are not set.
 - Safari: **Retry** gets through again after the Mac was asleep.
 - Without the Mac and without saved conversations, the app says what is wrong and opens by itself once the Mac answers.

@@ -12,7 +12,7 @@ import {
 import { countThings } from '../../shared/memory.js';
 import type { QualityTier } from '../../shared/types.js';
 import { agentMark, chevron, type Html, type Sheet } from '../connections/mac-page-frame.js';
-import { act, back, field, linkRow, noteBox, tick, type Note, type Typed } from '../connections/mac-page-views.js';
+import { act, back, field, linkRow, notRunning, noteBox, select, tick, WORKSPACES_ABOUT, type AppNow, type Note, type Typed } from '../connections/mac-page-views.js';
 import { ADDRESS_BUTTONS, KNOWN_AIS, OTHER_ADDRESS, knownAi, type KnownAi } from './known-ais.js';
 import type { FoundHere, ModelList } from './lists.js';
 import type { LinkedPrice } from './types.js';
@@ -55,7 +55,8 @@ ${noteBox(note)}
 ${isEmpty ? firstTime() : html`<ul class="rows">${ais.map((one) => aiRow(base, one))}</ul>`}
 <div class="btns wide">${act(`${base}/ais/look`, 'Look for AIs on this Mac', isEmpty ? 'main' : '')}
   <a class="btn ${isEmpty ? '' : 'main'}" href="${base}/ais/new">Link an AI</a></div>
-<section class="part"><h2>More</h2><ul class="rows">${linkRow(`${base}/`, 'Connections', 'Services that your agents may use, such as Notion or Linear.')}</ul></section>
+<section class="part"><h2>More</h2><ul class="rows">${linkRow(`${base}/`, 'Connections', 'Services that your agents may use, such as Notion or Linear.')}
+  ${linkRow(`${base}/workspaces`, 'Workspaces', WORKSPACES_ABOUT)}</ul></section>
 <div class="btns">${act(`${base}/close`, 'Close this page', 'ghost')}<span class="small">It also closes by itself after 30 minutes without use.</span></div>`,
   };
 }
@@ -273,14 +274,6 @@ const pages = (n: number): string => `about ${n} ${n === 1 ? 'page' : 'pages'}`;
 const roomWords = ({ tokens, pages: n, needsMemory }: Room): string =>
   `${pages(n)[0]!.toUpperCase()}${pages(n).slice(1)}${tokens < TEAM_CONTEXT ? ', too little for a team' : needsMemory ? ', needs much memory' : ''}`;
 
-function select(name: string, label: string, options: readonly { value: string; words: string }[], chosen: string | undefined, o: { hint?: Html | string; empty?: string } = {}): Html {
-  return html`<div class="field"><label for="${name}">${label}</label>
-  <select id="${name}" name="${name}" ${o.hint ? html`aria-describedby="${name}-hint"` : ''} ${o.empty === undefined ? 'required' : ''}>
-  ${o.empty !== undefined ? html`<option value="">${o.empty}</option>` : options.some(({ value }) => value === chosen) ? '' : html`<option value="">Choose one</option>`}
-  ${options.map(({ value, words }) => html`<option value="${value}" ${value === chosen ? 'selected' : ''}>${words}</option>`)}</select>
-  ${o.hint ? html`<p class="small" id="${name}-hint">${o.hint}</p>` : ''}</div>`;
-}
-
 export function modelSheet(form: ModelForm): Sheet {
   const { known, name, isCompany, action, back: backLink, list, now, rooms, asksForPictures, elsewhere, isWithoutProtection, note } = form;
   if (list?.models.length === 0) return noModelSheet(form);
@@ -430,8 +423,7 @@ export const testSheet = (base: string, job: { id: string; title: string }, word
 export interface LinkedFacts extends Shown {
   /** Where AI-Collab itself opens. */
   appAt: string;
-  /** Whoever links an AI in the middle of the set-up has nothing to open yet. */
-  app: 'runs' | 'stands_still' | 'not_set_up';
+  app: AppNow;
   /** Minutes until it has read as much as it can take in at once. */
   minutes: number | null;
   /** With less it reads in three minutes at most. */
@@ -454,9 +446,7 @@ ${isOn ? '' : html`<div class="btns wide">${act(`${base}/ais/a/${id}/on`, 'Switc
 <div class="card"><h2>Ask it something</h2>
 <ol><li>Open AI-Collab, here or on your phone.</li><li>Write <strong>@${short}</strong> and your question behind it, for example:</li></ol>
 <pre class="words" tabindex="0">@${short} What is a good name for a cat?</pre>
-${isRunning ? '' : html`<p class="note look">${app === 'stands_still'
-    ? 'AI-Collab is not running. Close this page, and then type “npm start” in the same window of the Terminal.'
-    : 'AI-Collab is not set up yet. Close this page and go on with step 2 of the README. Or, to use it only on this Mac for now, type “npm run build” and then “npm start” in the same window of the Terminal.'}</p>`}
+${notRunning(app)}
 <div class="btns"><a class="btn ${isOn && isRunning ? 'main' : ''}" href="${appAt}" target="_blank" rel="noreferrer noopener">Open AI-Collab</a></div>
 <p class="small">The first time it asks for a code. ${isRunning ? '“npm run auth:pair” in the Terminal shows one.' : 'The Terminal shows it when AI-Collab starts, and “npm run auth:pair” shows a new one.'}</p></div>
 ${minutes && minutes >= 1 ? html`<div class="card"><h2>${name} takes its time</h2><p>For a short question that does not matter. When a conversation is long, it reads for about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} before it answers.</p>

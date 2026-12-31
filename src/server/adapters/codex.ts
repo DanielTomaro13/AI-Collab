@@ -856,6 +856,7 @@ export class CodexCliAdapter implements ProviderAdapter {
         provider: 'codex',
         sandboxDir,
         appDataDir: this.config.paths.dataDir,
+        machinesDir: this.config.paths.machinesDir,
         grokHomeDir: this.config.paths.grokHomeDir,
         codexHomeDir: this.config.paths.codexHomeDir,
         repoDir: process.cwd(),

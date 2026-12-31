@@ -209,6 +209,29 @@ describe('files for a workspace', () => {
     await t.waitFor(() => !fs.existsSync(madeDirOf(madeDir, thread)), 'the end of the files');
   });
 
+  it('stay out with a password or a key in them, as in every conversation', async () => {
+    const key = `sk-ant-${'a1B2'.repeat(8)}`;
+    const text = `the key is ${key}`;
+    const about = '"notes.txt" seems to contain a secret (Anthropic key)';
+    for (const [mode, refusal] of [['block', `The file ${about}, so it was not sent.`], ['redact', `The file ${about}, so it was not sent.`], ['warn', null], ['off', null]] as const) {
+      const t = await bootMachines({ env: { SECRET_GUARD_MODE: mode } });
+      const thread = await t.withMachine();
+      const answer = async (name: string, body: BodyInit) => {
+        const res = await give(t, thread, name, body);
+        return { status: res.status, ...((await res.json()) as { notice?: string; error?: { code: string; message: string } }) };
+      };
+      const notes = await answer('notes.txt', text);
+      expect(notes, mode).toMatchObject(refusal ? { status: 422, error: { code: 'SECRET_DETECTED', message: refusal } } : { status: 201 });
+      expect(notes.notice, mode).toBe(mode === 'warn' ? `The file ${about}. It was sent as it is.` : undefined);
+      // By its name, whatever is in it. What this is called there has no dot in front.
+      expect(await answer('.env', 'A=1'), mode).toMatchObject(mode === 'off' ? { status: 201 } : { status: 422, error: { message: '".env" is a file for passwords or keys, so it was not sent.' } });
+      expect(await answer('prices.csv', 'tea,3'), mode).toEqual({ status: 201, file: expect.objectContaining({ name: 'prices.csv' }) });
+      const folder = madeDirOf(t.server.config.paths.madeDir, thread);
+      expect(fs.readdirSync(folder), mode).toHaveLength({ block: 1, redact: 1, warn: 2, off: 3 }[mode]);
+      expect(fs.readdirSync(folder).some((name) => fs.readFileSync(path.join(folder, name), 'utf8') === text), mode).toBe(!refusal);
+    }
+  });
+
   it('can be taken back before that, and leave nothing behind when they are too large', async () => {
     const t = await bootMachines();
     const thread = await t.withMachine();

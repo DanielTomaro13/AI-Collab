@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AccessEntry, AccessLimitPatch, AccessOverview, AgentAccess } from '../../../shared/access.js';
 import type { ConnectionView } from '../../../shared/connections.js';
 import type { LinkedView } from '../../../shared/linked.js';
-import { isBuiltIn, type ProviderId } from '../../../shared/types.js';
+import { isBuiltIn, type ProviderHealth, type ProviderId } from '../../../shared/types.js';
 import { agentName } from '../../../shared/wording.js';
 import { BLOCK_REASONS } from '../../lib/access.js';
 import { toolWords } from '../../lib/ais.js';
@@ -11,6 +11,7 @@ import { isUsable, type ConnectionsState } from '../../lib/use-connections.js';
 import type { Toast } from '../../lib/use-library-entries.js';
 import { NEVER_COMMANDS } from '../AccessSheet.js';
 import { SwitchRow } from '../Choices.js';
+import { AiWorkspace } from '../machines/AiWorkspace.js';
 import { SecondTap } from '../SecondTap.js';
 import { AccessNotThere } from './ProjectFolders.js';
 
@@ -48,6 +49,7 @@ interface AiUseProps {
   access: AccessOverview | null;
   accessFailed: boolean;
   services: ConnectionsState | null;
+  health: ProviderHealth | undefined;
   onChangeLimit: (id: ProviderId, patch: AccessLimitPatch) => Promise<void>;
   onReloadAccess: () => void;
   onOpenConnections: () => void;
@@ -90,6 +92,7 @@ export function AiUse(props: AiUseProps) {
         ))
       )}
       {services && <AiConnections {...props} services={services} />}
+      <AiWorkspace agent={agent} health={props.health} onToast={props.onToast} />
       <p className="option-card-desc ai-use-foot">{NEVER_COMMANDS}</p>
       {bothOn && (
         <p className="notice-box">

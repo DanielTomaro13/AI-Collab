@@ -303,6 +303,26 @@ describe('a suggestion', () => {
     expect(answer(suggestion('Six of them.'), { act: 'no' })).toEqual({ state: 'no' });
   });
 
+  it('stays off when the owner switched it off, also after an undo', () => {
+    const three = ['One of them.', 'Two of them.', 'Three of them.'].map((text) => suggestion(text));
+    memory.setSuggests(false);
+    for (const one of three) expect(answer(one, { act: 'no' })).toEqual({ state: 'no' });
+    expect(answer(three[2]!, { act: 'back' })).toEqual({ state: 'waiting' });
+    expect(memory.view()).toMatchObject({ suggests: false, refused: 2 });
+    // Switched on again, it takes three new noes.
+    memory.setSuggests(true);
+    expect(answer(three[2]!, { act: 'no' })).toEqual({ state: 'no' });
+  });
+
+  it('does not take back a yes whose words were changed since', () => {
+    const one = suggestion('Use euros.');
+    const { line } = answer(one, { act: 'yes' });
+    now += MINUTE;
+    memory.save(one.id, { text: 'Use euros, and dollars for Ann.', agent: null, basedOn: line!.updatedAt });
+    expect(refused(() => answer(one, { act: 'back' }))).toMatchObject({ status: 409 });
+    expect(memory.view()).toMatchObject({ lines: [{ text: 'Use euros, and dollars for Ann.' }], waiting: [] });
+  });
+
   it('can be taken back for an hour, whatever the answer was', () => {
     const one = suggestion('Use euros.');
     answer(one, { act: 'yes' });

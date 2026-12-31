@@ -4,12 +4,16 @@ import path from 'node:path';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import { plainFileName } from '../../shared/file-name.js';
 import { MACHINE_LIMITS, type GivenFile } from '../../shared/machines.js';
+import { isTextFileName, MAX_TEXT_FILE_BYTES } from '../../shared/text-files.js';
+import { applySecretGuardToStoredText, type SecretGuardMode } from '../hooks/secret-guard.js';
+import { assertNotForSecrets, decodeText } from '../text-files.js';
 import { madeDirOf } from './keeper.js';
 import { MachineStore } from './store.js';
 
 /**
- * Files on their way into a workspace. They can be of any kind, and the app never opens one. On the Mac each lies under its
- * id, so what it is called is only ever shown, or used inside the machine.
+ * Files on their way into a workspace. They can be of any kind. What no conversation takes because of a password or a key does
+ * not get in here either, and else the app never opens one. On the Mac each lies under its id, so what it is called is only
+ * ever shown, or used inside the machine.
  */
 
 const NAME_CHARS = 120;
@@ -28,11 +32,18 @@ export function nameFor(given: string): string {
 
 export const givenPath = (madeDir: string, { id, threadId }: { id: string; threadId: string }): string => path.join(madeDirOf(madeDir, threadId), id);
 
+/** A file goes in whole or not at all, so where a key would only be taken out of a text, the file stays out. */
+function lookForKeys(name: string, bytes: Buffer, mode: SecretGuardMode): string | undefined {
+  const text = decodeText(bytes);
+  return text ? applySecretGuardToStoredText(text, mode === 'redact' ? 'block' : mode, `The file "${name}"`).notice : undefined;
+}
+
 /** Writes it down before its message is sent. When this fails, there is no file. */
 export async function keepGiven(
-  { store, madeDir, now }: { store: MachineStore; madeDir: string; now(): number },
+  { store, madeDir, secretGuardMode, now }: { store: MachineStore; madeDir: string; secretGuardMode: SecretGuardMode; now(): number },
   threadId: string, name: string, pieces: AsyncIterable<Uint8Array>,
-): Promise<GivenFile> {
+): Promise<{ file: GivenFile; notice?: string }> {
+  assertNotForSecrets(name, secretGuardMode);
   const id = MachineStore.newGivenId();
   const to = givenPath(madeDir, { id, threadId });
   await fsp.mkdir(path.dirname(to), { recursive: true, mode: 0o700 });
@@ -44,7 +55,9 @@ export async function keepGiven(
       await file.writeFile(piece);
     }
     await file.close();
-    return store.addGiven({ id, threadId, name: nameFor(name), bytes }, now());
+    const isLookedInto = secretGuardMode !== 'off' && isTextFileName(name) && bytes <= MAX_TEXT_FILE_BYTES;
+    const notice = isLookedInto ? lookForKeys(name, await fsp.readFile(to), secretGuardMode) : undefined;
+    return { file: store.addGiven({ id, threadId, name: nameFor(name), bytes }, now()), ...(notice ? { notice } : {}) };
   } catch (error) {
     await file.close().catch(() => {});
     await fsp.rm(to, { force: true });

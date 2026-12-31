@@ -7,6 +7,7 @@ import { serve, type ServerType } from '@hono/node-server';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { KNOWN_SERVICES } from '../../shared/known-services.js';
+import { MACHINES_COMMAND } from '../../shared/machines.js';
 import { PROVIDER_IDS } from '../../shared/types.js';
 import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
@@ -14,6 +15,7 @@ import { Repository } from '../db/repo.js';
 import { createLibrary, type Library } from '../library/index.js';
 import { aiRoutes, type AiPageOptions } from '../linked/mac-page-ais.js';
 import { createLogger } from '../logger.js';
+import { workspaceRoutes, type WorkspacePageOptions } from '../machines/mac-page-workspaces.js';
 import { openServiceWith } from './client.js';
 import { connectionRoutes } from './mac-page-connections.js';
 import { Desk, orStopped, PageError, STOPPED, wordsOf, type Giving } from './mac-page-desk.js';
@@ -44,7 +46,7 @@ export interface MacPage {
 export interface MacPageDeps {
   config: AppConfig;
   db: DbClient;
-  /** What it opens with: the connections, or the AIs that are linked. */
+  /** What it opens with: the connections, the AIs that are linked, or the workspaces. */
   start?: PageStart;
   /** Only tests set these. */
   port?: number;
@@ -54,15 +56,18 @@ export interface MacPageDeps {
   programs?: PageOptions['programs'];
   linksAt?: string;
   ais?: AiPageOptions;
+  workspaces?: WorkspacePageOptions;
 }
 
-type PageStart = '/' | '/ais';
-const COMMANDS: Record<PageStart, string> = { '/': 'npm run connections', '/ais': 'npm run ais' };
+type PageStart = '/' | '/ais' | '/workspaces';
+const COMMANDS: Record<PageStart, string> = { '/': 'npm run connections', '/ais': 'npm run ais', '/workspaces': MACHINES_COMMAND };
 
 const HOST = '127.0.0.1';
 const IDLE_MS = 30 * 60_000;
 /** Nobody who ends the page waits longer for work that does not listen. */
 const STOP_MS = 2_000;
+/** Loaded files are deleted meanwhile, and a workspace that was only tried is switched off. */
+const TIDY_MS = 30_000;
 const MAX_FORM_BYTES = 2 * 1024 * 1024;
 const HEADERS = {
   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -284,6 +289,7 @@ interface PageOptions {
   linksAt?: string;
   start: PageStart;
   ais?: AiPageOptions;
+  workspaces?: WorkspacePageOptions;
 }
 
 type Close = (c: Context, why: string) => Response | Promise<Response>;
@@ -295,7 +301,9 @@ function insideRoutes(desk: Desk, connections: ConnectionDesk, o: PageOptions, c
   programRoutes(app, desk, connections, o.home, o.programs);
   skillRoutes(app, desk, connections, o.library, { home: o.linksAt });
   questionRoutes(app, desk, connections, o.isAppRunning);
-  aiRoutes(app, desk, { ...(o.isAppRunning ? { isAppRunning: o.isAppRunning } : {}), ...o.ais });
+  const isAppRunning = o.isAppRunning ? { isAppRunning: o.isAppRunning } : {};
+  aiRoutes(app, desk, { ...isAppRunning, ...o.ais });
+  workspaceRoutes(app, desk, { ...isAppRunning, ...o.workspaces });
 
   app.get('/wait/:job', (c) => {
     const job = desk.jobs.get(c.req.param('job'));
@@ -354,7 +362,8 @@ function pageApp(desk: Desk, connections: ConnectionDesk, o: PageOptions): Hono 
   app.route(desk.base, insideRoutes(desk, connections, o, close));
   app.notFound((c) => c.text('There is nothing here.', 404));
   app.onError((error, c) => {
-    if (error instanceof PageError) return desk.go(c, c.req.path.startsWith(`${desk.base}/ais`) ? '/ais' : '/', { words: error.message });
+    const part = (['/ais', '/workspaces'] as const).find((at) => c.req.path.startsWith(desk.base + at)) ?? '/';
+    if (error instanceof PageError) return desk.go(c, part, { words: error.message });
     return c.html(sheet(saySheet('Something went wrong', wordsOf(error))), 500);
   });
   return app;
@@ -366,12 +375,12 @@ function listen(answer: (request: Request) => Response | Promise<Response>, port
     server.once('error', (error: NodeJS.ErrnoException) => {
       const isTaken = error.code === 'EADDRINUSE';
       const words = `Another program uses port ${port}, or this page is open in another Terminal window.`;
-      reject(isTaken ? new Error(`${words} Connections and other AIs are on one page, so use the one that is open, or close it and try again.`) : error);
+      reject(isTaken ? new Error(`${words} Connections, other AIs and workspaces are on one page, so use the one that is open, or close it and try again.`) : error);
     });
   });
 }
 
-/** The page on this Mac on which the owner connects services, chooses their tools, links other AIs and takes all of it away again. */
+/** The page on this Mac on which the owner connects services, chooses their tools, links other AIs, sets up workspaces and takes all of it away again. */
 export async function openMacPage({ config, db, start = '/', port = MAC_PAGE_PORT, idleMs = IDLE_MS, home = os.homedir(), ...o }: MacPageDeps): Promise<MacPage> {
   const [secret, once] = [random(), random()];
   // Its address is known only once it listens, and nobody asks for anything before that.
@@ -390,7 +399,7 @@ export async function openMacPage({ config, db, start = '/', port = MAC_PAGE_POR
   const close = (): Promise<void> =>
     (closing ??= (async () => {
       clearInterval(clock);
-      await Promise.race([desk.jobs.stopAll(), sleep(STOP_MS, undefined, { ref: false })]);
+      await Promise.race([desk.jobs.stopAll(), sleep(desk.jobs.hasToTidyUp ? TIDY_MS : STOP_MS, undefined, { ref: false })]);
       await stopPrograms();
       await new Promise((resolve) => {
         server.close(resolve);

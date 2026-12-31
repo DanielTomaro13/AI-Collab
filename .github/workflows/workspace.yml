@@ -1,0 +1,103 @@
+name: Workspace
+
+# Runs the real program behind the workspaces with the code of this app. On Linux it prepares it, makes a small computer,
+# checks the wall around it in a made-up home, works in it, switches it off, wakes it and deletes it. This needs real
+# virtualization. Without that it fails and does not skip anything. It reads this repository, and it uses no keys.
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths:
+      - ".github/workflows/workspace.yml"
+      - "src/server/machines/**"
+      - "src/server/sandbox/machine.sb"
+      - "src/server/security/private-address.ts"
+      - "src/shared/machines.ts"
+      - "tests/machines-harness.ts"
+      - "tests/made-up-home/**"
+      - "tests/real-workspace*.ts"
+      - "workspace-program.json"
+  # The packages and the image that the app loads could go away without a change here.
+  schedule:
+    - cron: "17 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: A real workspace on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Look for real virtualization, and open it to a normal user
+        run: |
+          if [ ! -c /dev/kvm ]; then
+            echo "::error::This computer has no /dev/kvm. Nothing about the workspaces was tested."
+            exit 1
+          fi
+          sudo chmod 0666 /dev/kvm
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js 25.x
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "25.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The program refuses a folder when others could put something else in the place of a folder above it.
+      - name: Close the folders above the one for the workspaces
+        run: |
+          folder="$RUNNER_TEMP"
+          while [ "$folder" != / ]; do
+            sudo chmod go-w "$folder"
+            folder="$(dirname "$folder")"
+          done
+
+      - name: Lay out a made-up home around this computer
+        run: sudo env "PATH=$PATH" bash tests/made-up-home/lay-out.sh "$RUNNER_TEMP/knocks.txt"
+
+      - name: Prepare, make, check, use, switch off, wake and delete a workspace in it
+        run: |
+          sudo ip netns exec mac sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" CI=true \
+            AI_COLLAB_REAL_WORKSPACE="$RUNNER_TEMP/vm" \
+            AI_COLLAB_REAL_WORKSPACE_KNOCKS="$RUNNER_TEMP/knocks.txt" \
+            npx vitest run --reporter=verbose tests/real-workspace.test.ts
+
+  # The Macs of GitHub cannot make machines. This shows that the second lock does not stand in the way of the program.
+  mac:
+    name: The program in the second lock of a Mac
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js 25.x
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "25.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Close the folders above the one for the workspaces
+        run: |
+          folder="$RUNNER_TEMP"
+          while [ "$folder" != / ]; do
+            sudo chmod go-w "$folder" || true
+            folder="$(dirname "$folder")"
+          done
+
+      - name: Try to make a workspace, in the lock and without it
+        run: AI_COLLAB_REAL_WORKSPACE="$RUNNER_TEMP/vm" npx vitest run --reporter=verbose tests/real-workspace-mac.test.ts

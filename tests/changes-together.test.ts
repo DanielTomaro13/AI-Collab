@@ -100,7 +100,7 @@ describe('while an answer is being written', () => {
     }
   }, 60_000);
 
-  it('a limit that is lowered in Settings stops one agent of a team and not the other', async () => {
+  it('a limit that is lowered under Your AIs stops one agent of a team and not the other', async () => {
     const t = await bootChanges();
     const thread = t.conversation();
     const plan = teamPlan();

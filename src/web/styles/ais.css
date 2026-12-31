@@ -88,6 +88,23 @@ dialog.ais-sheet[open] {
   text-align: left;
 }
 
+/* A row with a button beside it, which goes below where there is little room. */
+.ai-rows > li:has(> .pill-btn) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0 12px;
+}
+
+.ai-rows > li > .ai-row:not(:last-child) {
+  flex: 1 1 calc(220 * var(--px));
+}
+
+.ai-rows > li > .pill-btn {
+  margin: 6px 0;
+}
+
 .ai-row:hover .option-card-title {
   text-decoration: underline;
 }

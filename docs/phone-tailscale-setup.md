@@ -144,6 +144,7 @@ The lock screen never shows your question, the name of the conversation, of a fi
 - *Claude has answered*
 - *The team is done. A decision waits for you.*
 - *The answers are ready. 3 files are waiting for you.*
+- *Claude has answered. 1 file is ready for you.*
 - *Your team's plan is ready to check*
 - *The team has questions for you*
 - *Your message was not sent. Tap to see why.*

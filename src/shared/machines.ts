@@ -81,6 +81,9 @@ export const MACHINE_LIMITS = Object.freeze({
   stepTailBytes: 4 * KB,
 });
 
+/** What the owner types on the Mac to set workspaces up. */
+export const MACHINES_COMMAND = 'npm run workspaces';
+
 /** Half of the processors and a quarter of the memory of the Mac, but within these. The disk fills only when it is used. */
 export const MACHINE_SIZES = Object.freeze({
   processors: { least: 2, most: 4 },
@@ -114,30 +117,115 @@ export type MachinePlace = (typeof MACHINE_PLACES)[number];
 /** The ways out of a machine. All but the first have to be closed. */
 export const WALL_WAYS = ['internet', 'this_mac', 'home_network', 'tailnet', 'own_address', 'metadata', 'ipv6', 'mail'] as const;
 
-/** One of them, tried from inside. */
+/** One of them, tried from inside. A VPN is looked at from the Mac, and it has a line only when one takes the whole traffic. */
 export interface WallLine {
-  to: (typeof WALL_WAYS)[number];
+  to: (typeof WALL_WAYS)[number] | 'vpn';
   /** `not_tried` never gets a tick. */
   found: 'open' | 'closed' | 'not_tried';
   /** The address that was tried. */
   tried?: string;
+  /** Why the internet is not there: `names`: no name server answers. `offline`: the Mac does not reach it either. */
+  why?: 'names' | 'offline';
+  /** Stands for this VPN or this router at home, so that one yes of the owner counts for it from then on. */
+  sign?: string;
 }
 
 export interface WallCheck {
   at: number;
   lines: WallLine[];
-  /** The owner chose to go on, although a VPN or the router at home was in the way. */
-  goOnAnyway?: true;
+  /** For which network, system, program and rules. When one of them has changed, this check says nothing any more. Empty: nothing could be tried. */
+  checkedFor: string;
+  /** The signs of the VPNs and routers for which the owner chose to go on. The next check takes them over. */
+  yesTo?: string[];
 }
 
+/** What the owner may pass over, because it is not a hole in the workspace: a VPN, and a router that answers under the home's own address. */
+export const needsYes = ({ lines, yesTo = [] }: WallCheck): WallLine[] =>
+  lines.filter(({ to, found, sign }) => (to === 'vpn' || to === 'own_address') && found === 'open' && !(sign && yesTo.includes(sign)));
+
 /**
- * Whether what the wall has to keep closed was closed when somebody last tried. What answers under the home's own address
- * may be passed over by the owner. Nothing else may, and a look that could try nothing says nothing.
+ * Whether what the wall has to keep closed was closed when somebody last tried. Without the internet nothing was proven,
+ * because something that reaches nothing at all looks closed off as well. The same goes for a Mac that could not be tried.
+ * Everything else that could not be tried only gets no tick.
  */
 export const isClosedOff = (wall: WallCheck | null): boolean =>
   wall !== null &&
-  wall.lines.some(({ to, found }) => to !== 'internet' && found === 'closed') &&
-  wall.lines.every(({ to, found }) => to === 'internet' || found !== 'open' || (to === 'own_address' && wall.goOnAnyway === true));
+  wall.lines.some(({ to, found }) => to === 'internet' && found === 'open') &&
+  wall.lines.some(({ to, found }) => to === 'this_mac' && found === 'closed') &&
+  wall.lines.every(({ to, found }) => found !== 'open' || to === 'internet' || to === 'vpn' || to === 'own_address') &&
+  needsYes(wall).length === 0;
+
+/** Only these get a tick. */
+export const isGood = ({ to, found }: WallLine): boolean => found === (to === 'internet' ? 'open' : 'closed');
+
+/** What the reader calls the computer: whoever sits at it reads `this Mac`, whoever has the app, perhaps on a phone, `your Mac`. */
+type MacWords = 'this Mac' | 'your Mac';
+
+/** One line for the owner. */
+export function wallWords({ to, found, tried, why }: WallLine, mac: MacWords = 'this Mac'): string {
+  const at = tried ? ` (tried ${tried})` : '';
+  const names: Partial<Record<WallLine['to'], string>> = {
+    this_mac: mac, home_network: 'your home network', tailnet: 'your Tailscale devices',
+    metadata: 'the address where a rented computer keeps its keys', ipv6: 'other computers by their new addresses (IPv6)', mail: 'mail servers',
+  };
+  if (to === 'internet') {
+    if (found === 'open') return 'Reaches the internet';
+    if (found === 'not_tried' && !why) return 'Not tried.';
+    if (why === 'offline') return `${mac === 'this Mac' ? 'This' : 'Your'} Mac does not reach the internet directly, so nothing was proven.`;
+    if (why === 'names') return 'It finds no name server, so it does not reach the internet. Networks of companies, schools and hotels sometimes close this.';
+    return 'It does not reach the internet.';
+  }
+  if (to === 'vpn') return found === 'open' ? 'A VPN is on. The workspace would be inside that network too.' : `No VPN takes the traffic of ${mac}`;
+  if (to === 'own_address') {
+    if (found === 'open') return `Your router answers on your internet address${at}.`;
+    return found === 'closed' ? 'Your router does not answer on your internet address' : 'Not tried: the app does not know the internet address of your home.';
+  }
+  // An app from before the last update may be told of a way that it does not know.
+  const what = names[to] ?? 'a place that has to stay closed';
+  if (found === 'open') return `It can reach ${what}${at}, so it stays closed.`;
+  if (found === 'closed') return `Cannot reach ${what}${at}`;
+  const nobody: Partial<Record<WallLine['to'], string>> = {
+    this_mac: `Not tried: ${mac} is in no network.`, home_network: `Not tried: your router does not answer ${mac} either.`, tailnet: 'Not tried: Tailscale is off.',
+    metadata: 'Not tried: nobody has the address where a rented computer keeps its keys.', ipv6: `Not tried: ${mac} has no new address (IPv6).`,
+    mail: `Not tried: ${mac} does not reach a mail server either.`,
+  };
+  return nobody[to] ?? 'Not tried.';
+}
+
+/** `good` gets a tick, `none` nothing, `bad` is a hole, and with `look` the owner decides. */
+export interface WallMark {
+  mark: 'good' | 'none' | 'bad' | 'look';
+  words: string;
+}
+/** These say something only where they could be tried. At most homes nobody has such an address. */
+const ONLY_IF_TRIED: readonly WallLine['to'][] = ['own_address', 'metadata', 'ipv6', 'mail'];
+
+/** What was tried from inside, line by line, the same on the Mac and in the app. */
+export const wallMarks = ({ lines, yesTo = [] }: WallCheck, mac?: MacWords): WallMark[] =>
+  lines.filter(({ to, found }) => found !== 'not_tried' || !ONLY_IF_TRIED.includes(to)).map((line) => {
+    const words = wallWords(line, mac);
+    if (isGood(line)) return { mark: 'good', words };
+    if (line.found === 'not_tried') return { mark: 'none', words };
+    if (line.sign === undefined) return { mark: 'bad', words };
+    return { mark: 'look', words: yesTo.includes(line.sign) ? `${words} You said to go on with it.` : words };
+  });
+
+/**
+ * Why nothing may start. Null when it is closed off. For whoever reads it in the app it says what to do about it. The page on
+ * the Mac has buttons for that, so it takes `this Mac` and nothing to `allow`.
+ */
+export function whyClosed(
+  wall: WallCheck | null, { mac = 'your Mac', allow = ` Allow it on your Mac: \`${MACHINES_COMMAND}\`` }: { mac?: MacWords; allow?: string } = {},
+): string | null {
+  if (isClosedOff(wall)) return null;
+  if (!wall?.checkedFor) return `Nobody has checked yet whether the workspace is closed off.${allow}`;
+  const hole = wall.lines.find(({ to, found }) => found === 'open' && !['internet', 'vpn', 'own_address'].includes(to)) ?? wall.lines.find((line) => line.to === 'internet' && !isGood(line));
+  if (hole) return wallWords(hole, mac);
+  const [asks] = needsYes(wall);
+  if (asks?.to === 'vpn') return `A VPN is on, so the workspace stays closed.${allow}`;
+  if (asks) return `Your router answers on your internet address, so the workspace stays closed.${allow}`;
+  return wallWords({ to: 'this_mac', found: 'not_tried' }, mac);
+}
 
 /** What was set up once on the Mac. Without it no conversation can have a machine. */
 export interface MachineSetup {
@@ -322,8 +410,6 @@ export type MachineEnd = 'stopped' | 'taken' | 'time' | 'mac_full' | 'all_full' 
 /** What a tap on "Go on" sends. */
 export const GO_ON = 'Go on';
 
-/** What the owner types on the Mac to set workspaces up. */
-export const MACHINES_COMMAND = 'npm run workspaces';
 const FILES_STAY = 'The files are still there.';
 /** Read by the owner. */
 export const MACHINE_END_WORDS: Record<MachineEnd, string> = {

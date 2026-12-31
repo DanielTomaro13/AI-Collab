@@ -1,0 +1,97 @@
+{
+  "config": {
+    "image": {
+      "Oci": {
+        "reference": "node@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f",
+        "root_disk": {
+          "kind": "managed",
+          "size_mib": 20480
+        }
+      }
+    },
+    "manifest_digest": "sha256:6d0f2491e51b4048eed896495be5b492622e469ccfd8f232ca01304ad639c40c",
+    "resources": {
+      "cpus": 2,
+      "max_cpus": 2,
+      "max_memory_mib": 3072,
+      "memory_mib": 3072
+    },
+    "lifecycle": {
+      "ephemeral": false,
+      "idle_timeout_secs": 600,
+      "max_duration_secs": 10800
+    },
+    "deployment_profile": "multi_tenant",
+    "security_profile": "default",
+    "network": {
+      "dns": {
+        "nameservers": [],
+        "query_timeout_ms": 5000,
+        "rebind_protection": true
+      },
+      "enabled": true,
+      "http": {
+        "deny_response": true,
+        "deny_response_format": "json"
+      },
+      "interface": {},
+      "max_connections": 256,
+      "nat64_prefixes": [
+        "64:ff9b::/96"
+      ],
+      "policy": {
+        "default_egress": "deny",
+        "default_ingress": "allow",
+        "rules": [
+          {"action": "allow", "destination": {"group": "host"}, "direction": "egress", "ports": [{"end": 53, "start": 53}], "protocols": ["udp", "tcp"]},
+          {"action": "deny", "destination": {"cidr": "::/0"}, "direction": "egress", "ports": [], "protocols": []},
+          {"action": "deny", "destination": {"cidr": "10.0.0.0/8"}, "direction": "egress", "ports": [], "protocols": []},
+          {"action": "deny", "destination": {"cidr": "172.16.0.0/12"}, "direction": "egress", "ports": [], "protocols": []},
+          {"action": "deny", "destination": {"cidr": "192.168.0.0/16"}, "direction": "egress", "ports": [], "protocols": []},
+          {"action": "deny", "destination": {"cidr": "100.64.0.0/10"}, "direction": "egress", "ports": [], "protocols": []},
+          {"action": "deny", "destination": {"cidr": "169.254.0.0/16"}, "direction": "egress", "ports": [], "protocols": []},
+          {"action": "deny", "destination": {"cidr": "127.0.0.0/8"}, "direction": "egress", "ports": [], "protocols": []},
+          {"action": "deny", "destination": {"cidr": "198.18.0.0/15"}, "direction": "egress", "ports": [], "protocols": []},
+          {"action": "deny", "destination": {"cidr": "192.0.0.0/24"}, "direction": "egress", "ports": [], "protocols": []},
+          {"action": "deny", "destination": {"cidr": "224.0.0.0/4"}, "direction": "egress", "ports": [], "protocols": []},
+          {"action": "deny", "destination": {"cidr": "240.0.0.0/4"}, "direction": "egress", "ports": [], "protocols": []},
+          {"action": "deny", "destination": {"cidr": "0.0.0.0/8"}, "direction": "egress", "ports": [], "protocols": []},
+          {"action": "deny", "destination": "any", "direction": "egress", "ports": [{"end": 25, "start": 25}], "protocols": ["tcp"]},
+          {"action": "deny", "destination": "any", "direction": "egress", "ports": [{"end": 465, "start": 465}], "protocols": ["tcp"]},
+          {"action": "deny", "destination": "any", "direction": "egress", "ports": [{"end": 587, "start": 587}], "protocols": ["tcp"]},
+          {"action": "allow", "destination": {"group": "host"}, "direction": "egress", "ports": [{"end": 53, "start": 53}], "protocols": ["udp", "tcp"]},
+          {"action": "allow", "destination": {"group": "public"}, "direction": "egress", "ports": [], "protocols": []}
+        ]
+      },
+      "ports": [],
+      "secrets": {
+        "secrets": [],
+        "violation_action": "block-and-log"
+      },
+      "strict": true,
+      "tls": {
+        "block_quic_on_intercept": true,
+        "bypass": [],
+        "cache": {
+          "capacity": 1000,
+          "validity_hours": 24
+        },
+        "enabled": false,
+        "intercept_ca": {
+          "cert_path": null,
+          "key_path": null
+        },
+        "intercepted_ports": [
+          443
+        ],
+        "scoped_upstream_ca_cert": [],
+        "scoped_verify_upstream": [],
+        "upstream_ca_cert": [],
+        "verify_upstream": true
+      },
+      "trust_host_cas": false
+    },
+    "mounts": [],
+    "patches": []
+  }
+}

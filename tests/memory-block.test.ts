@@ -88,6 +88,14 @@ describe('whom a sentence is for', () => {
     expect(addressedTo(text, agents, linked)).toBe(agent);
   });
 
+  it('is also known by the short name when that only goes on behind the name', () => {
+    const second = 'own:qwen000002' as const;
+    setLinkedNames([{ id: second, name: 'Qwen', short: 'qwen-2' }]);
+    for (const name of ['Qwen', 'qwen-2']) {
+      expect(addressedTo(`${name}, keep it short.`, ['grok', second], [{ id: second, short: 'qwen-2' }]), name).toBe(second);
+    }
+  });
+
   it('is nobody who is not there', () => {
     expect(addressedTo('Grok, keep it short.', ['claude'])).toBeNull();
     expect(addressedTo('@grok keep it short.', ['claude'])).toBeNull();

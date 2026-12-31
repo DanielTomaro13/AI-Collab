@@ -9,7 +9,7 @@ npm run doctor -- --redact   # without names and addresses, for a GitHub issue
 
 The most common problems are in a [table in the README](../README.md#when-something-is-wrong). This guide has the causes and the rarer cases.
 
-**On this page:** [1. Old version on the phone](#1-the-phone-shows-an-old-version) · [2. Tailscale](#2-tailscale-certificates-and-funnel) · [3. Service cannot find or use an agent](#3-the-service-cannot-find-or-use-an-agents-program) · [4. Mac unreachable](#4-the-mac-cannot-be-reached) · [5. Signing in again](#5-an-agent-has-to-sign-in-again) · [6. Sandbox](#6-the-sandbox-does-not-start) · [7. PIN, lost phone](#7-pin-lost-phone-lost-key) · [8. Auto and teams](#8-auto-and-teams) · [9. Backups and the database](#9-backups-upgrades-and-the-database) · [10. A slow or failed run](#10-look-into-a-slow-or-failed-run) · [11. File changes](#11-suggested-file-changes) · [12. Files and PDFs](#12-files-and-pdfs-in-a-message) · [13. Messages for later](#13-messages-for-later-and-try-again) · [14. Teams of your own](#14-teams-of-your-own) · [15. The library and scheduled tasks](#15-the-library-and-scheduled-tasks) · [16. Connections](#16-connections) · [17. Other AIs](#17-other-ais) · [18. What your AIs remember](#18-what-your-ais-remember) · [19. All error codes](#19-all-error-codes)
+**On this page:** [1. Old version on the phone](#1-the-phone-shows-an-old-version) · [2. Tailscale](#2-tailscale-certificates-and-funnel) · [3. Service cannot find or use an agent](#3-the-service-cannot-find-or-use-an-agents-program) · [4. Mac unreachable](#4-the-mac-cannot-be-reached) · [5. Signing in again](#5-an-agent-has-to-sign-in-again) · [6. Sandbox](#6-the-sandbox-does-not-start) · [7. PIN, lost phone](#7-pin-lost-phone-lost-key) · [8. Auto and teams](#8-auto-and-teams) · [9. Backups and the database](#9-backups-upgrades-and-the-database) · [10. A slow or failed run](#10-look-into-a-slow-or-failed-run) · [11. File changes](#11-suggested-file-changes) · [12. Files and PDFs](#12-files-and-pdfs-in-a-message) · [13. Messages for later](#13-messages-for-later-and-try-again) · [14. Teams of your own](#14-teams-of-your-own) · [15. The library and scheduled tasks](#15-the-library-and-scheduled-tasks) · [16. Connections](#16-connections) · [17. Other AIs](#17-other-ais) · [18. What your AIs remember](#18-what-your-ais-remember) · [19. Workspaces](#19-workspaces) · [20. All error codes](#20-all-error-codes)
 
 ---
 
@@ -229,7 +229,7 @@ How to switch them on is in the [README](../README.md#let-agents-suggest-file-ch
 
 ### Nobody suggests changes
 
-Three switches have to be on. The sheet behind the button above the prompt (**What agents can use here**) shows for each agent what is missing.
+Three switches have to be on. The sheet behind the button beside **Auto** (**What agents can use here**) shows for each agent what is missing.
 
 | What the app says | What to do |
 | :--- | :--- |
@@ -314,7 +314,7 @@ npm run projects -- give-up <number>
 
 ## 12. Files and PDFs in a message
 
-- **"… cannot be added. You can add pictures, PDFs and text files, such as .txt, .md or .csv."** Save a Word or Excel file as a PDF or a CSV first.
+- **"… cannot be added. You can add pictures, PDFs and text files, such as .txt, .md or .csv."** Save a Word or Excel file as a PDF or a CSV first. In a conversation with a [workspace](#19-workspaces) files of any kind can be added.
 - **"… is too big."** A text file can have up to 500 KB, a PDF up to 30 MB. Add only the part that matters.
 - **"… is long, so the agents only get the beginning and the end."** Of a PDF the app names the pages. Tap the file in the conversation to see what the agents got. If something is missing, split the file or paste the part that matters.
 - **"… is a file for passwords or keys, so it was not sent."** The name says so, for example `.env.txt` or `credentials.json`. Copy the part that is safe into a file with another name.
@@ -451,7 +451,7 @@ A task that is paused does nothing until you tap **Go on**.
 
 ### The page does not open
 
-- **"Another program uses port 8786, or this page is open in another Terminal window."** Connections and other AIs are on one page, so use the one that is open: each part has a link to the other one. Or end it there with Ctrl+C and try again.
+- **"Another program uses port 8786, or this page is open in another Terminal window."** Connections, other AIs and workspaces are on one page, so use the one that is open: each part has links to the others. Or end it there with Ctrl+C and try again.
 - **No browser opens:** copy the address from the Terminal into the browser on this Mac. It does not work on another device.
 - **The page is closed, or an old address does not work:** each start has a new address, and the page ends after 30 minutes without use, or when you restore a backup. Run `npm run connections` again.
 
@@ -634,11 +634,87 @@ When an answer has something in it that you never wrote, run `npm run doctor`. U
 | "This was changed on another device." | The newest version is shown. Look at it, then change it again. |
 | "This was deleted on another device." | Write it again if you still want it. |
 | "This can no longer be undone. …" | An answer to a suggestion can be taken back for an hour. After that, delete the line, or write it yourself. |
+| "The words were changed since, so they stay. …" | An undo would throw away words that you wrote after the yes. Delete the line on the page **Remembered** if you do not want it. |
 | "You said no three times, so the app stops suggesting. …" | Switch it on again on the page **Remembered** if you want it. |
 
 ---
 
-## 19. All error codes
+## 19. Workspaces
+
+How to set them up and use them is in the [README](../README.md#workspaces). Look at how they stand on the Mac, in the AI-Collab folder:
+
+```bash
+npm run workspaces              # the page for them
+npm run workspaces -- list      # which there are, and what they take
+npm run workspaces -- check     # tries again whether they are closed off
+npm run doctor                  # a few lines about them, once they are set up
+```
+
+### They cannot be set up
+
+| What the page says | What to do |
+| :--- | :--- |
+| "This Mac has an Intel chip, and that cannot do it." | They need an Apple chip. There is no way around that. |
+| "It needs macOS 14 or newer. …" | Update macOS, then press **Check again**. |
+| "It needs 10 GB of free space. …" | Free some space, then press **Check again**. |
+| "… could not be loaded. Is this Mac online? …" | Press the button again. In a company the network may close where they come from: `registry.npmjs.org` for the program, and Docker Hub or `public.ecr.aws` for Linux. |
+| "The path … is too long by …" | macOS allows only a short path here. Set `AI_COLLAB_WORKSPACES_DIR` in `.env` to a short one, for example `~/.ai-vm`, and [restart the app](../README.md#update). |
+| "Other people on this computer can change …" | The line behind it, beginning with `chmod`, takes that right away. |
+| "The first workspace did not start on this Mac." | Restart the Mac and try again. If it stays like this, please [tell us](https://github.com/DanielTomaro13/AI-Collab/issues) what `npm run doctor -- --redact` says. |
+| On Linux: "You may not use the virtualization of this computer yet. …" or "Virtualization is switched off in this computer. …" | Do what the sentence says: a line for the Terminal, or a switch in the start-up menu of the computer. |
+| An agent cannot be ticked | Its program is missing or too old. The page names the version it needs. Claude Code needs 2.1.274 or newer: `claude update`. |
+
+### They stay closed
+
+Nothing starts while something can be reached from inside that should not be, or while nobody could try. The page on the Mac has a line for each place, and so has **Your AIs → Workspaces**.
+
+- **"A VPN is on. The workspace would be inside that network too."** Switch the VPN off and press **Check again**. Or press **Go on anyway**, if whatever is in that network may be reached from the workspace. That counts for this one VPN, and you can take it back on the same page.
+- **"Your router answers on your internet address."** Many routers show their settings page there. Switch that off in the router, or make sure that it has a good password, and then press **Go on anyway**.
+- **"It can reach your home network, so it stays closed."**, or the same with your Mac or your Tailscale devices. This should never happen, and there is no way to pass it over. Please [tell us](https://github.com/DanielTomaro13/AI-Collab/security).
+- **"Your Mac does not reach the internet directly, so nothing was proven."** The Mac is offline, or only a proxy leads out. Workspaces do not work behind a proxy.
+- **"It finds no name server, so it does not reach the internet."** Some networks of companies, schools and hotels close this. Try another network.
+- **"This workspace was made with older rules, so it stays closed."** It is from before an update. **Start fresh** makes a new one. What is in the old one cannot be opened any more. Everything under **Made for you** is on your Mac and stays, and the files that you added go into the new one again.
+- **It may not be used any more:** a hole was found in the program that runs the workspaces. The newest AI-Collab brings a better one: [update](../README.md#update).
+
+After you change the network, the first start takes some seconds longer, because the app tries all of this again.
+
+### An answer goes without the workspace
+
+The app says why, below your question.
+
+| What it says | What to do |
+| :--- | :--- |
+| "To use the workspace, ask one AI or a Relay." | A team, Ask Selected, and Work It Out do not use one. |
+| "… You have not let it use one." | On the Mac: `npm run workspaces`, then **Who may use one**. |
+| "… It has to be updated first." | Its program is too old. The page on the Mac says how to update it. |
+| "This conversation has used …, and that could leave from there." | A conversation that has used a project folder or a connection gets no workspace. Begin a new one; the app offers it. |
+| "Workspaces are switched off. …" | On the Mac: `npm run workspaces`, then **Switch on**. The phone can only switch them off. |
+| "Another workspace is in use. One is awake at a time." | Wait, or tap **Answer without it**. |
+
+### It ended before the answer did
+
+The files in it are still there, and **Go on** continues with them.
+
+- **"Stopped after 60 minutes."** One answer may not take longer. **Go on** gives it another hour.
+- **"Your Mac is nearly full."** It needs 5 GB of free space. Deleting files inside a workspace does not give your Mac the space back; **Start fresh** or deleting one does.
+- **"Your workspaces take up all of the 40 GB they may."** Delete one under **Your AIs → Workspaces**. Those that you have not used for a month say so.
+- **"The workspace does not answer."** Tap **Restart it**. If it happens again, **Start fresh** on its page.
+- **The Mac slept.** Then everything waits, the workspace too, and goes on when it wakes. If AI-Collab itself was started again meanwhile, the answer says that it was stopped: tap **Retry**.
+
+### A file is missing, or looks wrong
+
+- **Under "Made for you"** you find what an agent put into the folder `results`, up to 50 files with 25 MB each. A larger one stands there with "in the workspace" beside its size, and **Save** fetches it from there. Everything else is on the page of the workspace, under **Files**.
+- **After a stop** nothing is fetched. The next answer brings what is finished.
+- **"… is a file for passwords or keys, so it was not sent."** A workspace has the internet, so such a file does not go in either.
+- **A web page opens as plain text.** That is on purpose: a page out of a workspace never runs in the app. Save it and open it in your browser if you trust it.
+
+### It cannot be removed
+
+`npm run workspaces -- delete all` also works when the program is broken. After **Go back to a copy** all of them are off; the command that did it says so. When you moved the folder, or came from another Mac, the page says "Workspaces were set up before, but not on this Mac or not in this folder.", and you make them again there.
+
+---
+
+## 20. All error codes
 
 A failed answer says what went wrong in a sentence. The code is in its details, in the log, and in the answers of the [API](api-reference.md#4-error-envelope--error_codes-taxonomy).
 
@@ -655,6 +731,7 @@ A failed answer says what went wrong in a sentence. The code is in its details, 
 | `CLI_MODEL_UNAVAILABLE` | The model name in `.env` is not known, or the model of an AI that you linked is gone. | [A model name is not known](#a-model-name-is-not-known), or `npm run ais` |
 | `MODEL_NO_ANSWER` | The model stopped without an answer. | **Retry**, or reword the message. |
 | `ACCESS_LOWERED` | You took away web search or the folder while the agent was using it, or the project folder cannot be found. | **Retry**. It then uses only what is still there. If the folder was moved or its disk is not connected, put it back first. |
+| `MACHINE_ENDED` | The workspace ended before the answer did, or could not start. | [Section 19](#19-workspaces) |
 | `SANDBOX_ERROR` | The sandbox did not start, or a program did something it was not allowed to do. | [Section 6](#6-the-sandbox-does-not-start); then update the program. |
 | `API_KEY_MISSING`, `API_AUTH_INVALID` | The key of a paid API is missing or was refused. | Correct it in `.env` and restart. For an AI that you linked, enter a new key with `npm run ais`. |
 | `AI_AWAY` | An AI that you linked did not answer: its computer is off, or the company cannot be reached. | [Section 17](#17-other-ais) |

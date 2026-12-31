@@ -16,8 +16,8 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 ### Universal HTTP Guards
 - **Funnel Fail-Safe:** Any request with `Tailscale-Funnel-Request` is rejected with `403` (`TAILSCALE_FUNNEL_BLOCKED`).
 - **Host / Origin / CSRF Checks:** Validates `Host` against `ALLOWED_HOSTS` (plus `127.0.0.1:<PORT>` / `localhost:<PORT>`) and checks `Origin` / `Sec-Fetch-Site` on mutating requests (`FORBIDDEN_HOST`, `CSRF_REJECTED`).
-- **JSON only:** `POST`, `PUT`, and `PATCH` need the header `Content-Type: application/json`, also when the body is empty. So does a `DELETE` that has a body. Otherwise the answer is `415` (`CSRF_REJECTED`). `/api/shortcuts/*` is exempt.
-- **Body Size Cap:** `256 KB` default limit via Hono `bodyLimit`, and `8 MB` for `POST /api/threads/:id/runs`, `.../waiting`, and `.../workflows`, which carry pictures and files. A larger body gets `413` (`VALIDATION_ERROR`).
+- **JSON only:** `POST`, `PUT`, and `PATCH` need the header `Content-Type: application/json`, also when the body is empty. So does a `DELETE` that has a body. Otherwise the answer is `415` (`CSRF_REJECTED`). `/api/shortcuts/*` is exempt. The one route that takes a file as it is, `POST /api/threads/:id/machine/files`, needs `application/octet-stream` instead.
+- **Body Size Cap:** `256 KB` default limit via Hono `bodyLimit`, and `8 MB` for `POST /api/threads/:id/runs`, `.../waiting`, and `.../workflows`, which carry pictures and files. A file for a workspace can have `25 MB`. A larger body gets `413` (`VALIDATION_ERROR`).
 - **Caching & compression:** API answers carry `Cache-Control: no-store`. JSON from 2 KB on and the files of the app are sent with gzip to clients that accept it. Event streams are never compressed.
 
 ---
@@ -67,7 +67,7 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/profiles` | Lists local `user_default` and `project` profiles stored in `data/ai-collab.db`. | `200` `{ "profiles": ProfileRecord[] }` |
 | `POST` | `/api/profiles` | Creates a profile (`user_default` max 2k chars, `project` max 4k chars). | Body: `{ name, kind, contentMd }` → `201` `{ profile }` |
-| `PATCH` | `/api/profiles/:id` | Updates profile name and/or Markdown content. | Body: `{ name?, contentMd? }` → `200` `{ profile }` |
+| `PATCH` | `/api/profiles/:id` | Updates profile name and/or Markdown content. | Body: `{ name?, contentMd?, basedOn? }` → `200` `{ profile }`. `basedOn` is the `updatedAt` of the version that was changed; `409` when another device was faster |
 | `DELETE` | `/api/profiles/:id` | Deletes a profile (detaches from any threads via `ON DELETE SET NULL`). | `200` `{ ok: true }` |
 
 ### What Is Remembered
@@ -91,11 +91,11 @@ Short sentences of the owner that agents get in every conversation (`src/shared/
 | Method | Path | Description | Key Request / Response |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/threads` | Lists threads with unread/running/decision triage badges. Query: `?filter=active\|unread\|archived` and optional `?includeArchived=1`. `changedFiles` is the number of files that wait for the owner. | `200` `{ "threads": ThreadSummary[] }` |
-| `POST` | `/api/threads` | Creates a new thread with default agents, mode, quality, council/relay configs, and optional profile. | Body: `{ title?, defaultAgents?, defaultMode?, defaultQuality?, councilConfig?, relayConfig?, briefMd?, profileId?, useUserProfile?, workspaceId?, webAccess?, changeFiles?, planCheck?, team?, role?, keepSkill?, connections? }` → `201` `{ thread, library? }`, or `400` if the profile or project folder does not exist. `changeFiles: true` needs a `workspaceId` (`400`) whose folder is open for changes (`409 CHANGES_CLOSED`). `team` is a copy of a saved team with its `id`, or `null`. `connections` are ids of connections that this device was allowed to switch on in the next conversation, with `POST /api/connections/use`; otherwise `403` with `switch_on_again` |
-| `GET` | `/api/threads/:id` | Returns full thread hydration snapshot (`thread`, `runs`, `rounds`, `messages`, `workItems`, `attachments`, `teamQuestions`, `changeSets`, `waiting`, `planWaiting`, `library`, `workflows`, `task`, `latestSeq`), always complete. Each run includes `planJson`, `artifactMd`, and `configSnapshot.routing` (`RouteDecision`) when present. `stages` says which linked AIs are loading their model or reading the question right now (`{ [messageId]: "loading" \| "reading" }`), and `configSnapshot.linked` of a run where each of them answered, with which model, and what had no room (`missed`). See Section 2.1. | `200` `ThreadDetailResponse` |
+| `POST` | `/api/threads` | Creates a new thread with default agents, mode, quality, council/relay configs, and optional profile. | Body: `{ title?, defaultAgents?, defaultMode?, defaultQuality?, councilConfig?, relayConfig?, briefMd?, profileId?, useUserProfile?, workspaceId?, webAccess?, changeFiles?, planCheck?, team?, role?, keepSkill?, connections?, machine? }` → `201` `{ thread, library? }`, or `400` if the profile or project folder does not exist. `changeFiles: true` needs a `workspaceId` (`400`) whose folder is open for changes (`409 CHANGES_CLOSED`). `team` is a copy of a saved team with its `id`, or `null`. `connections` are ids of connections that this device was allowed to switch on in the next conversation, with `POST /api/connections/use`; otherwise `403` with `switch_on_again`. `machine: { knowsYou? }` switches the workspace on, not together with a folder or connections (`409` with `machine_not_together`) |
+| `GET` | `/api/threads/:id` | Returns full thread hydration snapshot (`thread`, `runs`, `rounds`, `messages`, `workItems`, `attachments`, `teamQuestions`, `changeSets`, `waiting`, `planWaiting`, `library`, `workflows`, `task`, `latestSeq`), always complete. In a conversation that has had a workspace there are also `machine` (`MachineNews`) and `givenFiles`. Each run includes `planJson`, `artifactMd`, and `configSnapshot.routing` (`RouteDecision`) when present. `stages` says which linked AIs are loading their model or reading the question right now (`{ [messageId]: "loading" \| "reading" }`), and `configSnapshot.linked` of a run where each of them answered, with which model, and what had no room (`missed`). See Section 2.1. | `200` `ThreadDetailResponse` |
 | `PATCH` | `/api/threads/:id` | Updates thread title, defaults, profile binding, `workspaceId`, `webAccess`, `changeFiles`, `planCheck`, `team`, `pinned`, `archived`, or what is chosen from the library (`role`, `keepSkill`, `dropSkill`). | Body: partial thread settings → `200` `{ thread, library? }`, or `400` if the profile or project folder does not exist |
 | `GET` | `/api/threads/:id/extras` | What the library added to a conversation, without its messages. Meant for after `workflow.updated` and `schedule.updated`. The thread snapshot has the same three fields; see Section 2.1. | `200` `{ library, workflows, task }`, or `404` |
-| `DELETE` | `/api/threads/:id` | Stops the thread's active run and background work (retry, added agent, title, compaction), then deletes the thread and cascades runs, rounds, messages, attachments with their files, suggested changes, and events. Waits at most 4 seconds for a provider that is slow to stop; its late output is discarded. Overlapping deletes share one result. | `200` `{ ok: true }`, or `404` if the thread does not exist |
+| `DELETE` | `/api/threads/:id` | Stops the thread's active run and background work (retry, added agent, title, compaction), then deletes the thread and cascades runs, rounds, messages, attachments with their files, suggested changes, its workspace, and events. Waits at most 4 seconds for a provider that is slow to stop; its late output is discarded. Overlapping deletes share one result. | `200` `{ ok: true }`, or `404` if the thread does not exist |
 | `POST` | `/api/threads/:id/read` | Advances `last_read_seq` for cross-device unread count & app badge sync. If both fields are omitted, marks through `latestSeq`. | Body: `{ lastReadSeq?: number, seq?: number }` → `200` `{ ok: true, thread }` |
 | `PUT` | `/api/threads/:id/brief` | Replaces the thread's pinned Room Brief (`brief_md`, max 6,000 chars) and emits `brief.updated`. | Body: `{ briefMd: string }` → `200` `{ thread }` |
 | `PATCH` | `/api/threads/:id/brief` | Alias of `PUT /api/threads/:id/brief`. | Body: `{ briefMd: string }` → `200` `{ thread }` |
@@ -179,6 +179,31 @@ The results of a proof: `taken` (it counts), `already` (somebody answered before
 
 A step is `waiting`, `allowed`, `running`, `done`, `failed`, `refused`, `stopped`, or `unknown`: a change went out, and no answer came back. The app never repeats such a change by itself. `holdsTask` marks one because of which a scheduled task leaves out the same change.
 
+### Workspaces
+
+The computer of their own that the agents of a conversation can have (`src/shared/machines.ts`). In the code it is a machine. It is set up, given to another agent, and made bigger only on the Mac, with `npm run workspaces`. These routes can switch one on in a conversation, look, stop, and take away. An `id` is that of the machine, one for each conversation.
+
+| Method | Path | Description | Key Request / Response |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/machines` | What is set up, every workspace with its conversation, state, and size, and which questions wait for one. `setup: null`: nothing is set up. | `200` `MachinesOverview` |
+| `PATCH` | `/api/machines` | Takes away, for all conversations and at once. | Body: `{ isOn?: false, withoutAgents?: agent[] }` → `200` `MachinesOverview`; `403` with `machine_needs_mac` for everything that would allow more |
+| `POST` | `/api/machines/check` | Tries again from the inside whether workspaces are closed off. Takes some seconds. | `200` `MachinesOverview` with the new `setup.wall`; `409` with `machine_in_use` while an answer uses one |
+| `POST` | `/api/machines/stop` | Stops everything in all of them. Questions that wait for one end too. | `200` `MachinesOverview` |
+| `GET` | `/api/machines/:id` | One workspace: its size, how much was sent from it, the last lines of what runs there, and its steps, the newest first. | `200` `{ machine: MachineDetail }`, or `404` |
+| `POST` | `/api/machines/:id/stop` | Stops the answer that is at work there and switches it off. What lies in it stays. | `200` `MachinesOverview` |
+| `POST` | `/api/machines/:id/fresh` | Deletes everything in it. The next question gets a new one. | `200` `MachinesOverview` |
+| `POST` | `/api/machines/:id/wake` | Wakes it for a look at its files. | `200` `MachinesOverview`; `409` with `machine_in_use` while another one is in use |
+| `DELETE` | `/api/machines/:id` | Deletes it and switches the workspace off in its conversation. | `200` `MachinesOverview` |
+| `GET` | `/api/machines/:id/files` | A folder, or a text in parts: `?path=` and `?from=`, the number that `next` gave. | `200` `{ kind: "folder", entries, next }` or `{ kind: "text", … }`; `409` with `machine_asleep` |
+| `GET` | `/api/machines/:id/file` | A file as it is, `?path=`. The browser never shows it by itself (`Content-Disposition: attachment`, `application/octet-stream`). | `200` with the bytes; `409` with `machine_asleep` |
+| `PUT` | `/api/threads/:id/machine` | Switches the workspace on in a conversation, or changes `knowsYou`: whether what is known about the owner goes along. | Body: `{ knowsYou? }` → `200` `{ thread }`; `403` with `machine_needs_mac` when none is set up, `409` with `machine_not_together` when a folder or a connection was used there |
+| `DELETE` | `/api/threads/:id/machine` | Switches it off there, also for an answer that is being written. What lies in it stays. | `200` `{ thread }` |
+| `POST` | `/api/threads/:id/machine/files` | A file for the next message, as raw bytes. Its name is in the header `X-File-Name`, encoded with `encodeURIComponent`. | `201` `{ file: GivenFile, notice? }`; `413` over 25 MB, `422 SECRET_DETECTED` for a file with a key or password |
+| `DELETE` | `/api/threads/:id/machine/files/:file` | Takes a file back that was not sent yet. | `200` `{ ok: true }` |
+| `POST` | `/api/runs/:id/without-machine` | **Answer without it:** the question of this run does not wait for the workspace any more. | `200` `{ ok }` |
+| `GET` | `/api/messages/:id/steps` | What an answer did there: its steps, the finished files (`made`), and how much was sent meanwhile. `endedBy` says why the workspace ended before the answer. | `200` `MachineAnswer`; `404` for an answer without a workspace |
+| `GET` | `/api/made/:id` | The copy of a finished file on the Mac, sent like a file above. | `200` with the bytes, or `404` |
+
 ### Messages for Later
 
 A conversation holds one message that waits. The Mac sends it when the answer that is being written has ended, or when the agents it waits for are back.
@@ -186,7 +211,7 @@ A conversation holds one message that waits. The Mac sends it when the answer th
 | Method | Path | Description | Key Request / Response |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/threads/:id/waiting` | The message that waits, or that could not be sent (`problem`). | `200` `{ waiting: WaitingMessage \| null }` (`src/shared/waiting.ts`) |
-| `POST` | `/api/threads/:id/waiting` | Leaves a message. The client chooses `id`; the same one again changes nothing. The body has the fields of a new run, with `content` for the text. | Body: `{ id, waitsFor: 'answer' \| 'agents', agents?, content, mode?, routing?, selectedAgents?, quality?, councilConfig?, relayConfig?, attachments?, skills? }` → `202` `{ waiting }`; `409` when another one waits or the conversation is archived |
+| `POST` | `/api/threads/:id/waiting` | Leaves a message. The client chooses `id`; the same one again changes nothing. The body has the fields of a new run, with `content` for the text. | Body: `{ id, waitsFor: 'answer' \| 'agents', agents?, content, mode?, routing?, selectedAgents?, quality?, councilConfig?, relayConfig?, attachments?, givenFiles?, skills? }` → `202` `{ waiting }`; `409` when another one waits or the conversation is archived |
 | `DELETE` | `/api/threads/:id/waiting/:waitingId` | Takes the message back. | `200` `{ message }` with everything that was left; `409` when it does not wait any more or is being sent |
 
 ### Suggested File Changes
@@ -259,6 +284,7 @@ Successful `202` body:
 - `configSnapshot.extras`: what the library added, `RunExtras` in `src/shared/run-extras.ts`; missing for a run without it. `texts` names the role and the skills of that run; their words stay on the Mac, so `text` is empty here. A part of a workflow or of a scheduled task also has `partOf` (`{ workflow, part, of, title, task? }`), `ceiling` (the most each agent may use), and `neverPaid`; a scheduled task also has `unattended`
 - Threads carry `webAccess`, `workspaceId` (a registered project folder), `changeFiles`, `planCheck` (`never` \| `deep` \| `always`), and `team`; all can be set on create and with `PATCH`
 - `connections`: the ids of the connections that are on in the thread, missing when there are none. In the list of threads, `waitingCalls` is the number of steps that wait for a yes. A run keeps what was on, with the names of then, in `configSnapshot.access.connections`
+- `machine`: `{ isOn, knowsYou }`, missing in a conversation that never had a workspace. A run that was asked with it has `configSnapshot.access.machine`, and `givenFiles` in its body are the ids of up to 10 files that came before with `POST /api/threads/:id/machine/files`. With them, `content` may be empty
 - Messages carry `activity` (searches, files read, steps in connections, refusals) and `citations` (sources). A question that the owner typed has `typed: true`; one that came from a button, a shortcut, a workflow or a scheduled task does not
 
 **Beside the records:**
@@ -396,7 +422,7 @@ data: {}
 
 | Event Type | Purpose |
 | :--- | :--- |
-| `run.started` | Run persisted and orchestration started. Payload includes `run`, `userMessage` / `promptMessage`, `routeDecision`, and `attachments` when pictures or files were sent. |
+| `run.started` | Run persisted and orchestration started. Payload includes `run`, `userMessage` / `promptMessage`, `routeDecision`, `attachments` when pictures or files were sent, and `givenFiles` when files for the workspace were. |
 | `run.routed` | Emitted **before** `run.started`. Payload: `{ routeDecision: RouteDecision, run }`. |
 | `team.plan` | Collaborate plan and `work_items` persisted. Payload: `{ plan: TeamPlan, workItems: WorkItemRecord[], lead: ProviderId, fallback: boolean }`. `fallback` is `true` when the plan trailer stayed unusable after normalisation and the server substituted `fallbackTeamPlan`. |
 | `team.plan.waiting` | The plan waits for the owner, because the conversation asks for it or because the plan has questions (never with `planCheck: 'never'`). Payload: `{ plan, workItems, deadlineMs, participants }`. Sent again with `deadlineMs: null` once the time limit is off. |
@@ -427,6 +453,8 @@ data: {}
 | `changes.updated` | Suggested file changes were added, looked at, applied, undone, or thrown away. Payload: `{ files }`, the number of files that wait. Load the sets with `GET /api/threads/:id/changes`. |
 | `memory.updated` | A sentence of this conversation was suggested, or the owner answered. The payload is empty; `GET /api/memory` has what waits. It does not make the conversation unread. |
 | `tools.updated` | A step in a connection began, ended, or waits for the owner. Payload: `{ messageId, waiting }`, with the number of steps that wait in this conversation. Load them with `GET /api/threads/:id/tool-calls`. |
+| `machine.updated` | The workspace of this conversation stands differently: awake, at work, asleep, or somebody waits for it. Payload: `MachineNews`, always whole. |
+| `machine_step.updated` | A step in the workspace began or ended. Payload: `{ step: MachineStep }`. |
 | `waiting.updated` | The message for later was left, sent, taken back, or could not be sent. The payload is empty; `GET /api/threads/:id/waiting` has the message. |
 | `workflow.updated` | A workflow began, got a step further, waits for the owner, or ended. Payload: `{ id, state }`. Load it with `GET /api/threads/:id/extras`. |
 | `schedule.updated` | Something changed for the scheduled task of this conversation. The payload is empty; `GET /api/threads/:id/extras` has the task, and `GET /api/schedules` all of them. |
@@ -455,7 +483,7 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 }
 ```
 
-`problem` stands in errors of the library, workflows, and scheduled tasks: a code from `LIBRARY_CODES` in `src/shared/library-words.ts`, such as `gone`, `title_taken`, `too_long`, `changed_elsewhere`, `still_working`, `nobody_ready`, or `not_allowed`. `message` is then the sentence for the owner. `code` stays one of the codes below, most often `VALIDATION_ERROR` or `NOT_FOUND`. In errors about connections it is `needs_mac` (only the page on the Mac can allow this), `too_many_tools`, `switch_on_again`, or `needs_yes`.
+`problem` stands in errors of the library, workflows, and scheduled tasks: a code from `LIBRARY_CODES` in `src/shared/library-words.ts`, such as `gone`, `title_taken`, `too_long`, `changed_elsewhere`, `still_working`, `nobody_ready`, or `not_allowed`. `message` is then the sentence for the owner. `code` stays one of the codes below, most often `VALIDATION_ERROR` or `NOT_FOUND`. In errors about connections it is `needs_mac` (only the page on the Mac can allow this), `too_many_tools`, `switch_on_again`, or `needs_yes`. In errors about workspaces it is `machine_needs_mac`, `machine_not_together` (a folder or a connection was used in this conversation, or is chosen), `machine_in_use`, or `machine_asleep`.
 
 `reason` stands only in `TAILSCALE_USER_DENIED`, when the address is right and the account is the problem: `account_not_allowed`, `no_account_allowed` (`TAILSCALE_ALLOWED_LOGINS` is empty), or `account_changed` (the device was paired with another account). No answer names an account that is allowed.
 
@@ -473,6 +501,7 @@ All API errors return a consistent JSON envelope (`src/shared/errors.ts`):
 | `CLI_MODEL_UNAVAILABLE` | Adapter / `502` | No | The CLI or the paid API does not know the configured model, or the account does not include it. The Grok and Codex CLIs first try once more with their default model. Correct `<PROVIDER>_MODEL_FAST` / `_DEEP`, or `<PROVIDER>_API_MODEL_FAST` / `_DEEP` for the paid API. |
 | `MODEL_NO_ANSWER` | Adapter / `502` | Yes | The provider worked, but the model wrote no answer, or a Grok CLI answer was cut off, because it reached its output limit or declined. Retry or reword; on the API transport, raise `MAX_OUTPUT_TOKENS` if it ran out of room. |
 | `ACCESS_LOWERED` | Run | Yes | The owner took away web search or the project folder while the agent was using it, or the folder could not be found for about ten seconds, so its answer was stopped. Retry asks again with what is still there. |
+| `MACHINE_ENDED` | Run | Yes | The workspace of the conversation could not start, or ended before the answer did. The message says why, and `endedBy` in `GET /api/messages/:id/steps` has the reason as a word. It never moves to a paid API. |
 | `SANDBOX_ERROR` | Adapter / `500` | No | Seatbelt `strict` mode failed (`sandbox-exec` unavailable/nested) or invalid sandbox directory. |
 | `API_KEY_MISSING` | Adapter / `400` | No | API transport requested without the corresponding `*_API_KEY` in `.env`. |
 | `API_AUTH_INVALID` | Adapter / `401` | No | Provider rejected API key (`401`/`403`); opens `open_auth` circuit. |

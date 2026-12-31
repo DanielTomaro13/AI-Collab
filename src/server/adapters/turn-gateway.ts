@@ -31,6 +31,9 @@ export const takesTools = (provider: ProviderId, versionLine: string | undefined
 export const takesMachine = (provider: ProviderId, versionLine: string | undefined): boolean =>
   isBuiltIn(provider) && isSince(versionLine, MACHINE_SINCE[provider]) === true;
 
+/** For the owner, whose program is older: "2.1.274". */
+export const machineSince = (provider: BuiltInId): string => MACHINE_SINCE[provider].join('.');
+
 /** The gateway is on this Mac, so a company proxy must not be asked for it. `env` is what the program gets anyway. */
 export function reachesThisMac(env: Readonly<Record<string, string>>): Record<string, string> {
   const withThisMac = (own: string | undefined): string => [own, '127.0.0.1,localhost'].filter(Boolean).join(',');

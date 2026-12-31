@@ -12,10 +12,12 @@ import {
 import { blockOf } from '../lib/connections.js';
 import { useSheet } from '../lib/hooks.js';
 import { sayFilesAsText } from '../lib/linked.js';
+import { workspaceBlock } from '../lib/machines.js';
 import type { ConnectionsState } from '../lib/use-connections.js';
 import { AgentMark } from './AgentMark.js';
 import { AiDoor } from './ais/AiDoor.js';
 import { SwitchRow } from './Choices.js';
+import { NotTogether, WorkspaceRow, type WorkspaceChoice } from './machines/WorkspaceRow.js';
 import { BlockedIcon, CheckIcon, CloseIcon, EditIcon, FolderIcon, GlobeIcon } from './Icons.js';
 
 export const ADD_FOLDER_COMMAND = 'npm run projects -- add <folder>';
@@ -40,6 +42,8 @@ interface AccessSheetProps {
   connections?: ReactNode;
   /** What of them is on here. */
   services?: ConnectionsState | null;
+  /** The computer of their own. Absent: nothing about it is shown. */
+  workspace?: WorkspaceChoice;
   onChange: (patch: Partial<ConversationChoices>) => void;
   /** Opens "Your AIs", where the owner says what each may use at most. */
   onOpenAis: () => void;
@@ -60,6 +64,7 @@ export function AccessSheet({
   answering,
   connections,
   services,
+  workspace,
   onChange,
   onOpenAis,
   onRetry,
@@ -72,7 +77,10 @@ export function AccessSheet({
   if (chosenProject && !projects.some((p) => p.id === chosenProject.id)) projects.push(chosenProject);
   const states = overview ? describeAgentAccess(overview, agents, choices) : [];
   const servicesOn = services?.on ?? [];
-  const nothingOn = !choices.webAccess && !chosenProject && servicesOn.length === 0;
+  const isInIt = workspace?.isOn === true;
+  /** A workspace never goes together with what can be read of the owner. */
+  const isApart = workspace !== undefined && (isInIt || workspace.wasUsed);
+  const nothingOn = !choices.webAccess && !chosenProject && servicesOn.length === 0 && !isInIt;
   /** Everything that text could travel between. */
   const sources = [...(choices.webAccess ? ['web search'] : []), ...(chosenProject ? ['files'] : []), ...servicesOn.map(({ name }) => name)];
   const chatGpt = overview?.agents.find((a) => a.provider === 'codex');
@@ -116,46 +124,51 @@ export function AccessSheet({
           onChange={(webAccess) => onChange({ webAccess })}
         />
 
-        <fieldset className="choice-list">
-          <legend className="field-label">Project folder</legend>
-          <span className="option-card-desc">
-            Agents can read and search the files in the folder you choose.
-          </span>
-          <label className="choice-row">
-            <input
-              type="radio"
-              name="project-folder"
-              checked={!chosenProject}
-              onChange={() => chooseFolder(null)}
-            />
-            <span className="option-card-title">None</span>
-          </label>
-          {projects.map((project) => (
-            <label key={project.id} className="choice-row">
+        {workspace && <WorkspaceRow choice={workspace} />}
+        {isApart && <NotTogether choice={workspace} hasConnections={(services?.overview?.connections.length ?? 0) > 0} />}
+
+        {!isApart && (
+          <fieldset className="choice-list">
+            <legend className="field-label">Project folder</legend>
+            <span className="option-card-desc">
+              Agents can read and search the files in the folder you choose.
+            </span>
+            <label className="choice-row">
               <input
                 type="radio"
                 name="project-folder"
-                checked={project.id === choices.workspaceId}
-                disabled={!project.available}
-                onChange={() => chooseFolder(project.id)}
+                checked={!chosenProject}
+                onChange={() => chooseFolder(null)}
               />
-              <FolderIcon size={18} />
-              <span className="choice-row-text">
-                <span className="option-card-title">{project.name}</span>
-                {!project.available && (
-                  <span className="option-card-desc">Not found on the Mac any more.</span>
-                )}
-              </span>
+              <span className="option-card-title">None</span>
             </label>
-          ))}
-          {overview && projects.length === 0 && (
-            <p className="option-card-desc">
-              No folders yet. Add one on the Mac: <code>{ADD_FOLDER_COMMAND}</code>
-            </p>
-          )}
-        </fieldset>
+            {projects.map((project) => (
+              <label key={project.id} className="choice-row">
+                <input
+                  type="radio"
+                  name="project-folder"
+                  checked={project.id === choices.workspaceId}
+                  disabled={!project.available}
+                  onChange={() => chooseFolder(project.id)}
+                />
+                <FolderIcon size={18} />
+                <span className="choice-row-text">
+                  <span className="option-card-title">{project.name}</span>
+                  {!project.available && (
+                    <span className="option-card-desc">Not found on the Mac any more.</span>
+                  )}
+                </span>
+              </label>
+            ))}
+            {overview && projects.length === 0 && (
+              <p className="option-card-desc">
+                No folders yet. Add one on the Mac: <code>{ADD_FOLDER_COMMAND}</code>
+              </p>
+            )}
+          </fieldset>
+        )}
 
-        {chosenProject?.available && (
+        {!isApart && chosenProject?.available && (
           <div className="change-files-choice">
             <SwitchRow
               title="Suggest file changes"
@@ -190,7 +203,7 @@ export function AccessSheet({
           </div>
         )}
 
-        {connections}
+        {!isApart && connections}
 
         {servicesOn.length > 0 && sources.length > 1 ? (
           <p className="notice-box">With {joinNames(sources)} on, text from one could end up in the other.</p>
@@ -233,6 +246,9 @@ export function AccessSheet({
                       servicesOn.map((one) => (
                         <AccessState key={one.id} label={one.name} block={blockOf(state.agentId, one, services.overview!)} />
                       ))}
+                    {isInIt && workspace.overview && (
+                      <AccessState label="Workspace" block={workspaceBlock(state.agentId, workspace.overview, providers)} />
+                    )}
                   </span>
                 </li>
               ))}
@@ -245,6 +261,7 @@ export function AccessSheet({
 
         <p className="option-card-desc">
           {NEVER_COMMANDS}
+          {isInIt && ' In the workspace they run what they want, closed off from your Mac.'}
           {answering && ' The answer being written now keeps what it started with. Lower limits under Your AIs count at once.'}
           {answering && services?.overview && services.overview.connections.length > 0 && ' So does switching a connection off.'}
         </p>

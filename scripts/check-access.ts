@@ -107,6 +107,7 @@ export async function sandboxProfileProblem(
     provider: 'claude',
     sandboxDir: config.sandboxDir,
     appDataDir: config.dataDir,
+    machinesDir: config.paths.machinesDir,
     grokHomeDir: config.paths.grokHomeDir,
     codexHomeDir: config.paths.codexHomeDir,
     repoDir: process.cwd(),

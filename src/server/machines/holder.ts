@@ -6,7 +6,7 @@ import type { Clock } from '../clock.js';
 import type { Logger } from '../logger.js';
 import { MachineEnded, WithoutMachine } from './ended.js';
 import { MachineLine, type LineOptions } from './line.js';
-import type { MachineFolders, Place } from './places/types.js';
+import { PlaceTrouble, type MachineFolders, type Place } from './places/types.js';
 import type { SetupRecord } from './setup.js';
 import type { MachineStore } from './store.js';
 
@@ -313,10 +313,11 @@ export class Holder {
       if (!setup || !record) throw new MachineEnded('stopped');
       const free = await this.deps.freeBytes();
       if (free < MACHINE_LIMITS.leastFreeBytes) throw new MachineEnded('mac_full', macFullWords(free));
-      // What was open from inside when somebody last looked would be open now. A pretend one has no wall at all.
-      if (place.kind !== 'pretend' && !isClosedOff(setup.wall)) throw new MachineEnded('closed');
       const words = await this.deps.mayWake?.();
       if (words) throw new MachineEnded('closed', words);
+      // What was open from inside when somebody last looked would be open now. That may have been a moment ago. A pretend
+      // one has no wall at all.
+      if (place.kind !== 'pretend' && !isClosedOff(readSetup()?.wall ?? null)) throw new MachineEnded('closed');
       check();
       const { ref, found } = await this.findOrMake(record.id, setup, free);
       check();
@@ -335,7 +336,9 @@ export class Holder {
       // Why nobody wants it any more says more than what came of that.
       check();
       if (error instanceof MachineEnded) throw error;
-      logger.warn('workspace_not_awake', { machine: id, error: String(error) });
+      logger.warn('workspace_not_awake', { machine: id, error: String(error), cause: error instanceof PlaceTrouble ? String(error.cause) : undefined });
+      // The place knows what stands in the way, and says it to the owner.
+      if (error instanceof PlaceTrouble) throw new MachineEnded('closed', error.message);
       throw new MachineEnded('away');
     } finally {
       this.opening = null;

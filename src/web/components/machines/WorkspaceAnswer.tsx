@@ -1,0 +1,363 @@
+import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { GO_ON, isClosedOff, MACHINE_END_WORDS, type MachineAnswer, type MachineEnd, type MachinesOverview, type MadeFile } from '../../../shared/machines.js';
+import type { MessageRecord } from '../../../shared/types.js';
+import { agentName } from '../../../shared/wording.js';
+import { machinesApi } from '../../lib/api-machines.js';
+import {
+  describeSteps, describeWait, endOf, fileNameOf, formatMinutes, formatSize, isWorthTrying, plainLine, stepEnd, stepTitle, tryItText, waysToOpen,
+  whoCouldTry, whyStaysClosed,
+} from '../../lib/machines.js';
+import { openMade } from '../../lib/open-made.js';
+import { saveFile, saveFromAddress } from '../../lib/save-file.js';
+import { WorkspaceHere, type WorkspaceHereState } from '../../lib/use-workspaces.js';
+import { formatCount } from '../../lib/work.js';
+import { AgentMark } from '../AgentMark.js';
+import { ChevronIcon, FileIcon, RetryIcon, WorkspaceIcon } from '../Icons.js';
+import { WithCode } from '../WithCode.js';
+import { StepList, useClock } from './Steps.js';
+import { useAct } from './use-act.js';
+
+/** What this answer did in the workspace. Undefined until the Mac has said it, and null when it had none. */
+function useAnswer({ id, status }: MessageRecord): MachineAnswer | null | undefined {
+  const { answers, load, online } = useContext(WorkspaceHere);
+  // Its finished files are there when the answer ends.
+  useEffect(() => {
+    if (online) void load(id);
+  }, [id, status, load, online]);
+  return answers[id];
+}
+
+const isOf = (message: MessageRecord, one: { runId?: string; messageId?: string; agent: string } | null | undefined): boolean =>
+  one?.messageId === message.id || (one?.runId === message.runId && one?.agent === message.agentId);
+
+/** A step this long is worth its own words. */
+const LONG_MS = 60_000;
+
+/**
+ * While an answer is written: that it waits for the workspace, that it wakes up, or what it does there. `children` is what
+ * stands there otherwise, and it stays wherever the workspace has nothing to say.
+ */
+export function WorkspaceLines({ message, words, children }: { message: MessageRecord; words: string; children: ReactNode }) {
+  const here = useContext(WorkspaceHere);
+  const answer = useAnswer(message);
+  const { news, online, onOpen, onGoOnWithout, onToast } = here;
+  const [goesOn, setGoesOn] = useState(false);
+  const wait = news?.wait && isOf(message, news.wait) ? news.wait : null;
+  const machine = news?.machine ?? null;
+  const isWorking = machine?.state === 'working' && machine.work?.agent === message.agentId;
+  const isWaking = machine?.state === 'waking' && !wait;
+  const now = useClock(isWorking);
+
+  if (wait) {
+    const { behind } = wait;
+    const isElsewhere = behind !== null && behind.threadId !== wait.threadId;
+    return (
+      <div className="machine-lines">
+        <span className="streaming-indicator" role="status">
+          <span>
+            {describeWait({ machine, wait })?.replace(/\.$/, '')}
+            {isElsewhere && (
+              <>
+                , in <em>{behind.title}</em>
+              </>
+            )}
+            .
+          </span>
+        </span>
+        <div className="machine-buttons">
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!online || goesOn || !message.runId}
+            onClick={() => {
+              setGoesOn(true);
+              void onGoOnWithout(message.runId!).then((problem) => {
+                if (problem) onToast(problem);
+                setGoesOn(false);
+              });
+            }}
+          >
+            Answer without it
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (isWaking) {
+    return (
+      <div className="streaming-indicator" role="status">
+        <span className="streaming-dot" />
+        <span>Waking up the workspace…</span>
+      </div>
+    );
+  }
+  if (!isWorking) return children;
+
+  const steps = answer?.steps ?? [];
+  const running = steps.filter(({ state }) => state === 'running').at(-1);
+  const before = steps.filter((step) => step !== running);
+  return (
+    <div className="machine-lines">
+      <div className="streaming-indicator">
+        <span className="streaming-dot" />
+        <span>In the workspace · {formatMinutes(now - machine.work!.since)}</span>
+      </div>
+      <span className="machine-why" role="status">
+        {running ? stepTitle(running) : words}
+      </span>
+      {running && now - running.startedAt >= LONG_MS && <span className="option-card-desc">{stepEnd(running, now)}</span>}
+      {before.length > 0 && (
+        <details className="used-details">
+          <summary>
+            <span>{formatCount(before.length, 'step')} before this</span>
+            <ChevronIcon size={14} className="chevron" />
+          </summary>
+          <StepList steps={before} now={now} />
+        </details>
+      )}
+      <div className="machine-buttons">
+        <button type="button" className="pill-btn" onClick={() => onOpen(machine.id)}>
+          <WorkspaceIcon size={15} />
+          Open the workspace
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** After these the next message goes on where the answer stopped. */
+const GOES_ON: readonly MachineEnd[] = ['time', 'app', 'stopped'];
+
+/** Below an answer: what was made for the owner, and what was done for it. */
+export function WorkspaceDone({ message }: { message: MessageRecord }) {
+  const here = useContext(WorkspaceHere);
+  const answer = useAnswer(message);
+  if (answer === undefined) {
+    return here.online ? null : <p className="used-line">In the workspace. What it did there needs your Mac.</p>;
+  }
+  // An answer with an error says itself how it ended.
+  const endedBy = message.status === 'error' ? undefined : answer?.endedBy;
+  if (answer === null || (answer.steps.length === 0 && answer.made.length === 0 && !endedBy)) return null;
+  const { steps, made, moreMade = 0, sentBytes } = answer;
+  const isNewest = here.tryAfter === message.id;
+  const other = message.agentId && isNewest && here.switched?.isOn && isWorthTrying(message, steps, made) ? whoCouldTry({ ...here, agentId: message.agentId }) : null;
+  return (
+    <>
+      {made.length > 0 && (
+        <section className="made-for-you" aria-label="Made for you">
+          <h4>Made for you</h4>
+          <ul className="plain-list">
+            {made.map((file) => (
+              <li key={file.id}>
+                <Made file={file} here={here} />
+              </li>
+            ))}
+          </ul>
+          {moreMade > 0 && (
+            <div className="machine-buttons">
+              <span className="option-card-desc">{moreMade.toLocaleString('en')} more {moreMade === 1 ? 'is' : 'are'} only in the workspace.</span>
+              {here.news?.machine && (
+                <button type="button" className="pill-btn" onClick={() => here.onOpen(here.news!.machine!.id)}>
+                  Open the workspace
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+      {endedBy && (
+        <div className="machine-buttons machine-over">
+          <span>
+            <WithCode text={MACHINE_END_WORDS[endedBy]} />
+          </span>
+          {isNewest && GOES_ON.includes(endedBy) && (
+            <button type="button" className="btn-secondary" disabled={!here.online} onClick={() => here.onSay(GO_ON)}>
+              {GO_ON}
+            </button>
+          )}
+        </div>
+      )}
+      {steps.length > 0 && (
+        <details className="used-details machine-done">
+          <summary>
+            <WorkspaceIcon size={14} />
+            <span>
+              In the workspace: {describeSteps(steps)}
+              {sentBytes !== null && sentBytes > 0 && ` · sent ${formatSize(sentBytes)}`}
+            </span>
+            <ChevronIcon size={14} className="chevron" />
+          </summary>
+          <StepList steps={steps} now={Date.now()} />
+        </details>
+      )}
+      {other && (
+        <div className="machine-buttons">
+          <button type="button" className="pill-btn" onClick={() => here.onPutInBox(tryItText(other, message.agentId!))}>
+            <AgentMark agentId={other} size={20} />
+            Let {agentName(other)} try it
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Made({ file, here }: { file: MadeFile; here: WorkspaceHereState }) {
+  const [busy, setBusy] = useState<'open' | 'save' | null>(null);
+  const name = plainLine(file.name);
+  const way = waysToOpen(file);
+  const does = (what: 'open' | 'save', act: () => Promise<string | null>) => {
+    setBusy(what);
+    void act()
+      .catch((err: unknown) => (err instanceof Error ? err.message : 'That did not work. Try again.'))
+      .then((problem) => {
+        setBusy(null);
+        if (problem) here.onToast(problem);
+      });
+  };
+  const save = async (): Promise<string | null> => {
+    if (file.isHere) {
+      await saveFile(await machinesApi.made(file.id, fileNameOf(file.name)));
+      return null;
+    }
+    // It was too large for the Mac to keep a copy, so it comes straight out of the workspace.
+    const { machine } = here.news ?? {};
+    if (!machine) return 'This file is not there any more.';
+    if (machine.state !== 'awake' && machine.state !== 'working') {
+      const problem = await here.act(() => machinesApi.wake(machine.id));
+      if (problem) return problem;
+    }
+    return saveFromAddress(machinesApi.fileUrl(machine.id, `results/${file.name}`), fileNameOf(file.name));
+  };
+  return (
+    <div className="made-file">
+      <FileIcon size={20} />
+      <span className="row-text">
+        <span className="option-card-title">{name}</span>
+        <span className="option-card-desc">
+          {formatSize(file.bytes)}
+          {!file.isHere && ', in the workspace'}
+        </span>
+      </span>
+      <span className="machine-buttons">
+        {way && (
+          <button
+            type="button"
+            className="btn-secondary"
+            aria-label={`Open ${name}`}
+            disabled={!here.online || busy !== null}
+            onClick={() => does('open', async () => (here.onExpand(await openMade(file, way)), null))}
+          >
+            {busy === 'open' ? 'Opening…' : 'Open'}
+          </button>
+        )}
+        <button type="button" className="btn-secondary" aria-label={`Save ${name}`} disabled={!here.online || busy !== null} onClick={() => does('save', save)}>
+          {busy === 'save' ? (file.isHere ? 'Loading…' : 'One moment…') : 'Save'}
+        </button>
+      </span>
+    </div>
+  );
+}
+
+/** In the box of an answer whose workspace ended before it did: why, and the one thing that helps. */
+export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; onRetry?: () => void }) {
+  const here = useContext(WorkspaceHere);
+  const { busy, run } = useAct(here.act, here.onToast);
+  const steps = here.answers[message.id]?.steps ?? [];
+  const words = plainLine(message.errorDetail ?? '') || 'The workspace went away.';
+  const why = here.answers[message.id]?.endedBy ?? endOf(message.errorDetail);
+  const { title, rest } = inTwo(words);
+  const name = message.agentId ? agentName(message.agentId) : 'The agent';
+  const machineId = here.news?.machine?.id;
+  const off = !here.online || busy !== null;
+
+  const again = (label = 'Retry') =>
+    onRetry && (
+      <button type="button" className="btn-secondary" disabled={busy !== null} onClick={onRetry}>
+        <RetryIcon />
+        {label}
+      </button>
+    );
+  const goOn = (
+    <button type="button" className="btn-primary" disabled={off} onClick={() => here.onSay(GO_ON)}>
+      {GO_ON}
+    </button>
+  );
+  const buttons: Record<NonNullable<typeof why> | 'other', ReactNode> = {
+    time: goOn,
+    app: goOn,
+    stopped: (
+      <>
+        {goOn}
+        {again()}
+      </>
+    ),
+    taken: again('Try again without it'),
+    away: onRetry && machineId ? (
+      <button
+        type="button"
+        className="btn-primary"
+        disabled={off}
+        onClick={() => void run('again', () => machinesApi.stop(machineId)).then((worked) => (worked ? onRetry() : undefined))}
+      >
+        {busy ? 'Restarting…' : 'Restart it'}
+      </button>
+    ) : again(),
+    // Made with rules from before an update. A look at the wall changes nothing about that.
+    closed: words.includes('Start fresh') && machineId ? (
+      <>
+        <button type="button" className="btn-primary" disabled={off} onClick={() => here.onOpen(machineId)}>
+          Open the workspace
+        </button>
+        {again()}
+      </>
+    ) : (
+      <button
+        type="button"
+        className="btn-primary"
+        disabled={off}
+        onClick={() => {
+          let next: MachinesOverview | null = null;
+          void run('check', async () => (next = await machinesApi.check())).then((worked) => {
+            if (!worked) return;
+            const wall = next?.setup?.wall ?? null;
+            if (isClosedOff(wall)) onRetry?.();
+            else here.onToast((whyStaysClosed(next?.setup) ?? words).replaceAll('`', ''));
+          });
+        }}
+      >
+        {busy ? 'Checking…' : 'Check again'}
+      </button>
+    ),
+    mac_full: again(),
+    all_full: (
+      <>
+        <button type="button" className="btn-primary" onClick={() => here.onOpen(null)}>
+          Open the workspaces
+        </button>
+        {again()}
+      </>
+    ),
+    other: again(),
+  };
+  return (
+    <>
+      <span className="error-box-title">
+        <WithCode text={title} />
+      </span>
+      {(why === 'taken' || why === 'stopped') && steps.length > 0 && <span>{`${name} stopped at step ${steps.length}.`}</span>}
+      {rest && (
+        <span className="error-box-hint">
+          <WithCode text={rest} />
+        </span>
+      )}
+      <div className="error-box-actions">{buttons[why ?? 'other']}</div>
+    </>
+  );
+}
+
+/** The first sentence, and the rest. A command keeps its dots, and what stands after a colon belongs to its sentence. */
+function inTwo(words: string): { title: string; rest: string } {
+  const at = words.search(/\.\s/);
+  return at < 0 ? { title: words, rest: '' } : { title: words.slice(0, at + 1), rest: words.slice(at + 2) };
+}

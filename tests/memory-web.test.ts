@@ -276,7 +276,7 @@ describe('the page "Remembered"', () => {
     const { thread, message } = suggest('From now on use euros.');
     remember('Prices with two digits.', { from: { threadId: thread.id, messageId: message.id } });
     await openPage();
-    expect(text()).toContain('These lines go along in every conversation, unless you switch that off there.');
+    expect(text()).toContain('These lines go along in every conversation, unless “Use what is known about me” is off there. That switch is under “About you”.');
     expect(headings()).toEqual(['Do you want to keep this?', 'Remember this for later?', 'For all AIs', 'Only Grok']);
     const [waits, line] = [...place.querySelectorAll<HTMLButtonElement>('.memory-line-thread')];
     await act(async () => line!.click());

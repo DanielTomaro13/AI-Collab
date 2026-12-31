@@ -7287,7 +7287,7 @@ export class OrchestrationEngine {
    */
   private isTyped({ threadId, typed = false }: StartRunOptions, question: string): boolean {
     if (!typed) return false;
-    const before = this.repo.listQuestions(threadId).filter(({ content }) => sameWords(content, question));
+    const before = this.repo.listQuestionsLike(threadId, question).filter(({ content }) => sameWords(content, question));
     return before.length === 0 || before.some((earlier) => earlier.typed);
   }
 

@@ -226,7 +226,7 @@ async function fetchAndPlace(id: string, target: ProgramTarget, o: InstallOption
   // A folder of its own each time: an npm that lost the app goes on, and another process may install as well.
   const work = fs.mkdtempSync(path.join(dirs.all, 'new-'));
   const fresh = path.join(work, 'code');
-  const box: ProgramBox = { codeDir: path.dirname(path.dirname(npm)), stateDir: work, internet: true, appDataDir: o.config.dataDir };
+  const box: ProgramBox = { codeDir: path.dirname(path.dirname(npm)), stateDir: work, internet: true, appDataDir: o.config.dataDir, machinesDir: o.config.paths.machinesDir };
   const run = async (...words: string[]): Promise<void> => {
     const child = await startInBox(box, [npm, ...words, ...npmOptions(work, o.registry ?? REGISTRY)]);
     endWithApp(child);

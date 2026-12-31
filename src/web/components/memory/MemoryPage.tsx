@@ -26,7 +26,7 @@ export function MemoryPage({ providers, onOpenThread }: MemoryPageProps) {
   const { loaded, online } = useContext(MemoryHere);
   return (
     <div className="memory-page">
-      <p className="settings-intro">These lines go along in every conversation, unless you switch that off there.</p>
+      <p className="settings-intro">These lines go along in every conversation, unless “Use what is known about me” is off there. That switch is under “About you”.</p>
       {!loaded ? (
         <NotThere />
       ) : (
@@ -75,8 +75,8 @@ function Everything({ providers, onOpenThread }: MemoryPageProps) {
         </p>
       )}
       {groupLines(lines.shown).map((group) => (
-        <section key={group.agent ?? 'all'} className="memory-section">
-          <h3>{forWhom(group.agent)}</h3>
+        <section key={group.agent ?? 'all'} className="settings-card memory-section">
+          <h3 className="card-heading">{forWhom(group.agent)}</h3>
           <LineList lines={group.lines} kept={lines} providers={providers} onOpenThread={onOpenThread} onClosed={onClosed} />
         </section>
       ))}

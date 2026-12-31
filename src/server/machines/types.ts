@@ -69,8 +69,8 @@ export interface Machines {
   look(id: string, path: string, from: number): Promise<InMachine>;
   /** A file as it is. Rejects before the first piece when there is none. */
   download(id: string, path: string): Promise<{ name: string; pieces: AsyncIterable<Uint8Array> }>;
-  /** A file for a message that is about to be sent. Throws where no workspace is on. */
-  give(threadId: string, name: string, pieces: AsyncIterable<Uint8Array>): Promise<GivenFile>;
+  /** A file for a message that is about to be sent. Throws where no workspace is on, and when a password or a key may be in it. */
+  give(threadId: string, name: string, pieces: AsyncIterable<Uint8Array>): Promise<{ file: GivenFile; notice?: string }>;
   /** Not after all. One that was sent stays. */
   takeBack(threadId: string, id: string): Promise<void>;
   /** The files of a message once more, for the same question. Its ids are new. */

@@ -52,6 +52,8 @@ CI also runs the unit tests with the real sandbox on a Mac, installs and removes
 
 **Linked AIs** need no account and no model. `npx tsx tests/stand-in-chat.ts --port 11499` is a server that answers like Ollama and like a company, and misbehaves with `--habit`. Link it with `npm run ais` in a copy that has its own `data/`.
 
+**Workspaces** need no virtual machine. `npm run dev:mock` has made-up ones that are set up already: switch one on in a conversation and write "Make a price list", "something slow", or `[[tool workspace_run {"command":"ls","why":"Looking"}]]`. Commands run there as ordinary programs in a folder of `data-mock/`, so type only what you would type in your own Terminal. A test uses `tests/machines-engine.ts`, or `tests/vm-harness.ts` with a stand-in for microsandbox; never start the real one in a test outside of `tests/real-workspace.test.ts`. What gives agents more may only go through `src/server/machines/by-owner.ts`.
+
 ---
 
 ## Secret & Privacy Hygiene Checklist

@@ -254,7 +254,7 @@ describe('stop', { timeout: 60_000 }, () => {
     await first.release({ isStopped: true });
     expect(await at.areOn()).toEqual([]);
     at.place.kind = 'vm';
-    writeWall(at.db, { at: 1, lines: [{ to: 'home_network', found: 'closed' }] });
+    writeWall(at.db, { at: 1, checkedFor: 'home', lines: [{ to: 'internet', found: 'open' }, { to: 'this_mac', found: 'closed' }] });
     const second = await at.take(thread);
     const { line } = await second.wake();
     line.way = 'marks';

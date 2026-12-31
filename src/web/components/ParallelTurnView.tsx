@@ -9,6 +9,7 @@ import {
 import { agentName } from '../../shared/wording.js';
 import { isRunActive, readRunRouteDecision } from '../lib/format.js';
 import { canAskNow, sayOfButton } from '../lib/linked.js';
+import { isInWorkspace } from '../lib/machines.js';
 import { AgentMark } from './AgentMark.js';
 import { AskingCosts } from './AskingCosts.js';
 import { TabStrip } from './Choices.js';
@@ -81,6 +82,7 @@ export function ParallelTurnView({
     [participatingAgents, providers]
   );
 
+  const isInIt = isInWorkspace(run);
   const completedCount = messages.filter((m) => m.status === 'completed').length;
   const asksAgain = completedCount >= 2 ? sayOfButton('Work It Out', participatingAgents, providers) : null;
   // A retry writes a new answer, so the attempt before it that did not work is not shown any more.
@@ -144,11 +146,13 @@ export function ParallelTurnView({
       {/* Zero-Waste Follow-Up Escalations */}
       {!active && (
         <div className="turn-followups">
+          {missingAgents.length > 0 && isInIt && <span className="option-card-desc">Without the workspace:</span>}
           {missingAgents.map((agentId) => (
             <button
               key={agentId}
               type="button"
               className="pill-btn"
+              aria-label={isInIt ? `Ask ${agentName(agentId)}, without the workspace` : undefined}
               onClick={() => onAddAgent(run.id, agentId)}
             >
               <AgentMark agentId={agentId} size={20} />

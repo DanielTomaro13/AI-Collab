@@ -8,6 +8,7 @@ import { usePanelHistory } from '../src/web/lib/panel-history.js';
 import { useAisSheet, type AisSheetState } from '../src/web/lib/use-ais-sheet.js';
 
 const roots: Root[] = [];
+let openPages = () => 0;
 const agent = (provider: ProviderId): ProviderHealth => ({
   provider, enabled: true, ready: true, authState: 'ready', authClassification: 'subscription_oauth', breakerState: 'closed',
   capabilities: { streaming: 'token', persistentSession: false, structuredOutput: true, models: { fast: 'a', deep: 'b' } },
@@ -24,7 +25,7 @@ function openApp() {
   const props: Omit<AisSheetProps, 'sheet'> = {
     providers: [agent('claude'), agent('grok')], usage: null, access: null, accessFailed: false, services: null, profiles: [],
     threadId: null, change: '', online: true, onCheckAgain: async () => true, onReconnect: nothing, onSwitchLinked: nothing,
-    onRefreshUsage: nothing, onChangeLimit: nothing, onReloadAccess: nothing, onOpenAboutYou: nothing, onOpenConnections: nothing,
+    onRefreshUsage: nothing, onChangeLimit: nothing, onReloadAccess: nothing, onOpenNotes: nothing, onOpenConnections: nothing,
     onLowered: nothing, onOpenWork: nothing, onOpenThread: nothing, onToast: nothing,
   };
   const App = () => {
@@ -33,6 +34,7 @@ function openApp() {
     return createElement(AisSheet, { ...props, sheet });
   };
   act(() => root.render(createElement(App)));
+  openPages = () => Object.values(sheet.panels).filter(({ open }) => open).length;
   return {
     place,
     do: (what: (sheet: AisSheetState) => void) => act(() => what(sheet)),
@@ -67,8 +69,8 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/');
 });
 afterEach(async () => {
-  // Closing the sheet goes back in the history, which takes a moment.
-  await act(() => new Promise((done) => setTimeout(done, 20)));
+  // Closing a page goes back in the history, which takes a moment, and longer on a busy computer.
+  await act(() => vi.waitFor(() => expect(window.history.state?.panels ?? 0).toBe(openPages())));
   act(() => roots.splice(0).forEach((root) => root.unmount()));
   document.body.replaceChildren();
   vi.unstubAllGlobals();

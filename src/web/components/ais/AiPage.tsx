@@ -15,7 +15,7 @@ import type { AisSheetProps } from './AisSheet.js';
 
 export const MAC_IS_AWAY = 'Your Mac cannot be reached. This is shown again when it is back.';
 
-interface AiPageProps extends Omit<AisSheetProps, 'sheet' | 'profiles' | 'onOpenAboutYou'> {
+interface AiPageProps extends Omit<AisSheetProps, 'sheet' | 'profiles' | 'onOpenNotes'> {
   agent: ProviderId;
   week: ReturnType<typeof useWorkload>;
   onShowMemory: () => void;
@@ -31,8 +31,9 @@ export function AiPage({ agent, week, onShowMemory, ...app }: AiPageProps) {
   const sum = week.data?.agents.find(({ agentId }) => agentId === agent);
   const lately = useJobs(agent, week.data ? `${work?.messageId}|${sum?.steps}` : null, online);
   const money = sayMoney(agent, providers, usage);
+  // With a key it stays the same one when the Mac goes and comes back, with what is being written in it.
   const memory = (
-    <MemoryOfAi agent={agent} threadId={threadId} providers={providers} onShowAll={onShowMemory} onOpenThread={onOpenThread} />
+    <MemoryOfAi key="memory" agent={agent} threadId={threadId} providers={providers} onShowAll={onShowMemory} onOpenThread={onOpenThread} />
   );
 
   if (!online) {
@@ -60,7 +61,7 @@ export function AiPage({ agent, week, onShowMemory, ...app }: AiPageProps) {
         />
       )}
       <AiJobs lately={lately} work={sum} isKnown={week.data !== undefined} onOpenThread={onOpenThread} onOpenWork={app.onOpenWork} />
-      {isThere && <AiUse {...app} agent={agent} linked={linked} />}
+      {isThere && <AiUse {...app} agent={agent} health={health} linked={linked} />}
       {memory}
       {isThere && <AiModels health={health} lastModel={lately.jobs?.find(({ modelId, status }) => modelId && status === 'completed')?.modelId ?? null} />}
       {isThere && <AiBeside agent={agent} health={health} />}

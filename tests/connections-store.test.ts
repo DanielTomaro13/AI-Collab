@@ -211,7 +211,7 @@ describe('taking something away', () => {
     const thread = w.thread();
     w.widen.switchOn(thread, connection.id);
     const call = w.ask(connection, thread, { state: 'done' });
-    const config = { dataDir: path.join(w.root, 'data'), sandboxDir: path.join(w.root, 'sandbox') };
+    const config = { dataDir: path.join(w.root, 'data'), sandboxDir: path.join(w.root, 'sandbox'), paths: { machinesDir: path.join(w.root, 'vm') } };
     keysOf(config.dataDir).write(connection.id, { headers: { authorization: 'Bearer something-secret' } });
     await removeConnection(connection, { config, db: w.db });
     expect(w.store.list()).toEqual([]);

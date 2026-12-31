@@ -2,7 +2,14 @@ import { useMemo, useState } from 'react';
 import type { ProviderId } from '../../shared/types.js';
 
 /** A page of the sheet "Your AIs". Another kind of page is one more line here and one in `AisSheet`. */
-export type AisPage = { at: 'list' } | { at: 'ai'; id: ProviderId } | { at: 'memory' };
+export type AisPage =
+  | { at: 'list' }
+  | { at: 'ai'; id: ProviderId }
+  | { at: 'memory' }
+  | { at: 'machines' }
+  | { at: 'machine'; id: string }
+  /** A folder or a file in a workspace. */
+  | { at: 'files'; id: string; path: string };
 
 const LIST: AisPage = { at: 'list' };
 
@@ -18,6 +25,11 @@ export interface AisSheetState {
   showAi: (id: ProviderId) => void;
   /** Goes to the page "Remembered", from inside and from outside. */
   showMemory: () => void;
+  /** Goes to the list of workspaces, from inside and from outside. */
+  showMachines: () => void;
+  /** Goes to the page of one workspace. From outside the list of all lies behind it. */
+  showMachine: (id: string) => void;
+  showFiles: (id: string, path: string) => void;
   /** To the page before. */
   back: () => void;
   close: () => void;
@@ -25,12 +37,24 @@ export interface AisSheetState {
   panels: Record<string, { open: boolean; close: () => void }>;
 }
 
-const isSame = (a: AisPage, b: AisPage): boolean => a.at === b.at && (a.at !== 'ai' || a.id === (b as typeof a).id);
+/** Names a page. Two with the same name are the same page. */
+export function placeOf(page: AisPage): string {
+  switch (page.at) {
+    case 'ai':
+      return page.id;
+    case 'machine':
+      return `machine ${page.id}`;
+    case 'files':
+      return `files ${page.id} ${page.path}`;
+    default:
+      return page.at;
+  }
+}
 
 /** A page that lies behind already is gone back to, so that going back never leads in a circle. */
 function goTo(pages: readonly AisPage[], page: AisPage): AisPage[] {
   const behind = pages.length > 0 ? pages : [LIST];
-  const at = behind.findIndex((one) => isSame(one, page));
+  const at = behind.findIndex((one) => placeOf(one) === placeOf(page));
   return at < 0 ? [...behind, page] : behind.slice(0, at + 1);
 }
 
@@ -44,6 +68,9 @@ export function useAisSheet(): AisSheetState {
       show: () => setPages([LIST]),
       showAi: (id: ProviderId) => setPages((now) => goTo(now, { at: 'ai', id })),
       showMemory: () => setPages((now) => goTo(now, { at: 'memory' })),
+      showMachines: () => setPages((now) => goTo(now, { at: 'machines' })),
+      showMachine: (id: string) => setPages((now) => goTo(now.length > 0 ? now : [LIST, { at: 'machines' }], { at: 'machine', id })),
+      showFiles: (id: string, path: string) => setPages((now) => goTo(now, { at: 'files', id, path })),
       back: () => setPages((now) => (now.length > 1 ? now.slice(0, -1) : now)),
       close: () => setPages([]),
     }),

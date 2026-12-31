@@ -13,6 +13,7 @@ import './styles/connections.css';
 import './styles/linked.css';
 import './styles/ais.css';
 import './styles/memory.css';
+import './styles/machines.css';
 import { App } from './App.js';
 import { BrokenApp, ErrorBoundary } from './components/ErrorBoundary.js';
 
