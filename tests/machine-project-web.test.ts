@@ -37,7 +37,8 @@ const leftOut: ProjectOffer['leftOut'] = {
   counts: { secret_name: 2, secret_text: 1, tool_folder: 1, link: 2 },
 };
 const offer = (more: Partial<ProjectOffer> = {}): ProjectOffer => ({
-  project: 'p', name: 'shop', files: 412, bytes: 8.3 * MB, media: { files: 38, bytes: 12 * MB }, leftOut, without: [], challenges: { text: 'for-text', media: 'for-media' }, ...more,
+  project: 'p', name: 'shop', files: 412, bytes: 8.3 * MB, media: { files: 38, bytes: 12 * MB }, leftOut,
+  dotted: { files: 3, some: ['.github/workflows/test.yml', '.gitignore', '.vscode/settings.json'] }, without: [], challenges: { text: 'for-text', media: 'for-media' }, ...more,
 });
 const here = (more: Partial<ProjectHere> = {}): ProjectHere => ({
   project: 'p', name: 'shop', state: 'in', suggests: true, inside: 'shop', putIn: { at: AT, files: 412 }, isUnseen: false, keptBytes: 9 * MB, ...more,
@@ -265,6 +266,7 @@ describe('a folder goes in', () => {
     expect(looked).toHaveBeenCalledWith('p');
     for (const words of [
       'Put a copy of “shop” in?', '412 files, 8.3 MB. The workspace has the internet, so what is in the copy could leave.',
+      'Goes along: 3 files that the Finder hides, such as .github/workflows/test.yml.',
       'Stays out: 3 files that may hold passwords or keys, node_modules, 2 links.', 'The app finds common kinds of keys, not every one.',
       'Pictures, fonts and sounds too: 38 files, 12 MB.', 'The app cannot look inside those.', 'Antigravity answers without the workspace then. You have not let it read files.',
     ]) expect(place.textContent).toContain(words);

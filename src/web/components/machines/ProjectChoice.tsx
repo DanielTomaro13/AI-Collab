@@ -4,7 +4,7 @@ import type { ProjectHere, ProjectOffer } from '../../../shared/machines.js';
 import type { ProviderId } from '../../../shared/types.js';
 import { groupNotCopied, REASON_WORDS } from '../../lib/changes.js';
 import { plainLine } from '../../lib/machines.js';
-import { ADD_FOLDER_COMMAND, countOut, formatBytes, isInside, sayCannot, sayNotIn, sayNotThere, sayOut, sayStaysOut, sayWhere, sayWithout } from '../../lib/projects.js';
+import { ADD_FOLDER_COMMAND, countOut, formatBytes, isInside, sayCannot, sayNotIn, sayNotThere, sayOut, sayDotted, sayStaysOut, sayWhere, sayWithout } from '../../lib/projects.js';
 import type { ProjectState } from '../../lib/use-project.js';
 import { whatHappened } from '../../lib/use-workspaces.js';
 import { formatCount } from '../../lib/work.js';
@@ -236,6 +236,7 @@ function Offer({ asked, project, online, isShown, onSetUpYes, onNo, onDone }: {
           <p className="option-card-desc">
             {formatCount(offer.files, 'file')}, {formatBytes(offer.bytes)}. The workspace has the internet, so what is in the copy could leave.
           </p>
+          <GoesAlong offer={offer} />
           <StaysOut offer={offer} />
           <p className="option-card-desc">The app finds common kinds of keys, not every one.</p>
           {offer.media.files > 0 && (
@@ -289,6 +290,36 @@ function Offer({ asked, project, online, isShown, onSetUpYes, onNo, onDone }: {
           <button type="button" className="btn-primary" disabled={busy || isOld || !online} onClick={say}>
             Yes, with {faceWords()}
           </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** What the owner does not see in the Finder and may not think of. */
+function GoesAlong({ offer: { dotted } }: { offer: ProjectOffer }) {
+  const [isOpen, setIsOpen] = useState(false);
+  if (!dotted) return null;
+  return (
+    <div className="project-stays-out">
+      <p className="option-card-desc">
+        Goes along: <Said words={sayDotted(dotted)} />.
+      </p>
+      {dotted.files > 1 && (
+        <button type="button" className="pill-btn" aria-expanded={isOpen} onClick={() => setIsOpen(!isOpen)}>
+          Show these
+        </button>
+      )}
+      {isOpen && (
+        <div className="changes-more">
+          <ul>
+            {dotted.some.map((path) => (
+              <li key={path}>
+                <bdi dir="ltr">{plainLine(path)}</bdi>
+              </li>
+            ))}
+            {dotted.files > dotted.some.length && <li>and {(dotted.files - dotted.some.length).toLocaleString('en-US')} more</li>}
+          </ul>
         </div>
       )}
     </div>

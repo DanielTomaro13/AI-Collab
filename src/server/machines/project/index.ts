@@ -27,6 +27,8 @@ import { bringingIn, broughtInWords, cannotGoIn, missing, mostGoneWords, noProje
 type Begin = Parameters<Project['begin']>[0];
 
 /** What is there again when the project goes in anew. */
+/** Names of files that the Finder hides, in the question before the yes. */
+const DOTTED_SHOWN = 30;
 const NOT_IN = { inside: null, put: null, wish: null, part: null, unseen: [], look: null } satisfies Partial<ProjectRow>;
 
 export const createProject: CreateProject = (deps) => {
@@ -278,10 +280,12 @@ export const createProject: CreateProject = (deps) => {
       if (threadId !== null) changes.assertMayUse(threadId, project);
       const { problem, texts, media, out } = await lookAtFolder(project.path, signal);
       const sum = (files: typeof texts) => ({ files: files.size, bytes: [...files.values()].reduce((all, { bytes }) => all + bytes, 0) });
+      const dotted = [...texts.keys()].filter((name) => /(^|\/)\./.test(name)).sort();
       const no = problem === 'folder_missing' ? 'gone' : problem ? 'too_large' : texts.size + media.size === 0 ? 'nothing' : undefined;
       return {
         project: id, name: project.name, ...sum(texts), media: sum(media),
         leftOut: shortList([...out].map(([name, { why }]) => ({ path: name, why })).sort((a, b) => (a.path < b.path ? -1 : 1))),
+        ...(dotted.length > 0 ? { dotted: { files: dotted.length, some: dotted.slice(0, DOTTED_SHOWN) } } : {}),
         without: deps.agents().filter((agent) => !mayRead(agent)), ...(no ? { no } : {}),
       };
     },

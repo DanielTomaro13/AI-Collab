@@ -292,6 +292,17 @@ describe('before the yes', () => {
     expect(t.place.asked).toEqual([]);
   });
 
+  it('names what the Finder does not show, and keeps the logins of editors out', async () => {
+    const hidden = { '.github/workflows/test.yml': 'on: push\n', '.gitignore': 'x\n', '.vscode/settings.json': '{}\n' };
+    const logins = { '.vscode/sftp.json': MARK, 'site/sftp-config.json': MARK, '.ftpconfig': MARK, '.ftppass': MARK, '.remote-sync.json': MARK };
+    const t = shopGround({ ...SHOP, ...hidden, ...logins }, { isChosen: false });
+    const offer = await t.project.offer({ threadId: t.threadId, project: t.shop.id, signal: new AbortController().signal });
+    expect(offer).toMatchObject({ files: 5, dotted: { files: 3, some: Object.keys(hidden) }, leftOut: { counts: { secret_name: 5 } } });
+    write(t.mac, Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`.many/${i}.txt`, 'x\n'])));
+    const many = (await t.project.offer({ threadId: t.threadId, project: t.shop.id, signal: new AbortController().signal })).dotted!;
+    expect([many.files, many.some.length]).toEqual([43, 30]);
+  });
+
   it('says why nothing can go in', async () => {
     const t = shopGround({ '.env': MARK }, { isChosen: false });
     const offer = () => t.project.offer({ threadId: null, project: t.shop.id, signal: new AbortController().signal });

@@ -122,7 +122,7 @@ class Groups {
 
   /** What runs in one. Whatever a command has put into one below it has no name here, and counts as well. */
   static names(dir) {
-    const own = quietly(() => fs.readFileSync(path.join(dir, 'cgroup.procs'), 'utf8').split('\n').filter(Boolean).map(nameOf), []);
+    const own = namesOf(quietly(() => fs.readFileSync(path.join(dir, 'cgroup.procs'), 'utf8').split('\n').filter(Boolean), []));
     const isBelow = (entry) => entry.isDirectory() && !Groups.isEmpty(path.join(dir, entry.name));
     return [...own, ...quietly(() => fs.readdirSync(dir, { withFileTypes: true }), []).filter(isBelow).map(() => '')];
   }
@@ -164,7 +164,8 @@ class Groups {
 
 const hasFiles = fs.existsSync('/proc/self/stat');
 const numbers = () => fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name));
-const nameOf = (pid) => quietly(() => fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(), '');
+/** Who has gone meanwhile has no name, and does not count any more. */
+const namesOf = (pids) => pids.map((pid) => quietly(() => fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(), null)).filter((name) => name !== null);
 /** What Linux says about a process, or null when it has ended. */
 function lineOf(pid) {
   const stat = quietly(() => fs.readFileSync(`/proc/${pid}/stat`, 'latin1'), '');
@@ -216,10 +217,12 @@ const marks = {
 
   /** What runs in the process group of a job. Whoever has left it is not found, so this holds only for a short time. */
   names(leader) {
-    if (hasFiles) return numbers().filter((pid) => lineOf(pid)?.group === leader).map(nameOf);
+    if (hasFiles) return namesOf(numbers().filter((pid) => lineOf(pid)?.group === leader));
     const { stdout } = spawnSync('/bin/ps', ['-ax', '-o', 'pgid=', '-o', 'stat=', '-o', 'comm='], { encoding: 'utf8' });
     const all = (stdout ?? '').split('\n').map((line) => /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(line) ?? []);
-    return all.filter(([, group, state]) => Number(group) === leader && !state.startsWith('Z')).map(([, , , name]) => path.basename(name));
+    const found = all.filter(([, group, state]) => Number(group) === leader && !state.startsWith('Z'));
+    // macOS puts the name of one that is just ending into brackets.
+    return found.map(([, , , name]) => path.basename(name.replace(/^\((.*)\)$/, '$1')));
   },
 
   /** Of one job, or without one of all of them, also of those of an earlier helper. */
