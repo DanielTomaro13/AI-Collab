@@ -142,6 +142,29 @@ describe('the check of the wall', () => {
     expect(found(closed)).toMatchObject({ this_mac: 'closed', mail: 'closed' });
   });
 
+  it('counts only a name server that has really answered, because the program between them answers too', async () => {
+    const servers = await Promise.all(['8180000100010000', '8183000100000000'].map(async (rest) => {
+      const server = net.createServer((socket) => {
+        socket.on('error', () => {});
+        // In two pieces, as it may come.
+        socket.on('data', (asked) => (socket.write(asked.subarray(0, 4)), setTimeout(() => socket.write(Buffer.from(rest, 'hex')), 50)));
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      later(() => server.close());
+      return (server.address() as AddressInfo).port;
+    }));
+    const through = (port: number) => async (args: readonly string[]): Promise<string> => {
+      const { ways, ms } = JSON.parse(args[2]!) as { ways: Way[]; ms: number };
+      const other = ways.map((way) => (way.port === 53 ? { ...way, host: '127.0.0.1', port } : { ...way, host: '127.0.0.1', port: 9, say: '00' }));
+      return (await promisify(execFile)(process.execPath, [...args.slice(0, 2), JSON.stringify({ ways: other, ms })])).stdout;
+    };
+    const [real, noSuchName] = servers.map(through);
+    const lines = await tryIt({ outside: real, inside: noSuchName, waitMs: 1_000 });
+    expect(found(lines)).toMatchObject({ home_network: 'closed', tailnet: 'closed' });
+    expect(found(await tryIt({ outside: real, inside: real, waitMs: 1_000 }))).toMatchObject({ home_network: 'open', tailnet: 'open' });
+    expect(found(await tryIt({ outside: noSuchName, inside: noSuchName, waitMs: 1_000 }))).toMatchObject({ home_network: 'not_tried', tailnet: 'not_tried' });
+  });
+
   it('takes nothing from the machine that is not an answer', async () => {
     for (const text of ['', '[]', '["yes"]', `${'["answer",'.repeat(3)}`, 'answer']) await expect(tryIt({ inside: async () => text })).rejects.toThrow();
   });

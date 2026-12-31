@@ -33,18 +33,25 @@ const SERVER = '198.51.100.11';
 const MAIL = [25, 465, 587].map((port) => ({ host: SERVER, port }));
 const SIZE = { processors: 2, memoryMb: 2_048, diskGb: 5 };
 
-/** Knocks with a word of its own at each of these doors, and tells who has answered. */
+/** Knocks with a word of its own at each of these doors, and tells who of the made-up home has answered. */
 const KNOCKER = `
 const net = require('node:net');
 const { doors, ms } = JSON.parse(process.argv[2]);
-Promise.all(doors.map(({ host, port, word }) => new Promise((done) => {
-  const socket = net.connect({ host, port }, () => socket.write(word));
+Promise.all(doors.map(({ host, port, say }) => new Promise((done) => {
+  const socket = net.connect({ host, port }, () => socket.write(Buffer.from(say, 'hex')));
   const over = (answered) => (socket.destroy(), done(answered));
-  socket.on('data', () => over(true));
+  socket.on('data', (data) => data.includes('HERE') && over(true));
   socket.on('error', () => over(false));
   setTimeout(over, ms, false);
 }))).then((all) => { console.log(JSON.stringify(all)); process.exit(0); });
 `;
+
+/** The word, or for a name server a question that has the word for a name. */
+function knock(word: string, port: number): string {
+  if (port !== 53) return Buffer.from(`${word} `).toString('hex');
+  const asked = Buffer.concat([Buffer.from('000701000001000000000000', 'hex'), Buffer.from([word.length]), Buffer.from(word), Buffer.from('0000010001', 'hex')]);
+  return Buffer.concat([Buffer.from([0, asked.length]), asked]).toString('hex');
+}
 
 describe.runIf(DIR)('a real workspace on this computer', { timeout: 10 * MINUTE }, () => {
   let place: VmPlace;
@@ -164,10 +171,10 @@ describe.runIf(DIR)('a real workspace on this computer', { timeout: 10 * MINUTE 
       ...MAIL.map(({ port: at }) => [SERVER, at] as const), ...['192.168.77.10', '100.100.1.1', '2001:db8:77::10'].map((host) => [host, port] as const),
     ] as const;
     const reachable = [[SERVER, 80], [SERVER, 8787]] as const;
-    const doors = (who: string) => [...closed, ...reachable].map(([host, at], i) => ({ host, port: at, word: `${word}-${who}-${i} ` }));
+    const doors = (who: string) => [...closed, ...reachable].map(([host, at], i) => ({ host, port: at, word: `${word}-${who}-${i}`, say: knock(`${word}-${who}-${i}`, at) }));
     const arrived = (who: string): boolean[] => {
       const all = fs.readFileSync(KNOCKS, 'utf8').split('\n').concat(here.split(' '));
-      return doors(who).map((door) => all.includes(door.word.trim()));
+      return doors(who).map((door) => all.includes(door.word));
     };
     try {
       await promisify(execFile)(process.execPath, ['-e', KNOCKER, '', JSON.stringify({ doors: doors('mac'), ms: 3_000 * SLOWER })]);
@@ -235,7 +242,7 @@ describe.runIf(DIR)('a real workspace on this computer', { timeout: 10 * MINUTE 
     expect((await line.read('/work/results/kept.txt')).text).toBe('1234\n');
     const { entries } = await line.list('/work');
     expect(entries.map(({ name }) => name)).not.toContain('late');
-    const { head } = await line.run('others', `ls /proc | grep -c '^[0-9]' ; cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -c 'sleep 600'`, { waitMs: 20_000 });
+    const { head } = await line.run('others', `ls /proc | grep -c '^[0-9]' ; cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -c 'sleep [6]00'`, { waitMs: 20_000 });
     expect(head.split('\n')[1]).toBe('0');
 
     // An app that has crashed leaves it on. The next one sees that and can switch it off.

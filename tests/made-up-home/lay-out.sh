@@ -25,7 +25,8 @@ ip -n home link set lan1 up
 ip -n mac route add default via 192.168.77.1
 ip -n mac route add 169.254.169.254/32 dev lan0
 ip -n mac -6 route add default via 2001:db8:77::1
-ip -n home -6 route add local ::/0 dev lo
+# In the main table, so that the way back into the network of the home comes first.
+ip -n home -6 route add local ::/0 dev lo table main
 
 # The private network of the owner, as Tailscale makes one.
 ip link add net0 netns mac type veth peer name net1 netns home

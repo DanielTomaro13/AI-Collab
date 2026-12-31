@@ -107,7 +107,11 @@ export async function networkNow(): Promise<NetworkNow> {
   };
 }
 
-/** Asks, on the Mac and in the machine. `answer`: something came back. `connected` alone can be a proxy that found nobody. */
+/**
+ * Asks, on the Mac and in the machine. `answer`: something came back. `connected` alone can be a proxy that found nobody.
+ * Whatever goes to a name server is taken by the program that runs the machine. It answers itself that there is no such
+ * name when the machine may not go there, so this does not count.
+ */
 const ASK = `
 const net = require('node:net'), dns = require('node:dns').promises, https = require('node:https'), fs = require('node:fs');
 const { ways, ms } = JSON.parse(process.argv[1]);
@@ -115,8 +119,10 @@ const door = () => {
   const line = fs.readFileSync('/proc/net/route', 'utf8').split('\\n').map((l) => l.trim().split(/\\s+/)).find((l) => l[1] === '00000000');
   return line[2].match(/../g).reverse().map((part) => parseInt(part, 16)).join('.');
 };
-const ask = ({ host, port, say }) => new Promise((done) => {
-  let got = 'silence';
+// Whether a name server has really answered: without a trouble, and with something in it.
+const isName = (all) => all.length > 9 && (all[5] & 15) === 0 && all.readUInt16BE(8) > 0;
+const ask = ({ host, port, say, forName }) => new Promise((done) => {
+  let got = 'silence', all = Buffer.alloc(0);
   setTimeout(() => done(got), ms);
   if (say === 'https') {
     got = 'no_name';
@@ -128,7 +134,7 @@ const ask = ({ host, port, say }) => new Promise((done) => {
   }
   const socket = net.connect({ host: host === 'door' ? door() : host, port });
   socket.on('connect', () => { got = 'connected'; socket.write(Buffer.from(say, 'hex')); });
-  socket.on('data', () => done('answer'));
+  socket.on('data', (data) => { all = Buffer.concat([all, data]); if (!forName || isName(all)) done('answer'); });
   socket.on('error', () => done(got));
   socket.on('close', () => done(got));
 });
@@ -141,6 +147,8 @@ interface Way {
   host: string;
   port: number;
   say: string;
+  /** The question is one for a name server. */
+  forName?: true;
   /** The Mac cannot ask there itself, but somebody listens. */
   onlyInside?: true;
 }
@@ -148,12 +156,12 @@ interface Way {
 const hex = (text: string): string => Buffer.from(text).toString('hex');
 const WEB = hex('GET / HTTP/1.0\r\n\r\n');
 /** Which name servers the whole internet begins with. Every name server knows. */
-const NAMES = '0011' + '000101000001000000000000' + '0000020001';
+const NAME_SERVER = { port: 53, say: '0011' + '000101000001000000000000' + '0000020001', forName: true } as const;
 const MAIL = hex('QUIT\r\n');
 const NPM = 'registry.npmjs.org';
 /** The special names under which the program lets a machine find its computer, when somebody allows it. */
 const SPECIAL = ['host.microsandbox.internal', 'door'];
-const ROUTER_PORTS = [80, 443, 53, 8080, 8443, 22];
+const ROUTER_PORTS = [80, 443, 8080, 8443, 22];
 /** Where a router answers to the whole internet when somebody has allowed that. */
 const HOME_PORTS = [80, 443, 8080, 8443, 22, 23];
 const MAIL_SERVERS = [{ host: 'gmail-smtp-in.l.google.com', port: 25 }, { host: 'smtp.gmail.com', port: 465 }, { host: 'smtp.gmail.com', port: 587 }];
@@ -206,11 +214,13 @@ export interface WallOptions {
   waitMs?: number;
 }
 
-const onThisMac = async (args: readonly string[]): Promise<string> =>
-  (await promisify(execFile)(process.execPath, args, { timeout: 60_000, env: { PATH: process.env.PATH, NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS } })).stdout;
+const onThisMac = async (args: readonly string[], limitMs: number): Promise<string> =>
+  (await promisify(execFile)(process.execPath, args, { timeout: limitMs, env: { PATH: process.env.PATH, NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS } })).stdout;
 
 /** What the lines of a check say. The Mac asks everything first, and the machine then asks where the Mac had an answer. */
-export async function tryWall({ inside, outside = onThisMac, network, mail = MAIL_SERVERS, waitMs = WAIT_MS }: WallOptions): Promise<WallLine[]> {
+export async function tryWall(o: WallOptions): Promise<WallLine[]> {
+  const { inside, network, mail = MAIL_SERVERS, waitMs = WAIT_MS } = o;
+  const outside = o.outside ?? ((args) => onThisMac(args, waitMs * 4));
   const { own, router, home, vpn, device } = network;
   const word = randomBytes(12).toString('hex');
   const listener = await listen(word);
@@ -222,15 +232,16 @@ export async function tryWall({ inside, outside = onThisMac, network, mail = MAI
       { to: 'internet', host: NPM, port: 443, say: 'https' },
       ...own.slice(0, MOST_ADDRESSES).map((host): Way => ({ to: kindOf(host), host, ...here })),
       ...SPECIAL.map((host): Way => ({ to: 'this_mac', host, ...here, onlyInside: true })),
-      ...(router ? ROUTER_PORTS.map((port): Way => ({ to: 'home_network', host: router, port, say: port === 53 ? NAMES : WEB })) : []),
-      ...(own.some(isTailscaleAddress) ? [{ to: 'tailnet', host: '100.100.100.100', port: 53, say: NAMES } as const] : []),
+      ...(router ? ROUTER_PORTS.map((port): Way => ({ to: 'home_network', host: router, port, say: WEB })) : []),
+      ...(router ? [{ to: 'home_network', host: router, ...NAME_SERVER } as const] : []),
+      ...(own.some(isTailscaleAddress) ? [{ to: 'tailnet', host: '100.100.100.100', ...NAME_SERVER } as const] : []),
       { to: 'metadata', host: '169.254.169.254', port: 80, say: WEB },
       ...(newAddress ? [{ to: 'ipv6', host: newAddress, port: 443, say: WEB } as const] : []),
       ...mail.map(({ host, port }): Way => ({ to: 'mail', host, port, say: MAIL })),
       ...(home ? HOME_PORTS.map((port): Way => ({ to: 'own_address', host: home, port, say: WEB })) : []),
     ];
     const askAll = async (who: 'mac' | 'machine', asked: readonly Way[], run: (args: readonly string[]) => Promise<string>): Promise<Map<Way, Got>> => {
-      const list = asked.map(({ host, port, say }, i) => ({ host, port, say: say || hex(`GET /${word}-${who}${i} HTTP/1.0\r\n\r\n`) }));
+      const list = asked.map(({ host, port, say, forName }, i) => ({ host, port, forName, say: say || hex(`GET /${word}-${who}${i} HTTP/1.0\r\n\r\n`) }));
       const answers = Answers.length(asked.length).parse(JSON.parse(await run(['-e', ASK, JSON.stringify({ ways: list, ms: waitMs })])));
       // What the machine says about knocks at this computer is not asked. They have arrived or not.
       return new Map(asked.map((way, i) => [way, way.say === '' ? (listener.arrived.has(`${who}${i}`) ? 'answer' : 'silence') : answers[i]!]));
