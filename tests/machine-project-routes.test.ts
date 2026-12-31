@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AnswerResult, OwnerProof } from '../src/shared/connections.js';
+import { AppError } from '../src/shared/errors.js';
 import type { ProjectChoice, ProjectOffer } from '../src/shared/machines.js';
 import type { ThreadRecord } from '../src/shared/types.js';
 import { connect } from './connections-harness.js';
@@ -165,6 +166,21 @@ describe('the yes of the owner', () => {
     expect((await send(t.phone, thread, body)).body.result).toBe('taken');
   });
 
+  it('is not asked for as long as changes to another folder wait', async () => {
+    const t = await bootWithProjects();
+    const thread = await t.withMachine();
+    const body = { project: t.shop.id, media: false, suggests: false, proof: await sign(t, thread) };
+    const waits = vi.spyOn(t.server.changes, 'assertMayUse').mockImplementation(() => {
+      throw new AppError({ code: 'VALIDATION_ERROR', message: 'Others wait.', status: 409 });
+    });
+    expect((await lookAt(t.phone, thread, t.shop.id)).status).toBe(409);
+    expect((await send(t.phone, thread, body)).status).toBe(409);
+    expect(waits).toHaveBeenLastCalledWith(thread, expect.objectContaining({ id: t.shop.id }));
+    expect(t.s.chosen).toEqual([]);
+    waits.mockRestore();
+    expect((await send(t.phone, thread, body)).body.result).toBe('taken');
+  });
+
   it('is not enough for a folder that was taken off the list on the Mac meanwhile', async () => {
     const t = await bootWithProjects();
     const thread = await t.withMachine();
@@ -262,8 +278,11 @@ describe('a project that has its yes', () => {
 
     expect(await change({ bring: true, over: ['src/cart.ts'], part: ['src', ''] })).toEqual({ status: 200, body: { ok: true } });
     expect(t.s.changed).toEqual([[thread, { bring: true, over: ['src/cart.ts'], part: ['src', ''] }]]);
-    // Without its yes nothing brings it back.
+    // It was in there, and is out now: without its yes nothing brings it back.
+    await t.finish((await t.start(thread, 'parallel', { selectedAgents: ['claude'] })).id);
+    expect(t.stateOf(thread)).toBe('in');
     await t.phone.ask(base(thread), 'DELETE');
+    expect(t.server.machines.project.of(thread)).toMatchObject({ state: 'out' });
     for (const body of [{ putAgain: true }, { bring: true }, { again: true }]) expect(await change(body)).toMatchObject(none);
     expect([t.s.changed.length, t.stateOf(thread)]).toEqual([1, 'out']);
     expect((await change({ bring: true }, 'none')).status).toBe(404);

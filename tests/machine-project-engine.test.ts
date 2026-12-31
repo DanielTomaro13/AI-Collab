@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { resolveTurnAccess, snapshotRunAccess } from '../src/server/access.js';
+import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
 import { choiceOf } from '../src/shared/access.js';
 import type { ProviderId, RunRecord } from '../src/shared/types.js';
 import type { WaitingMessage } from '../src/shared/waiting.js';
+import { connect } from './connections-harness.js';
 import { AGENTS, closeAll, type Call } from './engine-harness.js';
 import { bootMachines, run, type MachineEngine } from './machines-engine.js';
 import { bootWithProjects, type WithProjects } from './project-stand-in.js';
@@ -83,17 +86,29 @@ describe('a run in a workspace', () => {
   it('never has a folder or a connection beside it', async () => {
     const t = await boot();
     const thread = await t.withProject();
+    const { repo } = t.server;
+    const { id: connection } = connect(repo.db);
     for (const body of [{ workspaceId: t.shop.id }, { workspaceId: t.shop.id, changeFiles: true }]) {
       expect((await t.api(`/api/threads/${thread}`, 'PATCH', body)).status).toBe(409);
     }
-    const asked = await t.start(thread, 'parallel', {
-      selectedAgents: ['claude'], content: run('ls'), access: { web: false, projectId: t.shop.id, changes: true, connections: ['c1'], machine: true },
-    }).catch((error: Error) => error);
-    if (!(asked instanceof Error)) await t.finish(asked.id);
-    for (const { req } of t.calls) {
-      expect(req.access?.projectDir ?? null).toBeNull();
-      expect(req.gateway?.tools.every(({ given }) => given.startsWith('workspace_')) ?? true).toBe(true);
-    }
+    // Not even when a run asks for them, or when they stand in the conversation, whoever wrote that.
+    repo.setProjectChanges(t.shop.id, true);
+    const refused = { problem: 'machine_not_together' };
+    const wants = { web: false, projectId: t.shop.id, changes: true, machine: true as const };
+    await expect(t.start(thread, 'parallel', { selectedAgents: ['claude'], access: wants })).rejects.toMatchObject(refused);
+    repo.updateThread(thread, { workspaceId: t.shop.id, changeFiles: true });
+    await expect(ask(t, thread, 'claude', run('ls'))).rejects.toMatchObject(refused);
+    expect(t.calls).toEqual([]);
+    const machine = t.server.engine.machineHere(thread)!;
+    expect(machine.project).toMatchObject({ name: 'shop' });
+    const access = snapshotRunAccess({
+      repo, adapters: t.server.adapters, config: t.server.config, agents: ['claude'], machine,
+      thread: { webAccess: false, workspaceId: t.shop.id, changeFiles: true, connections: [connection] },
+    });
+    expect(access).toMatchObject({ projectId: null, changes: false, agents: { claude: { files: false, changes: false, machine: true } }, machine: { project: { id: t.shop.id } } });
+    expect([access.connections, access.agents.claude!.connections]).toEqual([undefined, undefined]);
+    const turn = resolveTurnAccess({ repo, adapters: t.server.adapters, config: t.server.config, snapshot: access, agent: 'claude', machineAgents: machine.agents });
+    expect([turn!.machine, turn!.projectDir, turn!.connections]).toEqual([true, null, undefined]);
   });
 
   it('writes down in the answer what came back from the project', async () => {
@@ -142,6 +157,19 @@ describe('whoever may not read files', () => {
     const other = await auto(t, await t.withMachine('Another one'), 'Search X for what people say about this today.');
     await t.finish(other.id);
     expect(other.selectedAgents).toEqual(['grok']);
+  });
+
+  it('does not take over from one at its limit', async () => {
+    const { t, thread } = await lowered();
+    await t.lower({ withoutAgents: ['codex', 'antigravity'] });
+    const claude = t.server.adapters.getAdapter('claude') as MockProviderAdapter;
+    const code = async (where: string) => {
+      t.server.adapters.resetCircuit('claude');
+      claude.setFaultOptions({ failWithCode: 'CLI_SUBSCRIPTION_CAP', resetsAtMs: Date.now() + 60_000 });
+      return t.finish((await auto(t, where, 'Fix this TypeScript function')).id);
+    };
+    expect(await code(thread)).toMatchObject({ status: 'failed', selectedAgents: ['claude'] });
+    expect(await code(await t.withMachine('Another one'))).toMatchObject({ status: 'completed', selectedAgents: ['grok'] });
   });
 
   it('does its step in a Relay without it, and that is said', async () => {
@@ -221,15 +249,20 @@ describe('a folder that was taken off the list on the Mac', () => {
     expect(answerOf(t, asked.id)).toMatchObject({ errorCode: 'MACHINE_ENDED' });
   });
 
-  it('keeps everybody out while a copy of it is in there, and says why', async () => {
+  it('is not what the next question is about, and still nobody without the right to files gets in', async () => {
     const t = await boot();
+    t.limit('grok', NOT_FILES);
     const thread = await t.withProject();
     await t.finish((await ask(t, thread, 'claude', run('ls'))).id);
     t.server.repo.deleteProject(t.shop.id);
+    const other = await ask(t, thread, 'grok', run('ls'));
+    await t.finish(other.id);
+    expect(t.notices(other.id)).toEqual([KEPT_OUT]);
     const asked = await ask(t, thread, 'claude', run('ls'));
-    await t.finish(asked.id);
-    expect(t.of('direct').map(hadIt)).toEqual([true, false]);
-    expect(t.notices(asked.id)).toEqual(['Claude answers without the workspace. “shop” is in it, and that folder is not on the list on your Mac any more. Take it out to use the workspace again.']);
+    expect(await t.finish(asked.id)).toMatchObject({ status: 'completed' });
+    expect(t.of('direct').map(hadIt)).toEqual([true, false, true]);
+    expect(t.accessOf(asked.id).machine).toEqual({ knowsYou: false });
+    expect([t.stateOf(thread), t.isInside(thread)]).toEqual(['out', false]);
   });
 
   it('asks nothing when it has not gone in yet, until the owner wants the answer without it', async () => {

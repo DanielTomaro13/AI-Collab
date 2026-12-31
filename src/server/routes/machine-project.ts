@@ -55,7 +55,7 @@ export function registerProjectRoutes(
   app: Hono<AppEnv>, authed: MiddlewareHandler<AppEnv>, deps: PartDeps & { changes: Pick<ChangeService, 'assertMayUse'> },
 ): ProjectDoor {
   const { repo, machines, changes } = deps;
-  const { keyOf, prove, challengeOf } = ownerDoor(deps);
+  const { prove, challengeOf } = ownerDoor(deps);
   /** For the next conversation that a device begins. */
   const permissions = new Permissions();
   const nameOf = ({ project, media }: Pick<ProjectChoice, 'project' | 'media'>): string => `${media ? 'with' : 'without'} media ${project}`;
@@ -73,18 +73,18 @@ export function registerProjectRoutes(
     if (thread && !thread.machine?.isOn) throw refuse(409, 'Switch the workspace on first. Then a copy of a project can go in.');
   }
 
-  function assertMaySuggest(id: string, threadId: string | null): void {
+  /** A folder from the list, as long as no changes to another one wait in this conversation. */
+  function assertMayBeThere(id: string, thread: ThreadRecord | null, suggests: boolean): void {
     assertProjectExists(repo, id);
     const project = repo.getProject(id)!;
-    assertOpenForChanges(project);
-    if (threadId !== null) changes.assertMayUse(threadId, project);
+    if (suggests) assertOpenForChanges(project);
+    if (thread) changes.assertMayUse(thread.id, project);
   }
 
   /** What cannot be is refused before the yes counts, so that nobody says it in vain. */
   function assertMayChoose({ project, suggests }: ProjectChoice, thread: ThreadRecord | null): void {
     assertWorkspace(thread);
-    assertProjectExists(repo, project);
-    if (suggests) assertMaySuggest(project, thread?.id ?? null);
+    assertMayBeThere(project, thread, suggests);
   }
 
   async function look(c: Context<AppEnv>, thread: ThreadRecord | null): Promise<Response> {
@@ -103,7 +103,6 @@ export function registerProjectRoutes(
     const { proof, ...choice } = await read(c, ChooseSchema);
     const auth = c.get('auth');
     const answer = (result: AnswerResult) => c.json({ result }, STATUS[result]);
-    if (!keyOf(auth)) return answer('no_key');
     assertMayChoose(choice, thread);
     const proved = prove(auth, actFor(thread?.id ?? null, choice), proof);
     if (proved !== 'ok') return answer(proved);
@@ -118,13 +117,13 @@ export function registerProjectRoutes(
   app.post('/api/threads/:id/project', authed, (c) => choose(c, threadOf(c)));
 
   app.patch('/api/threads/:id/project', authed, async (c) => {
-    const { id } = threadOf(c);
+    const thread = threadOf(c);
     const change = await read(c, ChangeSchema);
-    const here = machines.project.of(id);
+    const here = machines.project.of(thread.id);
     // One that was taken out has no yes any more.
     if (!here || here.state === 'out') throw refuse(409, 'There is no project in the workspace.');
-    if (change.suggests) assertMaySuggest(here.project, id);
-    await machines.project.change(id, change);
+    if (change.suggests) assertMayBeThere(here.project, thread, true);
+    await machines.project.change(thread.id, change);
     return c.json({ ok: true });
   });
 

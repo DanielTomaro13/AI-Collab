@@ -92,6 +92,12 @@ export async function bootWithProjects(opts: Parameters<typeof bootMachines>[0] 
       opened.push(o);
       const open = await openTurn(o);
       const row = rows.get(o.threadId);
+      // Its folder was taken off the list on the Mac, so what is in there goes.
+      if (open && row?.state === 'in' && !repo.getProject(row.choice.project)) {
+        fs.rmSync(t.at(o.threadId, nameOf(row.choice.project)), { recursive: true });
+        row.state = 'out';
+        return open;
+      }
       if (!open || !row || o.withoutProject) return open;
       if (row.state === 'lost') {
         await open.close();

@@ -7077,24 +7077,20 @@ export class OrchestrationEngine {
     return { knowsYou: thread.machine.knowsYou, agents, ...(project ? { project } : {}) };
   }
 
-  /** The project whose copy is in the workspace of a conversation, or goes in with the next question. */
+  /**
+   * The project whose copy is in the workspace of a conversation, or goes in with the next question. Not one that the owner has
+   * taken off the list on the Mac since: its copy is taken out before the next answer begins there.
+   */
   private projectIn(threadId: string): MachineProject | undefined {
     const here = this.machines.project.of(threadId);
-    if (!here || here.state === 'out') return undefined;
-    return { id: here.project, name: here.name, suggests: here.suggests && this.repo.getProject(here.project)?.changes === true };
-  }
-
-  /** A copy is in there of a folder that the owner has taken off the list on the Mac since. */
-  private isWithdrawn(threadId: string): boolean {
-    const here = this.machines.project.of(threadId);
-    return here?.state === 'in' && !this.repo.getProject(here.project);
+    const folder = here && this.repo.getProject(here.project);
+    if (!here || here.state === 'out' || (here.state === 'in' && !folder)) return undefined;
+    return { id: here.project, name: here.name, suggests: here.suggests && folder?.changes === true };
   }
 
   /** Whom the owner lets into the workspace of a conversation now. Whoever may not read files gets into none with files of the owner. */
   private agentsIn(threadId: string): ProviderId[] {
-    const agents = this.machines.agentsFor(threadId);
-    if (agents.length === 0 || this.isWithdrawn(threadId)) return [];
-    return agents.filter((id) => this.machines.project.mayWorkThere(threadId, id));
+    return this.machines.agentsFor(threadId).filter((id) => this.machines.project.mayWorkThere(threadId, id));
   }
 
   /** Its program is one that can, and does not cost anything there. */
@@ -7118,7 +7114,6 @@ export class OrchestrationEngine {
     const here = this.machines.project.of(threadId);
     const isKeptOut = this.canUseMachine(agent) && this.machines.agentsFor(threadId).includes(agent) && !this.agentsIn(threadId).includes(agent);
     if (!here || !isKeptOut) return null;
-    if (this.isWithdrawn(threadId)) return `“${here.name}” is in it, and that folder is not on the list on your Mac any more. Take it out to use the workspace again.`;
     const unread = `and you have not let ${agentName(agent)} read files.`;
     return here.state === 'out' ? `“${here.name}” was in it, ${unread} Start fresh lets it in.` : `“${here.name}” is in it, ${unread}`;
   }
@@ -7150,8 +7145,8 @@ export class OrchestrationEngine {
   }
 
   /**
-   * For an agent that was to have the workspace of its run and is not let in any more. Throws when only a project is missing that
-   * has not gone in yet, because the question was meant for that. Null: there is nothing to say about it.
+   * For an agent that was to have the workspace of its run and is not let in any more. Throws when only the project is missing
+   * for which the question was meant. Null: there is nothing to say about it.
    */
   private whyNotLetIn(runId: string, agent: ProviderId): string | null {
     const run = this.repo.getRun(runId);
