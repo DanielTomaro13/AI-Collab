@@ -77,6 +77,19 @@ describe('from which version on', () => {
     expect(read).toHaveBeenCalledTimes(4);
   });
 
+  it('is asked for once a day when nothing is started, however often somebody looks', async () => {
+    const read = vi.fn(async () => from('0.8.7'));
+    const { one, clock } = versions(read);
+    await one.look();
+    clock.now += DAY - 1;
+    expect(await one.lookDaily()).toEqual({ isAllowed: true, lookedAt: 1_000 * DAY });
+    expect(read).toHaveBeenCalledTimes(1);
+    clock.now += 1;
+    expect(await one.lookDaily()).toEqual({ isAllowed: true, lookedAt: clock.now });
+    await one.look();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it('is only read, and nothing is said about this computer', async () => {
     const seen: http.IncomingMessage[] = [];
     const { asked } = await npm((request, response) => (seen.push(request), response.end(from('9.0.0'))));

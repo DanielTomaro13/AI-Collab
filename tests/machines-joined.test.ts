@@ -99,14 +99,12 @@ describe('the app and the real place', () => {
     await expect(other.machines.wake(other.id)).rejects.toThrow('older rules');
   });
 
-  it('looks from time to time whether the program is still allowed, while workspaces are on', async () => {
-    const { machines, read } = await joined();
-    read.length = 0;
-    machines.tidy();
-    await expect.poll(() => read.length).toBe(1);
-    await machines.lower({ isOn: false });
-    machines.tidy();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(read.length).toBe(1);
+  it('looks from time to time whether the program is still allowed, but not while workspaces are off', async () => {
+    const [on, off] = [await joined(), await joined()];
+    await off.machines.lower({ isOn: false });
+    off.machines.tidy();
+    on.machines.tidy();
+    await expect.poll(() => on.read.length).toBe(1);
+    expect(off.read).toEqual([]);
   });
 });

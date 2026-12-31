@@ -15,6 +15,8 @@ const LIMIT_MS = 4_000;
 const MAX_BYTES = 4_096;
 /** Two starts right after each other look once. */
 const FRESH_MS = 5 * 60_000;
+/** While nothing is started, once a day is enough. */
+const DAY_MS = 24 * 60 * 60_000;
 
 const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 const FileSchema = z.object({ microsandbox: z.object({ from: z.string().regex(VERSION) }) });
@@ -59,11 +61,16 @@ export class AllowedVersions {
     return { isAllowed: seen === null || !isOlder(this.o.version, seen.from), lookedAt: seen?.at ?? null };
   }
 
-  /** Belongs before each start, and once a day. Whoever cannot be reached changes nothing. */
-  async look(): Promise<Allowed> {
+  /** Belongs before each start. Whoever cannot be reached changes nothing. */
+  look = (): Promise<Allowed> => this.lookAfter(FRESH_MS);
+
+  /** Asks only when nobody has asked for a day, however often this is called. */
+  lookDaily = (): Promise<Allowed> => this.lookAfter(DAY_MS);
+
+  private async lookAfter(ms: number): Promise<Allowed> {
     const seen = this.seen();
     const age = seen ? this.now() - seen.at : Infinity;
-    if (age >= 0 && age < FRESH_MS) return this.known();
+    if (age >= 0 && age < ms) return this.known();
     try {
       const { microsandbox } = FileSchema.parse(JSON.parse(await (this.o.read ?? (() => readPublic(this.o.network)))()));
       replaceFile(this.file, JSON.stringify({ from: microsandbox.from, at: this.now() } satisfies Seen));

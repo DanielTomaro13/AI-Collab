@@ -208,7 +208,7 @@ export interface VmPlace extends Place {
    * has changed. `wall` is what to keep, `words` why nothing may start.
    */
   mayStart(wall: WallCheck | null): Promise<{ words: string | null; wall: WallCheck | null }>;
-  /** Belongs once a day. Asks nobody as long as nothing is set up. */
+  /** Asks at most once a day, and nobody as long as nothing is set up. */
   lookAtVersion(): Promise<Allowed>;
   /** What the machine takes on the disk of this computer. */
   bytes(ref: string): Promise<number>;
@@ -427,7 +427,7 @@ export function vmPlace(options: VmOptions): VmPlace {
       }
     },
 
-    lookAtVersion: async () => (readPrepared(folder) ? allowed.look() : allowed.known()),
+    lookAtVersion: async () => (readPrepared(folder) ? allowed.lookDaily() : allowed.known()),
 
     async make({ id, size }, say) {
       const ref = `vm-${id}`;
