@@ -156,6 +156,24 @@ describe('requests that name something that does not exist', () => {
   });
 });
 
+it('never writes notes over that another device has changed, and takes the same change twice', async () => {
+  const e = await bootEngine();
+  type Notes = { profile: { id: string; contentMd: string; updatedAt: number } };
+  const { profile } = (await e.api<Notes>('/api/profiles', 'POST', { name: 'About me', kind: 'user_default', contentMd: 'Teacher' })).body;
+  const save = (contentMd: string, basedOn?: number) => e.api<Notes>(`/api/profiles/${profile.id}`, 'PATCH', { contentMd, basedOn });
+  const now = vi.spyOn(Date, 'now');
+  cleanups.push(() => now.mockRestore());
+  now.mockReturnValue(profile.updatedAt + 5);
+  expect((await save('Baker', profile.updatedAt)).status).toBe(200);
+  // The answer to it was lost on the way.
+  expect((await save('Baker', profile.updatedAt)).status).toBe(200);
+  expect((await save('Pilot', profile.updatedAt)).status).toBe(409);
+  expect(e.server.repo.getProfile(profile.id)!.contentMd).toBe('Baker');
+  expect((await save('Pilot', profile.updatedAt + 5)).status).toBe(200);
+  // A page from before this update says nothing about it.
+  expect((await save('Sailor')).status).toBe(200);
+});
+
 it('says that the disk is full instead of only that something went wrong', async () => {
   const e = await bootEngine();
   const { id } = e.thread();

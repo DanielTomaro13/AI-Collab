@@ -467,6 +467,7 @@ export function App() {
     null
   );
   const [profileSheetOpen, setProfileSheetOpen] = useState(false);
+  const [newNotesAbout, setNewNotesAbout] = useState<ProfileRecord['kind']>('project');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [workOpen, setWorkOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
@@ -1129,6 +1130,21 @@ export function App() {
   useEffect(() => {
     if (canUseLiveSession && (workOpen || aisSheet.open)) void refreshUsage();
   }, [canUseLiveSession, workOpen, aisSheet.open, refreshUsage]);
+
+  // And all of it can be changed on another device, while it stands open here.
+  const showsKnown = aisSheet.open || profileSheetOpen;
+  useEffect(() => {
+    if (!canUseLiveSession || !showsKnown) return;
+    void refreshProfiles();
+    const look = () => {
+      if (document.visibilityState !== 'visible') return;
+      void refreshProfiles();
+      void refreshAccess();
+      void refreshUsage();
+    };
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
+  }, [canUseLiveSession, showsKnown, refreshProfiles, refreshAccess, refreshUsage]);
 
   /** Shows the way of working that a conversation is stored with. */
   const showSetup = useCallback((thread: ThreadRecord) => {
@@ -3108,13 +3124,17 @@ export function App() {
         .catch((err: unknown) => {
           if (!(err instanceof ApiClientError && err.status === 404)) throw err;
         })
-        .then(() => removeCachedThreadSnapshot(threadId))
+        .then(() => {
+          // What waited for a yes in it is gone as well.
+          reloadMemorySoon();
+          return removeCachedThreadSnapshot(threadId);
+        })
         .catch(() => {
           deletedIdsRef.current.delete(threadId);
           void refreshThreads();
         });
     },
-    [refreshThreads]
+    [refreshThreads, reloadMemorySoon]
   );
 
   // The page may never come back to a timer once it is hidden.
@@ -4167,7 +4187,9 @@ export function App() {
 
       <ProfileSheet
         open={profileSheetOpen}
-        profiles={profiles}
+        startWith={newNotesAbout}
+        profiles={knownProfiles}
+        online={canUseLiveSession && online}
         activeThreadProfileId={activeThread?.profileId ?? null}
         activeThreadUseUserProfile={activeThread?.useUserProfile ?? true}
         hasConversation={activeThreadId !== null}
@@ -4233,7 +4255,10 @@ export function App() {
         onRefreshUsage={handleRefreshUsage}
         onChangeLimit={handleChangeAccessLimit}
         onReloadAccess={() => void refreshAccess()}
-        onOpenAboutYou={() => setProfileSheetOpen(true)}
+        onOpenNotes={(about) => {
+          setNewNotesAbout(about);
+          setProfileSheetOpen(true);
+        }}
         onOpenConnections={() => {
           closeAroundAis();
           librarySheet.show('connections');

@@ -614,6 +614,15 @@ button:disabled {
   min-width: min-content;
 }
 
+/* The words may break. Only when that is not enough does the next button go below it. A field beside a button gets narrower instead. */
+.drawer-controls .drawer-new-row {
+  flex-wrap: wrap;
+}
+
+.drawer-controls .drawer-new-row .btn-primary {
+  flex-basis: 0;
+}
+
 .profile-select-inline {
   width: 100%;
   min-height: 40px;
@@ -3748,6 +3757,10 @@ select.field-input {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.settings-card[hidden] {
+  display: none;
 }
 
 .settings-row {

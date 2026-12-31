@@ -67,7 +67,7 @@ AI-Collab exposes a JSON REST API and a thread-scoped Server-Sent Events (SSE) s
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/profiles` | Lists local `user_default` and `project` profiles stored in `data/ai-collab.db`. | `200` `{ "profiles": ProfileRecord[] }` |
 | `POST` | `/api/profiles` | Creates a profile (`user_default` max 2k chars, `project` max 4k chars). | Body: `{ name, kind, contentMd }` → `201` `{ profile }` |
-| `PATCH` | `/api/profiles/:id` | Updates profile name and/or Markdown content. | Body: `{ name?, contentMd? }` → `200` `{ profile }` |
+| `PATCH` | `/api/profiles/:id` | Updates profile name and/or Markdown content. | Body: `{ name?, contentMd?, basedOn? }` → `200` `{ profile }`. `basedOn` is the `updatedAt` of the version that was changed; `409` when another device was faster |
 | `DELETE` | `/api/profiles/:id` | Deletes a profile (detaches from any threads via `ON DELETE SET NULL`). | `200` `{ ok: true }` |
 
 ### What Is Remembered

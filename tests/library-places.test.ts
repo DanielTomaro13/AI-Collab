@@ -176,6 +176,14 @@ describe('the screens', () => {
     expect(shown(ThreadDrawer, { ...list, onOpenLibrary: nothing })).toContain('>Library</button>');
   });
 
+  it('name who can be asked in an empty list, and where to begin when nobody can', () => {
+    const list = (providers: object[]) =>
+      renderToStaticMarkup(createElement(ThreadDrawer as never, { open: true, threads: [], activeThreadId: null, saved: null, profiles: [], providers, online: true, isDeleted: () => false }));
+    const missing = { provider: 'claude', enabled: true, ready: false, authStatus: 'missing', circuitState: 'closed', capabilities: {} };
+    expect(list([{ ...missing, ready: true, authStatus: 'ok' }])).toContain('Start one to ask Claude.');
+    expect(list([missing])).toContain('Set up an AI first. “Your AIs” below says how.');
+  });
+
   it('ask in the message box what the chosen thing asks', () => {
     const box = (question?: string) =>
       draw(

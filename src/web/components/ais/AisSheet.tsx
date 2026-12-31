@@ -42,7 +42,8 @@ export interface AisSheetProps {
   onRefreshUsage: () => Promise<void>;
   onChangeLimit: (id: ProviderId, patch: AccessLimitPatch) => Promise<void>;
   onReloadAccess: () => void;
-  onOpenAboutYou: () => void;
+  /** The notes about the owner and the projects, with a tap on one of the two. */
+  onOpenNotes: (about: ProfileRecord['kind']) => void;
   onOpenConnections: () => void;
   /** A connection was taken away from an AI, and scheduled tasks may go by it. */
   onLowered: () => void;

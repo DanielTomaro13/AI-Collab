@@ -317,10 +317,9 @@ export function ThreadDrawer({
               <div className="option-card-desc">
                 {filter === 'active'
                   ? 'Nothing is new, running or waiting for you.'
-                  : `Start one to ask ${joinNames(
-                      agents.map((id) => agentName(id)),
-                      'or'
-                    )}.`}
+                  : agents.length > 0
+                    ? `Start one to ask ${joinNames(agents.map(agentName), 'or')}.`
+                    : 'Set up an AI first. “Your AIs” below says how.'}
               </div>
               {threads.length === 0 && (
                 <div className="readiness-strip">

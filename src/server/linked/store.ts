@@ -56,7 +56,7 @@ export class LinkedStore {
 
   /** Oldest first, also those that were removed. */
   all(): LinkedAi[] {
-    const all = this.db.all<LinkedRow>('SELECT * FROM linked_ais ORDER BY created_at, id').map(toLinkedAi);
+    const all = this.db.all<LinkedRow>('SELECT * FROM linked_ais ORDER BY created_at, rowid').map(toLinkedAi);
     setLinkedNames(all);
     return all;
   }

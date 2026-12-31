@@ -102,6 +102,21 @@ describe('a question that a button or a task sent', () => {
     expect(questions(t, id).map(([, typed]) => typed)).toEqual([false, false, true]);
   });
 
+  it('is compared only with questions of about its size, however long the conversation is', async () => {
+    const t = await bootEngine();
+    const { id } = t.thread();
+    const ask = (content: string) => t.server.repo.createMessage({ threadId: id, role: 'user', kind: 'prompt', content, status: 'completed' });
+    const question = 'Every morning: the news.';
+    [question, ` ${question.toUpperCase()} `, 'x'.repeat(60_000)].forEach(ask);
+    expect(t.server.repo.listQuestionsLike(id, question)).toHaveLength(2);
+    await send(t, id, question);
+    expect(questions(t, id).at(-1)).toEqual([question, false]);
+    // One way of writing an accent takes three times the room of the other.
+    const accents = '\uac01'.repeat(5000);
+    ask(accents.normalize('NFD'));
+    expect(t.server.repo.listQuestionsLike(id, accents)).toHaveLength(1);
+  });
+
   it('does not take the mark from what the owner typed before', async () => {
     const t = await bootEngine();
     const { id } = t.thread();

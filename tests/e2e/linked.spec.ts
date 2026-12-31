@@ -489,9 +489,11 @@ test('one that is switched off here is not offered any more, and comes back', as
     await done(page);
     await expect(chip(page, 'Study')).toBeVisible();
     await expect(chip(page, 'Garage')).toHaveCount(0);
+    // From the list, without going to its page first.
     await openAis(page);
+    await ais.getByRole('button', { name: 'Switch on Garage' }).click();
+    await expect(ais.getByRole('button', { name: 'Switch on Garage' })).toHaveCount(0);
     await openAi(page, 'Garage');
-    await garage.click();
     await expect(garage).toBeChecked();
   } finally {
     await mac.stop();

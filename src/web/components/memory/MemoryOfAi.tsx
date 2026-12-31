@@ -26,12 +26,12 @@ export interface MemoryOfAiProps {
 
 /** On the page of an AI: what it remembers. The lines are in `MemoryHere`. */
 export function MemoryOfAi(props: MemoryOfAiProps) {
-  const { loaded } = useContext(MemoryHere);
+  const { loaded, online } = useContext(MemoryHere);
+  // The page itself says that the Mac cannot be reached.
+  if (!loaded && !online) return null;
   return (
-    <section className="settings-card memory-of-ai" aria-labelledby="memory-of-ai-title">
-      <h3 id="memory-of-ai-title" className="card-heading">
-        What it remembers
-      </h3>
+    <section className="settings-card memory-of-ai" aria-label="What it remembers">
+      <h3 className="card-heading">What it remembers</h3>
       {loaded ? <Lines {...props} /> : <NotThere />}
       <GoesAlong agent={props.agent} threadId={props.threadId} />
     </section>

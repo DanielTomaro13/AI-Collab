@@ -318,6 +318,8 @@ Less and More guide Auto and team plans. An agent that you pick or name yourself
 - **The list** says who is ready, who is at work and in which conversation, and how full each subscription is. Below are what they all know, your project folders, and **Add an AI** with the lines for your Mac.
 - **The page of one AI** says how full each of its limits is and what it did lately, also what ran by itself. There you choose **Less**, **Normal**, or **More**, and [what it may use](#what-agents-may-use) at most. You also see its models and what it remembers.
 
+![Three screens on a phone: the list "Your AIs" with the state of each one and how full its subscription is, the page of Claude with its limits and what it did, and the page "Remembered" with a sentence that waits for a yes and the lines below it](docs/images/your-ais.png)
+
 ### What they remember
 
 Something that should hold in every conversation, such as "Use euros" or "The shop is closed on Mondays", you say once.

@@ -106,7 +106,7 @@ async function open(news: Partial<AisSheetProps> & { memory?: Partial<MemoryView
   const app = {
     providers: THE_FOUR, usage: USAGE, access: ACCESS, accessFailed: false, services: connected([NOTES]), profiles: [], threadId: null,
     change: '', online: true, onCheckAgain: vi.fn(async () => true), onReconnect: vi.fn(nothing), onSwitchLinked: vi.fn(nothing),
-    onRefreshUsage: vi.fn(nothing), onChangeLimit: vi.fn(nothing), onReloadAccess: vi.fn(), onOpenAboutYou: vi.fn(),
+    onRefreshUsage: vi.fn(nothing), onChangeLimit: vi.fn(nothing), onReloadAccess: vi.fn(), onOpenNotes: vi.fn(),
     onOpenConnections: vi.fn(), onLowered: vi.fn(), onOpenWork: vi.fn(), onOpenThread: vi.fn(), onToast: vi.fn(), ...changed,
   };
   let sheet!: AisSheetState;
@@ -116,8 +116,9 @@ async function open(news: Partial<AisSheetProps> & { memory?: Partial<MemoryView
   };
   const draw = (more: Partial<typeof app> = {}) =>
     act(async () => {
-      const state = { ...NO_MEMORY_STATE, loaded: memory !== null, view: { ...EMPTY_MEMORY, ...memory } };
-      root.render(createElement(MemoryHere.Provider, { value: state }, createElement(App, { ...app, ...more })));
+      const props = { ...app, ...more };
+      const state = { ...NO_MEMORY_STATE, online: props.online, loaded: memory !== null, view: { ...EMPTY_MEMORY, ...memory } };
+      root.render(createElement(MemoryHere.Provider, { value: state }, createElement(App, props)));
     });
   await draw();
   await act(async () => (page === 'memory' ? sheet.showMemory() : page ? sheet.showAi(page) : sheet.show()));
@@ -129,7 +130,7 @@ async function open(news: Partial<AisSheetProps> & { memory?: Partial<MemoryView
     sheet: () => sheet,
     text: () => seen().textContent!.replaceAll('\u00a0', ' '),
     card: (label: string) => seen().querySelector<HTMLElement>(`section[aria-label="${label}"]`),
-    rows: () => [...seen().querySelectorAll('section[aria-label="Your AIs"] li > button')].map((one) => one.getAttribute('aria-label')),
+    rows: () => [...seen().querySelectorAll('section[aria-label="Your AIs"] li > .ai-row')].map((one) => one.getAttribute('aria-label')),
     button: (name: string) => buttons().find((one) => nameOf(one) === name) as HTMLButtonElement,
     tap: (name: string) => act(async () => buttons().find((one) => nameOf(one) === name)!.click()),
   };
@@ -191,7 +192,18 @@ describe('the list of all AIs', () => {
     expect(list.seen().querySelector<HTMLDetailsElement>('.add-an-ai')!.open).toBe(false);
   });
 
-  it('keeps a linked AI that is switched off, whose switch is on its page, and what a removed one has cost', async () => {
+  it('switches a linked AI on again right there', async () => {
+    const [study, garage] = linkedViewsOf();
+    const off = { ...garage!, state: 'off', isOn: false } as LinkedView;
+    const list = await open({ providers: mac(THE_FOUR, [study!, off]) });
+    expect([...list.seen().querySelectorAll('li > .pill-btn')].map((one) => one.getAttribute('aria-label'))).toEqual(['Switch on Garage']);
+    await list.tap('Switch on Garage');
+    expect(list.app.onSwitchLinked).toHaveBeenCalledExactlyOnceWith(GARAGE.id, true);
+    await list.draw({ online: false });
+    expect(list.button('Switch on Garage')).toBeUndefined();
+  });
+
+  it('keeps a linked AI that is switched off, and what a removed one has cost', async () => {
     const [study, garage] = linkedViewsOf({ state: 'off', isOn: false });
     const list = await open({ providers: mac([health('claude')], [study!, garage!]), usage: { providers: [used(CLOUD_ID, [], { messages: 3, costUsd: 0.03 }), used('grok', [], { messages: 9 })] } });
     expect(list.rows()).toEqual([
@@ -208,6 +220,10 @@ describe('the list of all AIs', () => {
     for (const words of ['claude auth login', 'agy login', 'npm run grok:login', 'npm run codex:login', 'npm run ais']) {
       expect(fold.textContent).toContain(words);
     }
+    // It is what helps now, so it does not stand below everything else.
+    const cards = (one: typeof list) => [...one.seen().children].map((el) => el.getAttribute('aria-label') ?? el.querySelector('summary')!.textContent);
+    expect(cards(list)).toEqual(['Your AIs', 'Add an AI', 'What they all know', 'Project folders']);
+    expect(cards(await open())).toEqual(['Your AIs', 'What they all know', 'Project folders', 'Add an AI']);
   });
 
   it('has only names while the Mac cannot be reached', async () => {
@@ -242,6 +258,15 @@ describe('the list of all AIs', () => {
     );
   });
 
+  it('leads to the notes that were tapped', async () => {
+    const onOpenNotes = vi.fn();
+    const list = await open({ onOpenNotes });
+    const rows = () => [...list.card('What they all know')!.querySelectorAll('button')];
+    await act(async () => rows()[0]!.click());
+    await act(async () => rows()[2]!.click());
+    expect(onOpenNotes.mock.calls).toEqual([['user_default'], ['project']]);
+  });
+
   it('has the folders with what may happen in them, and the commands for the Mac', async () => {
     const folders = (await open()).card('Project folders')!;
     expect([...folders.querySelectorAll('li')].map((one) => one.textContent)).toEqual([
@@ -262,6 +287,23 @@ describe('the page of an AI', () => {
       'How full it is', 'What it did', 'What it may use', 'What it remembers', 'Its models', 'Beside this app',
     ]);
     expect(page.card('Can it answer now')!.textContent).toMatch(/^ReadyYour subscription\. Checked .+Check again$/);
+  });
+
+  it('sets a command in what the Mac says about it apart from the words', async () => {
+    const detail = 'Runs without the macOS sandbox, which does not work here. `npm run doctor` shows why.';
+    const now = (await open({ providers: [health('claude', { detail })] }, 'claude')).card('Can it answer now')!;
+    expect(now.querySelector('code')!.textContent).toBe('npm run doctor');
+    expect(now.textContent).not.toContain('`');
+  });
+
+  it('gives no two things one name when pages stand behind one another', async () => {
+    const list = await open({ memory: { lines: [line(1)] } });
+    for (const id of ['claude', 'grok'] as const) await act(async () => list.sheet().showAi(id));
+    await act(async () => list.sheet().showMemory());
+    const ids = [...list.place.querySelectorAll('[id]')].map(({ id }) => id);
+    expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
+    // Lines stand in cards, as everything on the other pages does.
+    expect(list.seen().querySelector('.settings-card > .card-heading')!.textContent).toBe('For all AIs');
   });
 
   it('has the way back in only for itself', async () => {
@@ -472,6 +514,28 @@ describe('the page of an AI', () => {
     await page.draw({ online: true });
     expect(api.getAgentJobs).toHaveBeenCalledOnce();
     expect(page.card('What it may use')).not.toBeNull();
+  });
+
+  it('says only once that the Mac cannot be reached', async () => {
+    const page = await open({ online: false, memory: null }, 'claude');
+    expect(page.text().match(/Your Mac cannot be reached/g)).toHaveLength(1);
+    expect(page.card('What it remembers')).toBeNull();
+    await page.draw({ online: true });
+    expect(page.card('What it remembers')).not.toBeNull();
+  });
+
+  it('keeps a line that is being written when the Mac is gone for a moment', async () => {
+    const page = await open({}, 'claude');
+    await page.tap('Add something');
+    const field = () => page.card('What it remembers')!.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), 'Prices are in');
+      field().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.draw({ online: false });
+    expect(field().value).toBe('Prices are in');
+    await page.draw({ online: true });
+    expect(field().value).toBe('Prices are in');
   });
 
   it('stays as it was while "Remembered" lies on it', async () => {

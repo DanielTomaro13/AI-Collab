@@ -222,6 +222,11 @@ describe('the sheet of a task', () => {
     expect(openedAis).toEqual(['claude']);
   });
 
+  it('says where to read how a folder is added, when a task needs one and there is none', async () => {
+    await draw(sheet({ task: view({ task: { ...task, needs: ['folder'] } }) }));
+    expect(host.textContent).toContain('No folders yet. They are added on your Mac, and “Your AIs” says how.');
+  });
+
   it('waits for what the Mac allows before anything can be switched on', async () => {
     const save = vi.spyOn(schedulesApi, 'save');
     await draw(sheet({ question: 'Water the plants?', access: null }));
