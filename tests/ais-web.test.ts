@@ -516,6 +516,14 @@ describe('the page of an AI', () => {
     expect(page.card('What it may use')).not.toBeNull();
   });
 
+  it('says only once that the Mac cannot be reached', async () => {
+    const page = await open({ online: false, memory: null }, 'claude');
+    expect(page.text().match(/Your Mac cannot be reached/g)).toHaveLength(1);
+    expect(page.card('What it remembers')).toBeNull();
+    await page.draw({ online: true });
+    expect(page.card('What it remembers')).not.toBeNull();
+  });
+
   it('keeps a line that is being written when the Mac is gone for a moment', async () => {
     const page = await open({}, 'claude');
     await page.tap('Add something');
