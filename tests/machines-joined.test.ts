@@ -3,13 +3,18 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { networkEnvOf } from '../src/server/adapters/cli-env.js';
 import type { AppConfig } from '../src/server/config.js';
+import { DbClient } from '../src/server/db/client.js';
+import { Repository } from '../src/server/db/repo.js';
+import { createLogger } from '../src/server/logger.js';
 import { createMachines } from '../src/server/machines/index.js';
 import { placeFor } from '../src/server/machines/places/index.js';
 import type { Place } from '../src/server/machines/places/types.js';
 import { readSetup, writeSetup } from '../src/server/machines/setup.js';
+import { MachineStore } from '../src/server/machines/store.js';
 import type { NetworkNow } from '../src/server/machines/wall-check.js';
-import { isClosedOff, type WallCheck } from '../src/shared/machines.js';
-import { ground, later } from './machines-holding.js';
+import { isClosedOff, MACHINE_LIMITS, type WallCheck } from '../src/shared/machines.js';
+import { openMac } from './mac-page-visitor.js';
+import { ground, HandClock, later } from './machines-holding.js';
 import { SIZE } from './machines-made-up.js';
 import { NETWORK, npm, vmHere, type VmHere } from './vm-harness.js';
 
@@ -107,5 +112,63 @@ describe('the app and the real place', () => {
     on.machines.tidy();
     await expect.poll(() => on.read.length).toBe(1);
     expect(off.read).toEqual([]);
+  });
+});
+
+describe('the page on the Mac and the app, each in a process of its own', () => {
+  it('go one way together: set up there, used here, taken away on either side, and gone', async () => {
+    await npm();
+    const network: NetworkNow = { ...NETWORK, own: ['127.0.0.1'] };
+    const vm = vmHere({ networkNow: async () => network, waitMs: 300 });
+    const mac = await openMac({
+      workspacesDir: vm.dir,
+      workspaces: {
+        place: vm.place, look: async () => [{ id: 'claude', can: 'yes' }, { id: 'grok', can: 'yes' }], isAppRunning: async () => true, isBuilt: () => true, macMemoryMb: 16_384,
+      },
+    });
+    later(() => mac.close());
+    // The app was there first and knows nothing yet.
+    const db = new DbClient(mac.config.paths.dbPath);
+    later(() => db.close());
+    const clock = new HandClock(Date.now());
+    const app = createMachines({
+      db, config: mac.config, clock, logger: createLogger('error', undefined, { stdoutWriter: () => {} }), publish: () => {},
+      place: vm.place, freeBytes: async () => 100 * 1024 ** 3,
+    });
+    later(() => app.end());
+    expect(app.overview()).toMatchObject({ setup: null, machines: [] });
+
+    await vm.place.prepare();
+    vm.goesWrong({ wall: 'closed' });
+    const v = await mac.visitor.press('Workspaces');
+    await v.press('Make it for Claude and Grok');
+    expect(v.title).toBe('Your workspaces are ready');
+    expect(app.overview().setup).toMatchObject({ isOn: true, agents: ['claude', 'grok'] });
+    expect(isClosedOff(app.overview().setup!.wall)).toBe(true);
+
+    const store = new MachineStore(db);
+    const { id: threadId } = new Repository(db).createThread({ title: 'Price list for the market' });
+    store.switchThread(threadId, { isOn: true, knowsYou: false });
+    const { id } = store.claim(threadId, readSetup(db, mac.config)!.tag, Date.now());
+    await app.wake(id);
+    const page = () => v.open(`${mac.page.url}workspaces`);
+    expect((await page()).text).toMatch(/Price list for the market Switched on now/);
+
+    // Taken away on the phone, and the Mac says so.
+    await app.lower({ withoutAgents: ['grok'] });
+    expect((await page()).text).toMatch(/Who may use one Claude /);
+    // Switched off on the Mac. The app sees it with its next look and starts none again.
+    await v.press('Switch all off');
+    expect((await vm.place.list()).some(({ isOn }) => isOn)).toBe(false);
+    expect(app.overview().setup!.isOn).toBe(false);
+    clock.pass(MACHINE_LIMITS.lookAtSpaceMs);
+    await expect.poll(() => app.overview().machines).toMatchObject([{ id, state: 'off' }]);
+    await expect(app.wake(id)).rejects.toMatchObject({ status: 409 });
+
+    await v.open(`${mac.page.url}workspaces/delete`);
+    await v.press('Delete everything');
+    expect(app.overview()).toMatchObject({ setup: null, machines: [] });
+    expect(fs.existsSync(vm.dir)).toBe(false);
+    expect(new Repository(db).getThread(threadId)).toMatchObject({ title: 'Price list for the market' });
   });
 });
