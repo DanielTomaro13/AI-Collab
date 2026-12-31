@@ -1,0 +1,24 @@
+/* "Your AIs": the list, and the page of each AI. */
+dialog.ais-sheet[open] {
+  height: 92dvh;
+}
+
+.ais-sheet .sheet-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ais-back {
+  margin-left: -8px;
+}
+
+.ais-back svg {
+  transform: rotate(90deg);
+}
+
+@media (min-width: 900px) {
+  dialog.ais-sheet {
+    width: min(640px, 92vw);
+  }
+}
