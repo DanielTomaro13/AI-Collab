@@ -117,6 +117,17 @@ describe('a turn with tools', () => {
     expect(env.AI_COLLAB_GATEWAY_KEY).toBe(KEY);
   });
 
+  it('tells Codex in a workspace that it runs commands there, and not on the computer of the user', async () => {
+    const { turn, runs } = setupCli('codex', prints(answers('codex')));
+    await turn({ gateway: gateway(), access: { web: false, projectDir: null, changes: false, machine: true } });
+    const { argv } = runs()[0]!;
+    const told = argv.filter((_, i) => argv[i - 1] === '-c').filter((setting) => setting.startsWith('developer_instructions='));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain('There you run commands');
+    expect(told[0]).toContain("on the user's computer, so never say");
+    expect(told[0]).not.toContain('services');
+  });
+
   it('gives Grok a home folder of its own whose text is the same for every turn', async () => {
     const { turn, runs, config } = setupCli('grok', prints(answers('grok')));
     const home = path.join(config.paths.grokHomeDir, 'tools');
@@ -415,6 +426,12 @@ describe('when it goes wrong', () => {
         retryable: true,
       },
     ]);
+  });
+
+  it('ChatGPT says that it was the workspace where there is one', async () => {
+    const { turn } = setupCli('codex', `console.error('required MCP servers failed to initialize: collab: timed out'); process.exitCode = 1;`);
+    const events = await turn({ gateway: gateway(), access: { web: false, projectDir: null, changes: false, machine: true } });
+    expect(only(events, 'error')).toMatchObject([{ message: 'ChatGPT could not reach the workspace, so it did not answer. Tap Retry.' }]);
   });
 
   const REFUSED = { codex: "The model 'gpt-9' does not exist", grok: 'unknown model id: grok-9' };
