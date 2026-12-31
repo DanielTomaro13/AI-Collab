@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ACCESS_LIMITS, effectiveAccess, type AccessOverview } from '../src/shared/access.js';
-import { PROVIDER_IDS, type ThreadRecord } from '../src/shared/types.js';
+import { PROVIDER_IDS, type ProviderId, type ThreadRecord } from '../src/shared/types.js';
 import { projectPathProblem, resolveNewProjectPath, resolveTurnAccess, snapshotRunAccess } from '../src/server/access.js';
 import { canonicalizePath } from '../src/server/sandbox/seatbelt.js';
 import { startServer, type RunningServer } from '../src/server/index.js';
@@ -71,6 +71,28 @@ describe('access rules', () => {
     }
   });
 
+  it('gives a workspace instead of a folder and connections, and takes it away in the middle of a run', () => {
+    const { repo, adapters, config } = server;
+    const project = repo.createProject({ name: 'shop', path: path.join(home, 'code/shop') });
+    const thread = { ...repo.createThread({ workspaceId: project.id, webAccess: true }), connections: ['c1'] };
+    repo.setAccessLimit('claude', { web: true, files: true, changes: false });
+    const machine = { knowsYou: false, agents: ['claude' as const] };
+    const snapshot = snapshotRunAccess({ repo, adapters, config, thread, agents: ['claude', 'grok'], machine });
+    expect(snapshot).toMatchObject({ projectId: null, projectName: null, machine: { knowsYou: false }, agents: { claude: { files: false, machine: true } } });
+    expect(snapshot.agents.grok).not.toHaveProperty('machine');
+    const turn = (agent: 'claude' | 'grok', machineAgents?: ProviderId[]) => resolveTurnAccess({ ...server, snapshot, agent, machineAgents });
+    expect(turn('claude', ['claude', 'grok'])).toEqual({ web: true, projectDir: null, changes: false, machine: true });
+    // It was not there for Grok when the run began.
+    expect(turn('grok', ['claude', 'grok'])?.machine).toBeUndefined();
+    for (const now of [[], undefined, ['grok' as const]]) expect(turn('claude', now)).toEqual({ web: true, projectDir: null, changes: false });
+
+    const ceiling = { claude: { web: true, files: true, changes: false } };
+    expect(snapshotRunAccess({ repo, adapters, config, thread, agents: ['claude'], machine, ceiling }).agents.claude).not.toHaveProperty('machine');
+    vi.spyOn(adapters, 'getCapabilities').mockReturnValue({ ...adapters.getCapabilities('claude'), machine: 'too_old' });
+    expect(turn('claude', ['claude'])?.machine).toBeUndefined();
+    vi.restoreAllMocks();
+  });
+
   it('refuses folders that hold logins, app data or the whole home folder', () => {
     const { config } = server;
     const problem = (p: string) => projectPathProblem(p, config, home);
@@ -87,6 +109,8 @@ describe('access rules', () => {
     ]) {
       expect(problem(bad), bad).toEqual(expect.any(String));
     }
+    const machinesDir = path.join(home, 'code/shop');
+    expect(projectPathProblem(machinesDir, { ...config, paths: { ...config.paths, machinesDir } }, home)).toEqual(expect.any(String));
   });
 
   it('compares folders by the name they have on the disk', () => {

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AGY_TOOL_PREFIX, ensureAgyWorkspace, makeAgyTurnFolder } from '../src/server/adapters/antigravity-guard.js';
 import { CodexEventReader } from '../src/server/adapters/codex.js';
 import { ensureGrokAccessHome, ensureGrokToolsHome, GrokToolReader } from '../src/server/adapters/grok-access.js';
-import { takesTools } from '../src/server/adapters/turn-gateway.js';
+import { takesMachine, takesTools } from '../src/server/adapters/turn-gateway.js';
 import type { TurnGateway } from '../src/shared/connections.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
 import { PROVIDER_IDS, type ProviderId } from '../src/shared/types.js';
@@ -509,4 +509,8 @@ it('knows from which version on each program follows these settings', () => {
     expect(takesTools(provider, 'not a version')).toBe(false);
   }
   expect(takesTools('grok', 'grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]')).toBe(true);
+  // A workspace takes the same, and of Claude a newer one.
+  expect(['2.1.274 (Claude Code)', '2.1.273 (Claude Code)', undefined].map((line) => takesMachine('claude', line))).toEqual([true, false, false]);
+  expect([takesMachine('grok', first.grok[0]), takesMachine('grok', first.grok[1])]).toEqual([true, false]);
+  expect(takesMachine('own:study' as ProviderId, first.claude[0])).toBe(false);
 });

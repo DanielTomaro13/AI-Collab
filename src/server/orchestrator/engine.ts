@@ -73,10 +73,14 @@ import { describeFirstBack, describeNotReady, whyNotReady } from '../../shared/r
 import { coverMissingSteps, type ThreadTeam } from '../../shared/saved-teams.js';
 import { agentName, nameAgents, promptName } from '../../shared/wording.js';
 import type { TeamQuestion, WorkShare } from '../../shared/workload.js';
-import { accessInRun, lookAtFolder, resolveTurnAccess, snapshotRunAccess } from '../access.js';
+import { accessInRun, lookAtFolder, resolveTurnAccess, snapshotRunAccess, type MachineHere } from '../access.js';
 import { NO_CHANGES } from '../changes/none.js';
 import { plainName } from '../connections/results.js';
 import { NO_CONNECTIONS, type Connections, type TurnGateway } from '../connections/types.js';
+import { assertNoMachine, assertNothingElseUsed } from '../machines/apart.js';
+import { MachineEnded } from '../machines/ended.js';
+import { MACHINE_PROMPT_HASH } from '../machines/texts.js';
+import { NO_MACHINES, type MachineTurnOpen, type Machines } from '../machines/types.js';
 import type { ChangeService, ChangeTurn, FollowUp } from '../changes/types.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
 import { withoutZero } from '../adapters/reply-checks.js';
@@ -288,6 +292,7 @@ function asRunAccess(access: TurnAccess | undefined): RunAgentAccess {
     changes: access?.changes ?? false,
     ...(access?.text ? { text: true } : {}),
     ...(access?.connections ? { connections: access.connections } : {}),
+    ...(access?.machine ? { machine: true } : {}),
   };
 }
 
@@ -301,9 +306,12 @@ function canDoWorkOf(own: RunAgentAccess | undefined, other: RunAgentAccess | un
     (!other?.web || Boolean(own?.web)) &&
     (!reads(other) || reads(own)) &&
     (!other?.changes || Boolean(own?.changes)) &&
-    canUseServicesOf(own, other)
+    canUseServicesOf(own, other) &&
+    (!other?.machine || own?.machine === true)
   );
 }
+
+const accessOf = (run: RunRecord | undefined): RunAccessSnapshot | undefined => run?.configSnapshot.access as RunAccessSnapshot | undefined;
 
 /** A work item does not hold which files its part changes. */
 function plannedPart(work: TeamWork, item: WorkItemRecord): Pick<TeamPlanSubtask, 'title' | 'instructions' | 'files'> {
@@ -404,6 +412,8 @@ export interface OrchestrationEngineDeps {
   changes?: ChangeService;
   /** What agents can use of the owner's services. Missing: nothing. */
   connections?: Connections;
+  /** Without it no conversation has a workspace. */
+  machines?: Machines;
   /** What the owner wants their AIs to know in every conversation. Missing: nothing. */
   memory?: Memory;
   traceStore?: TraceStore;
@@ -431,6 +441,8 @@ export interface StartRunOptions {
   attachments?: AttachmentRecord[];
   /** What was changed in the files, for the owner to read. */
   attachmentNotices?: readonly string[];
+  /** Ids of files that go into the workspace. */
+  givenFiles?: readonly string[];
   parentTurnId?: string | null;
   forkedFromRunId?: string | null;
   routing?: RoutingPolicy;
@@ -963,6 +975,7 @@ export class OrchestrationEngine {
   private readonly hooks: HookRegistry;
   private readonly changes: ChangeService;
   private readonly connections: Connections;
+  private readonly machines: Machines;
   private readonly memory: Memory;
   private readonly traceStore: TraceStore;
   private readonly logger: Logger;
@@ -992,6 +1005,7 @@ export class OrchestrationEngine {
     this.hooks = deps.hooks ?? new HookRegistry();
     this.changes = deps.changes ?? NO_CHANGES;
     this.connections = deps.connections ?? NO_CONNECTIONS;
+    this.machines = deps.machines ?? NO_MACHINES;
     this.memory = deps.memory ?? NO_MEMORY;
     this.logger = deps.logger ?? createLogger(deps.config.logLevel);
     this.traceStore =
@@ -1091,6 +1105,7 @@ export class OrchestrationEngine {
     const extras = this.extrasFor(opts);
     const access = this.snapshotAccess(thread.id, PROVIDER_IDS, opts.access, extras?.ceiling);
     this.assertFolderFree(thread.id, access);
+    if (access?.projectId || access?.connections) assertNoMachine(this.repo.db, thread);
 
     this.titles.nameAfterQuestion(thread, rawContent);
 
@@ -1115,6 +1130,11 @@ export class OrchestrationEngine {
     });
 
     const pictures = picturesAmong(attachments);
+    // Workflows and whatever starts by itself go without a workspace. Who needs the paid API for a picture has none either.
+    const mayHaveMachine = !isPart && !extras?.unattended && (!opts.access || opts.access.machine === true);
+    const oneOf = mayHaveMachine
+      ? this.whoMayUseMachine(thread.id).filter((id) => !pictures || this.adapters.getCapabilities(id).supportsImages)
+      : [];
     const wantsRelay = routingPolicy === 'manual' && (opts.mode ?? thread.defaultMode) === 'relay';
     if (wantsRelay && pictures && !parsedMentions.mentionedAgents) {
       this.assertStarterSeesPictures(opts.relayConfig?.[0] ?? thread.relayConfig[0], extras?.neverPaid);
@@ -1141,6 +1161,7 @@ export class OrchestrationEngine {
             : opts.selectedAgents,
         hasAttachments: Boolean(pictures),
         prefer: PROVIDER_IDS.filter((id) => access?.agents[id]?.changes),
+        ...(oneOf.length > 0 ? { oneOf } : {}),
         shownCompanies: opts.shownCompanies,
       },
     );
@@ -1284,6 +1305,22 @@ export class OrchestrationEngine {
       }
     }
 
+    // One AI, or several after each other. Side by side they would all work in the same folder.
+    const worksAlone = mode === 'relay' || (mode === 'parallel' && selectedAgents.length === 1);
+    const inMachine = worksAlone && selectedAgents.some((id) => oneOf.includes(id));
+    if (inMachine) assertNothingElseUsed(this.repo.db, thread.id);
+    if (opts.givenFiles?.length && !inMachine) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Your files go into the workspace. To use it, ask one AI that may, or a Relay.',
+        status: 422,
+      });
+    }
+    const [without] = selectedAgents;
+    if (mayHaveMachine && thread.machine?.isOn && mode === 'parallel' && selectedAgents.length === 1 && !inMachine && without) {
+      notices.push(`${agentName(without)} answers without the workspace. ${this.whyNoMachine(thread.id, without)}`);
+    }
+
     this.assertThreadOpen(opts.threadId);
 
     // 6. Atomically create user message + run (enforcing Idempotency-Key & single active run lock)
@@ -1313,7 +1350,7 @@ export class OrchestrationEngine {
         throw new RunConflictError(activeRun);
       }
 
-      const access = this.accessFacts(opts.threadId, selectedAgents, opts.access, extras?.ceiling);
+      const access = this.accessFacts(opts.threadId, selectedAgents, opts.access, extras?.ceiling, inMachine);
       const asked = { typed, mode, question: sanitizedPrompt, changes: access.access?.changes === true };
       const createdRun = this.repo.createRun({
         id: runId,
@@ -1338,7 +1375,7 @@ export class OrchestrationEngine {
           ...(opts.priorAnswerContext ? { priorAnswerContext: opts.priorAnswerContext } : {}),
           ...(parsedMentions.rawMentions.length > 0 ? { mentions: parsedMentions.rawMentions } : {}),
           ...(extras ? { extras } : {}),
-          ...this.rememberFacts(opts.threadId, asked, selectedAgents, quality),
+          ...(access.access?.machine ? {} : this.rememberFacts(opts.threadId, asked, selectedAgents, quality)),
         },
         promptBundleVersion: PROMPT_BUNDLE_VERSION,
         status: 'running',
@@ -1362,6 +1399,7 @@ export class OrchestrationEngine {
       for (const attachment of opts.attachments ?? []) {
         this.repo.createAttachment({ ...attachment, messageId: userMessage.id });
       }
+      if (opts.givenFiles?.length) this.machines.sendGiven(opts.threadId, userMessage.id, opts.givenFiles);
 
       return { run: createdRun.run, userMessage, deduplicated: false };
     });
@@ -1393,6 +1431,7 @@ export class OrchestrationEngine {
         ...(attachments?.length
           ? { attachments: this.repo.listAttachmentsByMessage(userMsgId).map(attachmentInfo) }
           : {}),
+        ...(opts.givenFiles?.length ? { givenFiles: this.machines.givenIn(opts.threadId).filter(({ messageId }) => messageId === userMsgId) } : {}),
         routeDecision,
       },
     });
@@ -1798,6 +1837,14 @@ export class OrchestrationEngine {
     if (active) {
       throw new RunConflictError(active);
     }
+    if (opts?.forceApiFallback && accessOf(run)?.machine) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'The paid API cannot use the workspace.',
+        status: 409,
+        problem: 'machine_not_together',
+      });
+    }
     this.assertBudgetFor(run, [existing.agentId], opts?.forceApiFallback);
     this.assertFolderFree(run.threadId, run.configSnapshot.access as RunAccessSnapshot | undefined);
 
@@ -1883,6 +1930,7 @@ export class OrchestrationEngine {
             mayChange: rebuilt.mayChange,
             part: rebuilt.part,
           });
+          await this.letGoOfMachine(run.id, controller.signal);
           await rebuilt.finished?.(outcome, {
             signal: controller.signal,
             tracer,
@@ -1912,6 +1960,7 @@ export class OrchestrationEngine {
           }
         } finally {
           if (copy.isOpen) await copy.end();
+          await this.letGoOfMachine(run.id, controller.signal);
           this.backgroundControllers.delete(controller);
           releaseLock({ announce: true });
         }
@@ -2029,6 +2078,7 @@ export class OrchestrationEngine {
           });
         } finally {
           if (copy.isOpen) await copy.end();
+          await this.letGoOfMachine(run.id, controller.signal);
           this.backgroundControllers.delete(controller);
           releaseLock({ announce: true });
         }
@@ -2650,7 +2700,9 @@ export class OrchestrationEngine {
       // Only once nothing refuses the deletion any more, or a conversation that stays could not be found.
       await removeFromSearch(this.repo.db, threadId);
       this.changes.assertMayDelete(threadId);
-      return this.repo.deleteThread(threadId);
+      const isDeleted = this.repo.deleteThread(threadId);
+      if (isDeleted) void this.takeMachineAlong(threadId);
+      return isDeleted;
     })().finally(() => {
       this.threadDeletions.delete(threadId);
     });
@@ -2851,6 +2903,7 @@ export class OrchestrationEngine {
       await this.failRun(handle, err);
     } finally {
       if (handle.copy.isOpen) await handle.copy.end();
+      await this.endMachineOf(handle);
       this.persistHandleNextRoundSteers(handle);
       handle.phase = 'done';
       // The same run may have been started again while its notifications were sent.
@@ -2862,6 +2915,7 @@ export class OrchestrationEngine {
   private async failRun(handle: ActiveRunHandle, err: unknown): Promise<void> {
     try {
       if (handle.copy.isOpen) await handle.copy.end();
+      await this.endMachineOf(handle);
       if (this.isThreadGone(handle.threadId)) {
         this.logger.debug('run_ended_after_thread_deleted', {
           runId: handle.runId,
@@ -2954,6 +3008,7 @@ export class OrchestrationEngine {
       prompt: handle.triggerPrompt,
       hasAttachments: Boolean(handle.attachments?.length),
       hasSameAccess: (id) => canDoWorkOf(mayUse(id), mayUse(agentId)),
+      onlySame: access?.machine !== undefined,
       prefer: this.adapters.ids().filter((id) => mayUse(id).changes),
     });
     const run = this.repo.getRun(handle.runId);
@@ -5966,6 +6021,8 @@ export class OrchestrationEngine {
 
         // Step k (k > 1) failure -> transition to `paused_on_error` for explicit Retry or Skip!
         if (handle.copy.isOpen) await handle.copy.end();
+        // Whoever goes on with it later takes it again, and until then others may have it.
+        await this.endMachineOf(handle);
         handle.settled = true;
         this.endOpenSteps(handle.runId);
         this.repo.updateRunStatus(handle.runId, 'paused_on_error', {
@@ -6184,8 +6241,9 @@ export class OrchestrationEngine {
     const smallRoom = opts.fit ? takesIn : null;
     let missed: ReadonlySet<Missed> = new Set();
     const extras = readExtras(this.repo.getRun(opts.runId));
-    // Only the user can send this one answer over the paid API after all.
-    const neverPaid = !opts.forceApiFallback && Boolean(opts.neverPaid || extras?.neverPaid);
+    // Only the user can send this one answer over the paid API after all. A paid model cannot use a workspace.
+    const inMachine = accessOf(this.repo.getRun(opts.runId))?.machine !== undefined;
+    const neverPaid = !opts.forceApiFallback && Boolean(opts.neverPaid || extras?.neverPaid || inMachine);
     const readiness = () => JSON.stringify(this.adapters.peekCircuit?.(opts.agentId));
     const readinessBefore = readiness();
     let startMs = Date.now();
@@ -6246,8 +6304,15 @@ export class OrchestrationEngine {
     const whole: FileRef[] = [];
     let changesKept = false;
     let gateway: TurnGateway | null = null;
+    let machine: MachineTurnOpen | null = null;
+    /** Why the workspace ended before the answer did. */
+    let machineEnded: MachineEnded | null = null;
     // A program may go on for some seconds after it was stopped, but nothing of it goes out any more.
-    msgController.signal.addEventListener('abort', () => gateway?.close(), { once: true });
+    msgController.signal.addEventListener('abort', () => {
+      gateway?.close();
+      // Off at once. A program that does not end holds nothing up there.
+      void machine?.close({ isStopped: true });
+    }, { once: true });
     /** An agent that waits for the owner's yes does not work, so that time is not part of its answer. */
     const workedMs = (until = Date.now()) => until - startMs - (gateway?.ownerMs() ?? 0);
     const watch = new AccessWatch({
@@ -6300,6 +6365,25 @@ export class OrchestrationEngine {
           for (;;) {
             // Asked again before every round, because the owner can lower a limit at any time.
             const { access, projectName } = this.turnAccess(opts.runId, opts.agentId, overApi, copy?.dir);
+            if (access?.machine && !machine) {
+              // Before the place for the program, so that whoever waits for a workspace holds none of those.
+              machine = await this.machines.openTurn({
+                threadId: opts.threadId, runId: opts.runId, messageId: opts.message.id, agent: opts.agentId, signal: msgController.signal,
+              });
+              if (!machine) this.leaveOutMachine(opts.runId);
+              machine?.signal.addEventListener('abort', () => {
+                if (succeeded || msgController.signal.aborted) return;
+                machineEnded = machine!.signal.reason as MachineEnded;
+                msgController.abort();
+              }, { once: true });
+              startMs = Date.now();
+              // This can have taken long, and the owner may have changed something meanwhile.
+              continue;
+            }
+            if (machine && !access?.machine) {
+              await machine.close();
+              machine = null;
+            }
             const changes = opts.mayChange === true && access?.changes === true;
             const sentTexts = access?.text === true;
             if (!followUp) {
@@ -6362,8 +6446,9 @@ export class OrchestrationEngine {
               return material?.text ?? '';
             };
             // A further round only corrects file changes.
-            const tools: TurnGateway | null = !followUp && gateway?.facts.services.length ? gateway : null;
-            const toolFacts: TurnGateway['facts'] | undefined = tools?.facts;
+            const services: TurnGateway | null = !followUp && gateway?.facts.services.length ? gateway : null;
+            const toolFacts: TurnGateway['facts'] | undefined = services?.facts;
+            const tools = machine?.gateway ?? services;
             // Read again for every turn, so that a line that was deleted is gone at once.
             recalled = this.toldOfMemory(opts, takesIn);
             const systemPrompt = prependTurnFacts(instructionsFor(this.repo, { ...opts, ...recalled }), {
@@ -6376,6 +6461,7 @@ export class OrchestrationEngine {
               hasAttachedFiles: hasAttachedFiles(opts.prompt),
               hasSources: (opts.sources?.length ?? 0) > 0,
               ...(toolFacts ? { tools: toolFacts } : {}),
+              ...(machine ? { machine: machine.paragraph } : {}),
             });
             let texts: PromptTexts;
             if (opts.fit && smallRoom !== null) {
@@ -6483,7 +6569,7 @@ export class OrchestrationEngine {
               // It can wait for many minutes, and the owner may have taken something away or deleted a line meanwhile.
               stillFits: (): boolean => {
                 const now = this.turnAccess(opts.runId, opts.agentId, overApi, copy?.dir).access;
-                const facts = [now, tools?.facts, this.toldOfMemory(opts, takesIn)];
+                const facts = [now, services?.facts, this.toldOfMemory(opts, takesIn)];
                 outOfDate = JSON.stringify(facts) !== JSON.stringify([access, toolFacts, recalled]);
                 return !outOfDate;
               },
@@ -6569,7 +6655,7 @@ export class OrchestrationEngine {
                 }
                 ended = true;
                 watch.use(undefined);
-                if (tools && !cameFromApi && !tools.wasAsked()) this.tellNotConnected(opts);
+                if (tools && !cameFromApi && !tools.wasAsked()) this.tellNotConnected(opts, machine !== null);
                 if (!turn) succeeded = true;
               } else if (ev.type === 'error') {
                 errorCode = ev.code;
@@ -6637,10 +6723,16 @@ export class OrchestrationEngine {
       watch.stop();
       this.stages.delete(opts.message.id);
       gateway?.close();
+      // What is finished there belongs to the answer, so it is fetched before the answer counts as over.
+      await machine?.close({ isStopped: msgController.signal.aborted });
       opts.signal.removeEventListener('abort', onParentAbort);
       opts.handle?.messageAbortControllers.delete(opts.message.id);
     }
-    if (watch.taken) {
+    if (watch.taken === 'machine_away' || machineEnded) {
+      ({ code: errorCode, message: errorMessage } = machineEnded ?? new MachineEnded('taken'));
+      succeeded = false;
+      retryable = true;
+    } else if (watch.taken) {
       succeeded = false;
       errorCode = ERROR_CODES.ACCESS_LOWERED;
       errorMessage =
@@ -6710,7 +6802,7 @@ export class OrchestrationEngine {
       this.publishProviderHealth(opts);
     }
 
-    if (msgController.signal.aborted && !succeeded && !watch.taken) {
+    if (msgController.signal.aborted && !succeeded && !watch.taken && !machineEnded) {
       const finalized =
         this.repo.finalizeMessage(opts.message.id, {
           status: 'aborted',
@@ -6919,8 +7011,10 @@ export class OrchestrationEngine {
     agents: readonly ProviderId[],
     choice?: StartRunOptions['access'],
     ceiling?: RunCeiling,
+    inMachine = false,
   ): RunAccessSnapshot | undefined {
     const thread = this.repo.getThread(threadId);
+    const machine = inMachine ? this.machineHere(threadId) : undefined;
     return (
       thread &&
       snapshotRunAccess({
@@ -6937,16 +7031,73 @@ export class OrchestrationEngine {
           : thread,
         agents,
         ceiling,
+        ...(machine ? { machine } : {}),
       })
     );
+  }
+
+  /** The workspace of a conversation, where it is on and somebody may use it. */
+  machineHere(threadId: string): MachineHere | undefined {
+    const agents = this.whoMayUseMachine(threadId);
+    const thread = agents.length > 0 ? this.repo.getThread(threadId) : undefined;
+    return thread?.machine && { knowsYou: thread.machine.knowsYou, agents };
+  }
+
+  private whoMayUseMachine(threadId: string): ProviderId[] {
+    return this.machines.agentsFor(threadId)
+      .filter((id) => this.adapters.getCapabilities(id).machine === 'yes' && !this.adapters.costsMoney(id));
+  }
+
+  private whyNoMachine(threadId: string, agent: ProviderId): string {
+    if (!isBuiltIn(agent)) return 'A linked AI cannot use one.';
+    if (!this.machines.agentsFor(threadId).includes(agent)) return 'You have not let it use one.';
+    if (this.adapters.costsMoney(agent)) return 'The paid API cannot use one.';
+    return this.adapters.getCapabilities(agent).machine === 'yes' ? 'It cannot look at pictures there.' : 'It has to be updated first.';
+  }
+
+  /** What was started in the workspace ends, and the next one who waits gets it. After a stop it goes off at once. */
+  private async letGoOfMachine(runId: string, signal: AbortSignal): Promise<void> {
+    try {
+      await this.machines.endRun(runId, { isStopped: signal.aborted });
+    } catch (err) {
+      this.logger.warn('workspace_not_released', { runId, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  /** Once a run is settled, somebody may have gone on with it already, and has the workspace for that. */
+  private async endMachineOf({ settled, runId, abortController }: ActiveRunHandle): Promise<void> {
+    if (!settled) await this.letGoOfMachine(runId, abortController.signal);
+  }
+
+  private async takeMachineAlong(threadId: string): Promise<void> {
+    try {
+      await this.machines.removeLeft(threadId);
+    } catch (err) {
+      // The next start of the app tries again.
+      this.logger.warn('workspace_not_deleted', { threadId, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  /** The owner chose not to wait for the workspace, so this run goes on without it. */
+  private leaveOutMachine(runId: string): void {
+    const run = this.repo.getRun(runId);
+    const access = accessOf(run);
+    if (!run || !access?.machine) return;
+    const { machine: _machine, agents, ...rest } = access;
+    const without = Object.fromEntries(entriesOf(agents).map(([id, { machine: _own, ...own }]) => [id, own]));
+    this.repo.updateRunAgents(runId, run.selectedAgents, { ...run.configSnapshot, access: { ...rest, agents: without } });
   }
 
   /** What a run may use, as it is stored with the run. */
   private accessFacts(
     ...choice: Parameters<typeof this.snapshotAccess>
-  ): { access: RunAccessSnapshot | undefined; toolsPromptHash?: string } {
+  ): { access: RunAccessSnapshot | undefined; toolsPromptHash?: string; machinePromptHash?: string } {
     const access = this.snapshotAccess(...choice);
-    return { access, ...(access?.connections ? { toolsPromptHash: TOOLS_PROMPT_HASH } : {}) };
+    return {
+      access,
+      ...(access?.connections ? { toolsPromptHash: TOOLS_PROMPT_HASH } : {}),
+      ...(access?.machine ? { machinePromptHash: MACHINE_PROMPT_HASH } : {}),
+    };
   }
 
   /**
@@ -7140,10 +7291,12 @@ export class OrchestrationEngine {
 
   /** What an agent that is at work may still use by the owner's settings of now, and where its folder is. */
   private allowedNow(runId: string, agent: ProviderId): { access: TurnAccess | undefined; folder: string | null } {
-    const snapshot = this.repo.getRun(runId)?.configSnapshot.access as RunAccessSnapshot | undefined;
+    const run = this.repo.getRun(runId);
+    const snapshot = accessOf(run);
     const { repo, adapters, config } = this;
+    const machineAgents = this.machineAgentsOf(run);
     return {
-      access: resolveTurnAccess({ repo, adapters, config, snapshot, agent, copyDir: COPY_TO_COME, settingsOnly: true }),
+      access: resolveTurnAccess({ repo, adapters, config, snapshot, agent, copyDir: COPY_TO_COME, settingsOnly: true, machineAgents }),
       folder: (snapshot?.projectId && repo.getProject(snapshot.projectId)?.path) || null,
     };
   }
@@ -7155,7 +7308,8 @@ export class OrchestrationEngine {
     overApi: boolean,
     copyDir: string | null = null,
   ): { access: TurnAccess | undefined; projectName: string | null } {
-    const snapshot = this.repo.getRun(runId)?.configSnapshot.access as RunAccessSnapshot | undefined;
+    const run = this.repo.getRun(runId);
+    const snapshot = accessOf(run);
     // The API adapters have no tools, whatever the agent's own CLI could do.
     const access = overApi
       ? undefined
@@ -7166,8 +7320,14 @@ export class OrchestrationEngine {
           snapshot,
           agent,
           copyDir,
+          machineAgents: this.machineAgentsOf(run),
         });
     return { access, projectName: access?.projectDir || access?.text ? (snapshot?.projectName ?? '') : null };
+  }
+
+  /** Who may use the workspace of a run now. Nobody is looked up for a run without one. */
+  private machineAgentsOf(run: RunRecord | undefined): readonly ProviderId[] {
+    return run && accessOf(run)?.machine ? this.machines.agentsFor(run.threadId) : [];
   }
 
   /** In a relay of a saved team others of it do the steps of an agent that is not ready. */
@@ -7228,9 +7388,11 @@ export class OrchestrationEngine {
 
   /** What an agent may use that takes over in this run, under the owner's limits of now. */
   private accessIfChosen(runId: string, agent: ProviderId): RunAgentAccess {
-    const snapshot = this.repo.getRun(runId)?.configSnapshot.access as RunAccessSnapshot | undefined;
+    const run = this.repo.getRun(runId);
+    const snapshot = accessOf(run);
     if (!snapshot) return asRunAccess(undefined);
-    return accessInRun({ repo: this.repo, adapters: this.adapters, config: this.config, snapshot, agent });
+    const machineAgents = this.machineAgentsOf(run);
+    return accessInRun({ repo: this.repo, adapters: this.adapters, config: this.config, snapshot, agent, machineAgents });
   }
 
   /** An agent that the user puts on a part of a running team may do there what the conversation allows. */
@@ -7286,9 +7448,10 @@ export class OrchestrationEngine {
     );
   }
 
-  private tellNotConnected(turn: RunRef & { agentId: ProviderId }): void {
+  private tellNotConnected(turn: RunRef & { agentId: ProviderId }, isMachine = false): void {
     const name = agentName(turn.agentId);
-    this.publishNotice(turn, `${name} could not reach your connections and answered without them.`);
+    const [what, it] = isMachine ? ['the workspace', 'it'] : ['your connections', 'them'];
+    this.publishNotice(turn, `${name} could not reach ${what} and answered without ${it}.`);
   }
 
   /**
@@ -8611,6 +8774,7 @@ export class OrchestrationEngine {
     },
   ): Promise<void> {
     if (handle.copy.isOpen) await handle.copy.end();
+    await this.endMachineOf(handle);
     this.finalizeRun(handle, status, extra);
 
     await this.hooks.emitOnRunComplete({

@@ -1077,6 +1077,8 @@ export function describeFailure(code: string | null | undefined, name = 'The age
       // Of a linked AI it can be the AI itself that was switched off or removed.
       if (isLinked) return `${name} was stopped, because something was switched off or changed.`;
       return `${name} was stopped, because something it was using was switched off or is not there any more.`;
+    case 'MACHINE_ENDED':
+      return `${name} had to stop.`;
     case 'CIRCUIT_OPEN':
     case 'PROVIDER_UNAVAILABLE':
       return `${name} is not ready right now.`;

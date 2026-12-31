@@ -22,9 +22,14 @@ const TOOLS_SINCE: Record<BuiltInId, Version> = {
   antigravity: [1, 5, 30],
 };
 
+/** The same for a workspace, where one answer makes many long calls. */
+const MACHINE_SINCE: Record<BuiltInId, Version> = { ...TOOLS_SINCE, claude: [2, 1, 274] };
+
 /** An older program refuses the settings and gives no answer at all. One of unknown age is not asked to try. */
 export const takesTools = (provider: ProviderId, versionLine: string | undefined): boolean =>
   isBuiltIn(provider) && isSince(versionLine, TOOLS_SINCE[provider]) === true;
+export const takesMachine = (provider: ProviderId, versionLine: string | undefined): boolean =>
+  isBuiltIn(provider) && isSince(versionLine, MACHINE_SINCE[provider]) === true;
 
 /** The gateway is on this Mac, so a company proxy must not be asked for it. `env` is what the program gets anyway. */
 export function reachesThisMac(env: Readonly<Record<string, string>>): Record<string, string> {

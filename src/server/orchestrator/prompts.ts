@@ -584,6 +584,8 @@ export function prependTurnFacts(
     hasSources?: boolean;
     /** The connected services that it reaches on this turn. Missing: none. */
     tools?: TurnGateway['facts'];
+    /** What it is told about its workspace. Missing: it has none. */
+    machine?: string;
   },
 ): string {
   const today = new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeZone: facts.zone }).format(facts.now);
@@ -603,7 +605,8 @@ export function prependTurnFacts(
     ...(facts.hasSources ? [BASE_SOURCES_RULE] : []),
   ];
   const tools = facts.tools ? `\n\n${describeTools(facts.tools)}` : '';
-  return `${lines.join(' ')}${tools}\n\n${systemPrompt}`;
+  const machine = facts.machine ? `\n\n${facts.machine}` : '';
+  return `${lines.join(' ')}${tools}${machine}\n\n${systemPrompt}`;
 }
 
 function describeTools({ services, mayAct, unattended, done }: TurnGateway['facts']): string {

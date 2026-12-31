@@ -214,7 +214,16 @@ function connectionsFor(agent: ProviderId, usable: Usable, adapters: CapabilityS
   return own.length > 0 && adapters.getCapabilities(agent).connections === 'yes' ? { connections: own } : {};
 }
 
-/** What each agent may use in a run that starts now. */
+/** The workspace of a conversation, and who may use it there now. */
+export interface MachineHere {
+  knowsYou: boolean;
+  agents: readonly ProviderId[];
+}
+
+const machineFor = (agent: ProviderId, agents: readonly ProviderId[], adapters: CapabilitySource): { machine?: true } =>
+  agents.includes(agent) && adapters.getCapabilities(agent).machine === 'yes' ? { machine: true } : {};
+
+/** What each agent may use in a run that starts now. With `machine` there is no folder and no connection. */
 export function snapshotRunAccess(deps: {
   repo: Repository;
   adapters: CapabilitySource;
@@ -222,15 +231,16 @@ export function snapshotRunAccess(deps: {
   thread: Pick<ThreadRecord, 'webAccess' | 'workspaceId' | 'changeFiles' | 'connections'>;
   agents: readonly ProviderId[];
   ceiling?: RunCeiling;
+  machine?: MachineHere;
 }): RunAccessSnapshot {
-  const { ceiling } = deps;
+  const { ceiling, machine } = deps;
   const isPossible = (what: 'web' | 'files' | 'changes') => !ceiling || valuesOf(ceiling).some((most) => most[what]);
   const web = deps.thread.webAccess && isPossible('web');
-  const folder = isPossible('files') || isPossible('changes') ? deps.thread.workspaceId : null;
+  const folder = !machine && (isPossible('files') || isPossible('changes')) ? deps.thread.workspaceId : null;
   const project = folder ? deps.repo.getProject(folder) : undefined;
   const usable = project && projectPathProblem(project.path, deps.config) === null ? project : undefined;
   const changes = deps.thread.changeFiles && usable?.changes === true && isPossible('changes');
-  const connections = usableAmong(deps.repo, deps.thread.connections)
+  const connections = usableAmong(deps.repo, machine ? undefined : deps.thread.connections)
     .filter(({ id }) => !ceiling || valuesOf(ceiling).some((most) => most.connections?.includes(id)));
   const agents: RunAccessSnapshot['agents'] = {};
   for (const agent of deps.agents) {
@@ -239,7 +249,10 @@ export function snapshotRunAccess(deps: {
       { web, hasProject: Boolean(usable), changes },
       deps.adapters.getCapabilities(agent).access ?? NO_ACCESS,
     );
-    agents[agent] = underCeiling({ ...allowed, ...connectionsFor(agent, connections, deps.adapters) }, mostFor(agent, ceiling));
+    agents[agent] = underCeiling(
+      { ...allowed, ...connectionsFor(agent, connections, deps.adapters), ...(machine ? machineFor(agent, machine.agents, deps.adapters) : {}) },
+      mostFor(agent, ceiling),
+    );
   }
   return {
     web,
@@ -248,6 +261,7 @@ export function snapshotRunAccess(deps: {
     changes,
     agents,
     ...(connections.length > 0 ? { connections: connections.map(({ id, name }) => ({ id, name })) } : {}),
+    ...(machine ? { machine: { knowsYou: machine.knowsYou } } : {}),
     ...(ceiling ? { ceiling } : {}),
   };
 }
@@ -262,8 +276,10 @@ export function accessInRun(deps: {
   config: AccessConfig;
   snapshot: RunAccessSnapshot;
   agent: ProviderId;
+  /** Who may use the workspace of the conversation now. Missing: nobody. */
+  machineAgents?: readonly ProviderId[];
 }): RunAgentAccess {
-  const { snapshot, agent, ...rest } = deps;
+  const { snapshot, agent, machineAgents = [], ...rest } = deps;
   const thread = {
     webAccess: snapshot.web,
     workspaceId: snapshot.projectId,
@@ -271,12 +287,13 @@ export function accessInRun(deps: {
     connections: snapshot.connections?.map(({ id }) => id),
   };
   const { ceiling } = snapshot;
-  return snapshotRunAccess({ ...rest, thread, agents: [agent], ceiling }).agents[agent] ?? NO_ACCESS;
+  const machine = snapshot.machine ? { ...snapshot.machine, agents: machineAgents } : undefined;
+  return snapshotRunAccess({ ...rest, thread, agents: [agent], ceiling, machine }).agents[agent] ?? NO_ACCESS;
 }
 
 /**
  * What one agent may use on one turn. A run never gains access after it started, and it loses
- * access at once when the owner lowers a limit, removes the folder or closes it for changes.
+ * access at once when the owner lowers a limit, removes the folder, closes it for changes or takes the workspace away.
  */
 export function resolveTurnAccess(deps: {
   repo: Repository;
@@ -288,6 +305,8 @@ export function resolveTurnAccess(deps: {
   copyDir?: string | null;
   /** Leaves out the look at the folder itself, which can take long. Only for a turn that is going on. */
   settingsOnly?: boolean;
+  /** Who may use the workspace of the conversation now. Missing: nobody. */
+  machineAgents?: readonly ProviderId[];
 }): TurnAccess | undefined {
   const { snapshot, agent, repo } = deps;
   if (!snapshot) return undefined;
@@ -320,12 +339,14 @@ export function resolveTurnAccess(deps: {
   const changes = granted.changes === true && now.changes;
   const text = granted.text === true && now.text === true;
   const connections = inBoth(now.connections, chosen);
-  if (!web && !files && !changes && !text && connections.length === 0) return undefined;
+  const hasMachine = Boolean(snapshot.machine && granted.machine && machineFor(agent, deps.machineAgents ?? [], deps.adapters).machine);
+  if (!web && !files && !changes && !text && connections.length === 0 && !hasMachine) return undefined;
   return {
     web,
     projectDir: files ? (copyDir ?? projectDir) : null,
     changes,
     ...(text ? { text } : {}),
     ...(connections.length > 0 ? { connections } : {}),
+    ...(hasMachine ? { machine: true } : {}),
   };
 }

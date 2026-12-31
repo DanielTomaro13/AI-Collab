@@ -226,10 +226,61 @@ export interface MachineView {
   offersDelete: boolean;
 }
 
+/** A question that waits, because one answer at a time uses a workspace. */
+export interface MachineWait {
+  threadId: string;
+  runId: string;
+  messageId: string;
+  agent: ProviderId;
+  since: number;
+  /** Who has it now. `title`: of that conversation. Null while a workspace is only being switched on or off. */
+  behind: { threadId: string; title: string; agent: ProviderId } | null;
+}
+
 export interface MachinesOverview {
   setup: MachineSetup | null;
+  /** It was set up, but on another Mac or in another folder. */
+  isElsewhere?: true;
   machines: MachineView[];
+  waits: MachineWait[];
+  /** What all of them take on the Mac. */
+  bytes: number;
 }
+
+/** Comes as `machine.updated` to a conversation each time it stands differently with its workspace. */
+export interface MachineNews {
+  machine: MachineView | null;
+  wait: MachineWait | null;
+}
+
+/** The page of one workspace. */
+export interface MachineDetail extends MachineView {
+  /** Null: it is made with the next question. */
+  size: MachineSize | null;
+  /** What has left it since it was made, counted outside. */
+  sentBytes: number;
+  /** The last lines that came out of what runs now. From the machine, so only ever shown as text. */
+  lines: string;
+  /** The newest first. */
+  steps: MachineStep[];
+}
+
+/** What an answer did in a workspace. */
+export interface MachineAnswer {
+  steps: MachineStep[];
+  made: MadeFile[];
+  /** What left the workspace while the answer was written, counted outside. Null: not counted. */
+  sentBytes: number | null;
+}
+
+/** What only takes away. Whatever gives more is done on the Mac. */
+export interface LowerMachines {
+  isOn?: false;
+  withoutAgents?: ProviderId[];
+}
+
+/** Stands beside a refusal: set it up on the Mac first, this conversation has used what never goes together with it, or somebody is at work in it. */
+export type MachineCode = 'machine_needs_mac' | 'machine_not_together' | 'machine_in_use' | 'machine_asleep';
 
 export const MACHINE_TOOLS = ['workspace_run', 'workspace_job', 'workspace_read', 'workspace_write', 'workspace_change'] as const;
 export type MachineTool = (typeof MACHINE_TOOLS)[number];
@@ -261,6 +312,14 @@ export interface MadeFile {
   bytes: number;
   isHere: boolean;
   madeAt: number;
+}
+
+/** A file of any kind that the owner sends along for the workspace. `messageId`: null until that message is sent. */
+export interface GivenFile {
+  id: string;
+  messageId: string | null;
+  name: string;
+  bytes: number;
 }
 
 /** Why the machine did not do something, although it answers as it should. */
@@ -302,3 +361,27 @@ export const LINE_END_WORDS: Record<LineEnd, string> = {
   silent: 'The workspace does not answer.',
   closed: 'The workspace was switched off.',
 };
+
+/**
+ * Why a workspace could not start, or why it ended before the answer did. `stopped`: by the owner. `taken`: the owner does not
+ * want it to be used any more, by this AI or here. `time`: an answer may use it only for so long. `mac_full`, `all_full`: no room on the Mac, or not for more workspaces. `away`: it does not
+ * answer. `closed`: something on the Mac has to be looked at first, and the words say what. `app`: the app itself ends.
+ */
+export type MachineEnd = 'stopped' | 'taken' | 'time' | 'mac_full' | 'all_full' | 'away' | 'closed' | 'app';
+
+const FILES_STAY = 'The files are still there.';
+/** Read by the owner. */
+export const MACHINE_END_WORDS: Record<MachineEnd, string> = {
+  stopped: `You stopped the workspace. ${FILES_STAY}`,
+  taken: `You took the workspace away. ${FILES_STAY}`,
+  time: `Stopped after ${MACHINE_LIMITS.answerMs / MINUTE} minutes. ${FILES_STAY}`,
+  mac_full: `Your Mac is nearly full. The workspace needs ${MACHINE_LIMITS.leastFreeBytes / GB} GB of free space.`,
+  all_full: `Your workspaces take up all of the ${MACHINE_LIMITS.allBytes / GB} GB they may. Delete one that you do not need any more.`,
+  away: `The workspace does not answer. ${FILES_STAY}`,
+  closed: 'The workspace stays closed.',
+  app: `The workspace was switched off, because AI-Collab stopped on your Mac. ${FILES_STAY}`,
+};
+export const macFullWords = (freeBytes: number): string =>
+  `Your Mac has ${Math.max(0, Math.floor(freeBytes / GB))} GB left. The workspace needs ${MACHINE_LIMITS.leastFreeBytes / GB}.`;
+/** What the owner types on the Mac to set workspaces up. */
+export const MACHINES_COMMAND = 'npm run workspaces';

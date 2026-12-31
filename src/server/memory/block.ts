@@ -6,15 +6,17 @@ import { STANDING_NOTES_TAG, fenceTaggedBlock } from '../orchestrator/prompts.js
 
 /**
  * Whether what is known about the owner goes along in a conversation. The one place that says so: for the lines here,
- * for "About you", for the notes about a project, for suggestions, and for the page that shows what goes along.
+ * for "About you", for the notes about a project, for suggestions, and for the page that shows what goes along. A workspace
+ * has the whole internet, so nothing of it goes into a conversation with one until the owner lets it in.
  */
-export function knownGoesAlong(thread: Pick<ThreadRecord, 'useUserProfile' | 'profileId'>): {
+export function knownGoesAlong({ useUserProfile, profileId, machine }: Pick<ThreadRecord, 'useUserProfile' | 'profileId' | 'machine'>): {
   /** "About you", everything that is remembered, and suggestions. */
   owner: boolean;
   /** The notes about the project that was chosen for the conversation. */
   project: boolean;
 } {
-  return { owner: thread.useUserProfile, project: Boolean(thread.profileId) };
+  if (machine?.isOn && !machine.knowsYou) return { owner: false, project: false };
+  return { owner: useUserProfile, project: Boolean(profileId) };
 }
 
 const LINES_RULE =

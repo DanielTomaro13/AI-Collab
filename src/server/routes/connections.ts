@@ -15,6 +15,7 @@ import { oneLine } from '../connections/tools.js';
 import type { CallRow, ConnectionRecord, YesKey } from '../connections/types.js';
 import { factsOfCalls, viewCall, viewCallWhole, viewConnection, type CallViews } from '../connections/view.js';
 import { redactSecrets } from '../hooks/secret-guard.js';
+import { assertNoMachine } from '../machines/apart.js';
 import type { AuthContext } from '../security/auth.js';
 import { challengeFor, checkProof, isUsableKey, originsOf, ProofSchema, Signed, takeDeviceCode } from '../security/owner-yes.js';
 import type { AppEnv, PartDeps } from './parts.js';
@@ -206,7 +207,7 @@ export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHa
     const auth = c.get('auth');
     const answer = (result: AnswerResult) => c.json({ result }, STATUS[result]);
     if (!keyOf(auth)) return answer('no_key');
-    if (thread !== null) threadOf(thread);
+    if (thread !== null) assertNoMachine(repo.db, repo.getThread(threadOf(thread))!);
     if (!store.usable().some(({ id }) => id === connection)) throw notThere('connection');
     const isOnHere = thread === null ? null : store.onIn(thread);
     checkRoom(new Set([connection]), (id) => (isOnHere ? Object.hasOwn(isOnHere, id) : permissions.has(auth.sessionId, id)));

@@ -113,6 +113,8 @@ export interface RoutePromptInput {
    * one of them, if any is ready. It never replaces an agent the owner chose or named.
    */
   prefer?: readonly ProviderId[];
+  /** Who may work in the workspace of the conversation, where it is on. Auto asks exactly one of them then, if any is ready. */
+  oneOf?: readonly ProviderId[];
   /**
    * Companies that the screen named before the question was sent. Auto asks no other one. Undefined when nobody saw a
    * screen: then it asks none.
@@ -735,6 +737,8 @@ export async function pickStandIn(
     hasAttachments: boolean;
     /** Whether an agent may use as much as the one whose place it takes. */
     hasSameAccess: (candidate: ProviderId) => boolean;
+    /** Nobody takes its place who may use less. */
+    onlySame?: boolean;
     /** As for the first choice. */
     prefer?: readonly ProviderId[];
   },
@@ -748,7 +752,7 @@ export async function pickStandIn(
   const free = (await listRoutableProviders(adapters, null, [], 'stand-in', canDo)).filter(canDo);
   const ids = free.map(({ id }) => id);
   const equal = ids.filter(opts.hasSameAccess);
-  const candidates = firstInLine(preferred(equal.length > 0 ? equal : ids, opts.prefer), repo);
+  const candidates = firstInLine(preferred(equal.length > 0 || opts.onlySame ? equal : ids, opts.prefer), repo);
   if (candidates.length === 0) return null;
   const healthById = new Map(free.map(({ id, health }) => [id, health]));
   return pickSpecialistForPrompt(opts.prompt, route.taskClass, candidates, healthById);
@@ -1004,10 +1008,10 @@ async function routeAmong(
 
   const healthyIds = healthy.map((h) => h.id);
   const healthById = new Map(healthy.map((h) => [h.id, h.health]));
-  const steer = (route: RouteDecision): RouteDecision =>
+  const steer = (route: RouteDecision, among = healthyIds): RouteDecision =>
     steerByUsage(route, {
       prompt: input.prompt,
-      healthy: healthyIds,
+      healthy: among,
       prefer: input.prefer,
       readings: deps.repo,
       pick: (ids) => pickSpecialistForPrompt(input.prompt, route.taskClass, ids, healthById),
@@ -1078,6 +1082,13 @@ async function routeAmong(
   }
 
   const lastRun = deps.repo.listRuns(input.threadId, 1)[0] ?? null;
+  const mayWork = healthyIds.filter((id) => input.oneOf?.includes(id));
+  if (mayWork.length > 0 && !healthyIds.some((id) => !mayWork.includes(id) && isNamed(id, input.prompt))) {
+    const { decision } = classifyHeuristic({ prompt: input.prompt, healthy: mayWork, healthById, quality, lastRun, hasAttachments: input.hasAttachments });
+    const agent = decision.provider ?? pickSpecialistForPrompt(input.prompt, taskClass, firstInLine(mayWork, deps.repo), healthById);
+    const reason = decision.provider ? decision.reason : TASK_CLASS_LABELS[taskClass];
+    return steer(decisionFromAgents({ policy: 'auto', agents: [agent], mode: 'parallel', quality, source: 'heuristic', reason, taskClass, confidence: 0.9 }), mayWork);
+  }
   const heuristic = classifyHeuristic({
     prompt: input.prompt,
     healthy: healthyIds,

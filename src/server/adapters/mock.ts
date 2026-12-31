@@ -794,6 +794,7 @@ export class MockProviderAdapter implements ProviderAdapter {
       supportsJsonSchema: opts.supportsJsonSchema ?? true,
       access: { web: true, files: true, changes: true },
       connections: 'yes',
+      machine: 'yes',
       models: {
         fast: models.fast,
         deep: models.deep,

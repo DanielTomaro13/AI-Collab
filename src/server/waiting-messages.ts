@@ -15,7 +15,7 @@ import {
   type WaitsFor,
 } from '../shared/waiting.js';
 import { agentName } from '../shared/wording.js';
-import { snapshotRunAccess } from './access.js';
+import { snapshotRunAccess, type MachineHere } from './access.js';
 import type { AdapterRegistryLike } from './adapters/types.js';
 import { removeAttachmentFiles, saveAttachments } from './attachments.js';
 import type { AppConfig } from './config.js';
@@ -160,7 +160,7 @@ export class WaitingMessages {
 
   /** Leaves a message for later. Null when this very message arrived before and is sent by now. */
   queue(threadId: string, input: QueueMessage): WaitingMessage | null {
-    const { repo, config } = this.deps;
+    const { repo, config, engine } = this.deps;
     const { id, waitsFor: until, agents: awaited, ...left } = input;
     // Nobody knows when there is credit at a company again.
     const agents = awaited.filter(isBuiltIn);
@@ -197,7 +197,7 @@ export class WaitingMessages {
         JSON.stringify(message),
         waitsFor,
         JSON.stringify(waitsFor === 'agents' ? agents : []),
-        JSON.stringify(this.accessNow(thread)),
+        JSON.stringify(this.accessNow(thread, engine.machineHere(threadId))),
         JSON.stringify(this.deps.adapters.ids().filter((agent) => this.costsMoney(agent, message))),
         Date.now(),
       );
@@ -374,12 +374,12 @@ export class WaitingMessages {
       return 'The folder of this conversation was changed.';
     }
     if (then.changes && !thread.changeFiles) return 'File changes were switched off for this conversation.';
-    const now = this.accessNow({
-      webAccess: then.web,
-      workspaceId: then.projectId,
-      changeFiles: then.changes === true,
-      connections: thread.connections,
-    });
+    const machine = then.machine && this.deps.engine.machineHere(thread.id);
+    if (then.machine && !machine) return 'The workspace was switched off.';
+    const now = this.accessNow(
+      { webAccess: then.web, workspaceId: then.projectId, changeFiles: then.changes === true, connections: thread.connections },
+      machine,
+    );
     const gone = then.connections?.find(({ id }) => !now.connections?.some((left) => left.id === id));
     if (gone) return `${gone.name} cannot be used in this conversation any more.`;
     if (then.projectId && !now.projectId) return 'The folder is not there any more.';
@@ -411,9 +411,12 @@ export class WaitingMessages {
     return paid ? `${agentName(paid)} would cost money now.` : null;
   }
 
-  private accessNow(choice: Pick<ThreadRecord, 'webAccess' | 'workspaceId' | 'changeFiles' | 'connections'>): RunAccessSnapshot {
+  private accessNow(
+    choice: Pick<ThreadRecord, 'webAccess' | 'workspaceId' | 'changeFiles' | 'connections'>,
+    machine: MachineHere | undefined,
+  ): RunAccessSnapshot {
     const { repo, adapters, config } = this.deps;
-    return snapshotRunAccess({ repo, adapters, config, thread: choice, agents: adapters.ids() });
+    return snapshotRunAccess({ repo, adapters, config, thread: choice, agents: adapters.ids(), machine });
   }
 
   /** Whether the agent answers this message over its paid API, limits aside. */
