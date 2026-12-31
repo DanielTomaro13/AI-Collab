@@ -1118,6 +1118,21 @@ export function App() {
     if (canUseLiveSession && (workOpen || aisSheet.open)) void refreshUsage();
   }, [canUseLiveSession, workOpen, aisSheet.open, refreshUsage]);
 
+  // And all of it can be changed on another device, while it stands open here.
+  const showsKnown = aisSheet.open || profileSheetOpen;
+  useEffect(() => {
+    if (!canUseLiveSession || !showsKnown) return;
+    void refreshProfiles();
+    const look = () => {
+      if (document.visibilityState !== 'visible') return;
+      void refreshProfiles();
+      void refreshAccess();
+      void refreshUsage();
+    };
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
+  }, [canUseLiveSession, showsKnown, refreshProfiles, refreshAccess, refreshUsage]);
+
   /** Shows the way of working that a conversation is stored with. */
   const showSetup = useCallback((thread: ThreadRecord) => {
     agentSelectionLockedRef.current = true;
@@ -3947,7 +3962,8 @@ export function App() {
       <ProfileSheet
         open={profileSheetOpen}
         startWith={newNotesAbout}
-        profiles={profiles}
+        profiles={knownProfiles}
+        online={canUseLiveSession && online}
         activeThreadProfileId={activeThread?.profileId ?? null}
         activeThreadUseUserProfile={activeThread?.useUserProfile ?? true}
         hasConversation={activeThreadId !== null}

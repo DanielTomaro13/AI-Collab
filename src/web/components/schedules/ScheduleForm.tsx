@@ -502,7 +502,7 @@ function Folder({ id, task: { projectId, needs }, access, onChange }: FolderProp
       </select>
       <span className="option-card-desc">
         {isNeeded && projects.length === 0
-          ? 'No folders yet. They are added on your Mac, and Settings says how.'
+          ? 'No folders yet. They are added on your Mac, and “Your AIs” says how.'
           : 'It may read the files in it, and never change them.'}
       </span>
     </div>

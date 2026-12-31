@@ -606,11 +606,13 @@ button:disabled {
 
 .drawer-new-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
+/* The words may break. Only when that is not enough does the next button go below it. */
 .drawer-new-row .btn-primary {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: min-content;
 }
 
@@ -3748,6 +3750,10 @@ select.field-input {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.settings-card[hidden] {
+  display: none;
 }
 
 .settings-row {

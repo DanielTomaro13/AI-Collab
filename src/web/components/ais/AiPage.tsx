@@ -31,8 +31,9 @@ export function AiPage({ agent, week, onShowMemory, ...app }: AiPageProps) {
   const sum = week.data?.agents.find(({ agentId }) => agentId === agent);
   const lately = useJobs(agent, week.data ? `${work?.messageId}|${sum?.steps}` : null, online);
   const money = sayMoney(agent, providers, usage);
+  // With a key it stays the same one when the Mac goes and comes back, with what is being written in it.
   const memory = (
-    <MemoryOfAi agent={agent} threadId={threadId} providers={providers} onShowAll={onShowMemory} onOpenThread={onOpenThread} />
+    <MemoryOfAi key="memory" agent={agent} threadId={threadId} providers={providers} onShowAll={onShowMemory} onOpenThread={onOpenThread} />
   );
 
   if (!online) {
