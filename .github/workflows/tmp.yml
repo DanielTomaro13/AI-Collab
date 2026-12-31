@@ -1,0 +1,37 @@
+name: Look
+on:
+  push:
+    branches: ["claude/**"]
+permissions:
+  contents: read
+jobs:
+  look:
+    name: How a Mac hands output on
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.16.0"
+          cache: "npm"
+      - run: npm ci
+      - name: Look
+        run: |
+          sw_vers
+          python3 - <<'PY'
+          p='src/server/machines/helper/helper.mjs'; s=open(p).read()
+          s=s.replace("  isSaid() {\n    const names = this.group ? Groups.names(this.group) : marks.names(this.leader);","  isSaid() {\n    const names = this.group ? Groups.names(this.group) : marks.names(this.leader);\n    process.stderr.write(`LOOK ${this.id} ${Math.round(performance.now())} names ${JSON.stringify(names)} leader ${this.leader}\\n`);",1)
+          s=s.replace("    child.once('exit', async (code, signal) => {","    child.stdout.on('data', (d) => process.stderr.write(`LOOK ${this.id} ${Math.round(performance.now())} data ${d.length}\\n`)); child.stdout.once('close', () => process.stderr.write(`LOOK ${this.id} ${Math.round(performance.now())} close\\n`));\n    child.once('exit', async (code, signal) => { process.stderr.write(`LOOK ${this.id} ${Math.round(performance.now())} exit ${code}\\n`);",1)
+          s=s.replace("      this.end(code, signal, endedAt);\n    });","      process.stderr.write(`LOOK ${this.id} ${Math.round(performance.now())} over silent=${isSilent} rest=${this.hasRest()} ${spawnSync('/bin/ps',['-axo','pid=,ppid=,pgid=,stat=,comm='],{encoding:'utf8'}).stdout.split('\\n').filter((l)=>/cat$/.test(l)).join(';')}\\n`);\n      this.end(code, signal, endedAt);\n    });",1)
+          open(p,'w').write(s)
+          PY
+          git diff --stat
+          for i in 1 2 3 4 5 6 7 8; do npx vitest run --disable-console-intercept tests/machines-helper.test.ts -t "too busy" 2>&1 | grep -aE "LOOK|too busy|Tests |rror" || true; done
+          for i in 1 2 3; do yes > /dev/null & done
+          for i in 1 2 3 4; do npx vitest run tests/machines-helper.test.ts --disable-console-intercept -t "too busy" 2>&1 | grep -aE "LOOK|too busy|Tests |rror" || true; done
+          npx vitest run tests/machines-helper.test.ts --disable-console-intercept 2>&1 | grep -aE "too busy|Tests |FAIL" || true
