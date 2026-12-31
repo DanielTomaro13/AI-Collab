@@ -448,7 +448,9 @@ test('a new conversation takes the folder along with its first question', async 
   expect(created.at(-1)).toMatchObject({ machine });
 });
 
-test('the whole way with the keys alone', async ({ page }) => {
+test('the whole way with the keys alone', async ({ page, browserName }) => {
+  // In Safari the Tab key alone goes only to fields.
+  const next = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
   const conversation = askedInWorkspace();
   const all = around(conversation);
   await openWith(page, all, conversation);
@@ -462,7 +464,7 @@ test('the whole way with the keys alone', async ({ page }) => {
   // What happens is said, and the focus stays where the owner is.
   await expect(at.getByRole('radio', { name: 'shop' })).toBeFocused();
   const yes = button(at, /^Yes, with /);
-  for (let i = 0; i < 10 && !(await yes.evaluate((el) => el === document.activeElement)); i += 1) await page.keyboard.press('Tab');
+  for (let i = 0; i < 10 && !(await yes.evaluate((el) => el === document.activeElement)); i += 1) await page.keyboard.press(next);
   await expect(yes).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(at).toContainText('Goes in with your next question.');
@@ -472,8 +474,8 @@ test('the whole way with the keys alone', async ({ page }) => {
   const second = at.getByRole('group', { name: 'Take “shop” out?' });
   await expect(second).toBeFocused();
   await expect(button(second, 'Yes, take it out')).toBeEnabled();
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(next);
+  await page.keyboard.press(next);
   await page.keyboard.press('Enter');
   await expect(at.getByText('“shop” is out. What was said here stays.')).toBeFocused();
 });
