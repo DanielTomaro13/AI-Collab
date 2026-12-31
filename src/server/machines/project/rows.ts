@@ -248,10 +248,10 @@ export class ProjectRows {
   /** Rows of other times go. What an undo on the card goes back to stays as well. */
   keepOnly(threadId: string, nrs: readonly number[]): void {
     this.db.run(
-      `DELETE FROM machine_project_files WHERE thread_id = ?1 AND to_nr IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM json_each(?2) WHERE value >= from_nr AND value < to_nr)
+      `DELETE FROM machine_project_files WHERE thread_id = ? AND to_nr IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value >= from_nr AND value < to_nr)
          AND NOT EXISTS (SELECT 1 FROM changed_files f JOIN change_sets s ON s.id = f.set_id
-           WHERE s.thread_id = ?1 AND s.status <> 'undone' AND f.path = machine_project_files.path AND f.base_digest = machine_project_files.digest)`,
+           WHERE s.thread_id = machine_project_files.thread_id AND s.status <> 'undone' AND f.path = machine_project_files.path AND f.base_digest = machine_project_files.digest)`,
       threadId, JSON.stringify(nrs),
     );
   }

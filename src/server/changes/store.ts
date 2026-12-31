@@ -356,10 +356,10 @@ export class ChangeStore {
   /** Where the text of a version lies that was in the base once, or that was found in the workspace. */
   private packed(threadId: string, path: string, digest: string): { bytes: number; at: number } | undefined {
     return this.db.get<{ bytes: number; at: number }>(
-      `SELECT bytes, at FROM machine_project_files WHERE thread_id = ?1 AND path = ?2 AND digest = ?3 AND at IS NOT NULL
-       UNION ALL SELECT bytes, at FROM machine_project_versions WHERE thread_id = ?1 AND path = ?2 AND digest = ?3 AND at IS NOT NULL
+      `SELECT bytes, at FROM machine_project_files WHERE thread_id = ? AND path = ? AND digest = ? AND at IS NOT NULL
+       UNION ALL SELECT bytes, at FROM machine_project_versions WHERE thread_id = ? AND path = ? AND digest = ? AND at IS NOT NULL
        LIMIT 1`,
-      threadId, path, digest,
+      threadId, path, digest, threadId, path, digest,
     );
   }
 

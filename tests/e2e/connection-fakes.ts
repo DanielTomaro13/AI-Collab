@@ -289,7 +289,7 @@ async function addToPage(page: Page): Promise<VirtualKey> {
     return isOwner ? device!.key : null;
   });
   await page.exposeFunction('signForTest', (challenge: string) => (isOwner && device ? device.says(challenge) : null));
-  await page.addInitScript(() => {
+  const giveCredentials = () => {
     const { makeTestKey, signForTest } = window as unknown as {
       makeTestKey: () => Promise<Device['key'] | null>;
       signForTest: (challenge: string) => Promise<OwnerProof | null>;
@@ -310,9 +310,12 @@ async function addToPage(page: Page): Promise<VirtualKey> {
         return { response: { clientDataJSON: bytes(clientData), authenticatorData: bytes(authData), signature: bytes(signature) } };
       },
     };
-    Object.defineProperty(navigator, 'credentials', { get: () => credentials });
+    Object.defineProperty(navigator, 'credentials', { get: () => credentials, configurable: true });
     if (!('PublicKeyCredential' in window)) Object.assign(window, { PublicKeyCredential: class {} });
-  });
+  };
+  await page.addInitScript(giveCredentials);
+  // Also into the page that is open already.
+  await page.evaluate(giveCredentials);
   return {
     confirm: async (yes) => void (isOwner = yes),
     ids: async () => (device ? [device.key.credentialId] : []),

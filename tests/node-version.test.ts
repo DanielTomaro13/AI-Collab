@@ -28,3 +28,13 @@ it('has the database functions that arrived with the oldest supported version', 
   expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 1234 });
   db.close();
 });
+
+it('gives values to the database only in the way that the oldest supported version knows', () => {
+  // It refuses numbered ones, such as the first value in two places.
+  const isCode = (file: string) => /\.(ts|sql)$/.test(file);
+  const files = ['src', 'scripts'].flatMap((dir) =>
+    fs.readdirSync(path.resolve(import.meta.dirname, '..', dir), { recursive: true, encoding: 'utf8' }).filter(isCode).map((file) => path.join(dir, file)),
+  );
+  expect(files.length).toBeGreaterThan(100);
+  expect(files.filter((file) => /[\s(=]\?\d/.test(read(file)))).toEqual([]);
+});

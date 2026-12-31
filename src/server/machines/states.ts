@@ -428,7 +428,7 @@ export class MachineStates extends StateRows {
       for (const id of this.lost(before.lastAnswer, last)) this.db.run('UPDATE machine_answers SET taken_back_at = ? WHERE message_id = ?', at, id);
       for (const id of this.line(last)) this.db.run('UPDATE machine_answers SET taken_back_at = NULL WHERE message_id = ?', id);
       if (isUndone) {
-        this.db.run('UPDATE machines SET went_back_at = (SELECT MAX(taken_back_at) FROM machine_answers WHERE machine_id = ?1) WHERE id = ?1', machineId);
+        this.db.run('UPDATE machines SET went_back_at = (SELECT MAX(taken_back_at) FROM machine_answers WHERE machine_id = machines.id) WHERE id = ?', machineId);
       }
       if (before.threadId !== null) project?.backTo(before.threadId, target?.project ?? null, target?.madeAt ?? before.madeAt);
       return true;
