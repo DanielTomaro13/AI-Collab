@@ -5,7 +5,7 @@ import { pretendPlace } from '../src/server/machines/places/pretend.js';
 import { otherName } from '../src/server/machines/states.js';
 import { lowerSetup } from '../src/server/machines/setup.js';
 import { MACHINE_LIMITS } from '../src/shared/machines.js';
-import { asleep, change, DAY, MINUTE, moments, NEVER, read, save, write, type Moments } from './machine-moments.js';
+import { answerOf, asleep, change, DAY, MINUTE, moments, NEVER, read, save, write, type Moments } from './machine-moments.js';
 import { tempDir, until } from './machines-harness.js';
 import { GB } from './machines-holding.js';
 import { MADE_UP, SIZE } from './machines-made-up.js';
@@ -131,6 +131,20 @@ describe('a workspace is kept as it is', { timeout: 60_000 }, () => {
     expect(countOf(at, 'save')).toBe(2);
   });
 
+  it('not once more when it has to be started again in the middle of a question', async () => {
+    const at = moments();
+    const threadId = at.thread('The shop');
+    await at.ask({ threadId, does: write('note.txt', 'one') });
+    const hold = await at.take(threadId);
+    const { before } = await hold.wake();
+    at.store.touched(hold.machineId);
+    await at.pass(MACHINE_LIMITS.startAgainMs + MINUTE);
+    hold.passTo({ messageId: 'm-2', agent: 'grok' });
+    expect(await hold.wake()).toMatchObject({ before, found: 'asleep' });
+    expect(countOf(at, 'save')).toBe(1);
+    await hold.release();
+  });
+
   it('is not needed for the owner who only looks at the files', async () => {
     const at = moments();
     const threadId = at.thread('The shop');
@@ -149,7 +163,7 @@ describe('a workspace is kept as it is', { timeout: 60_000 }, () => {
     at.store.sawResults(id, [{ name: 'page.html', bytes: 7, changedAt: 3, digest: 'd' }, { name: 'big.zip', bytes: 9, changedAt: 4, digest: null }]);
     at.project.mark = { project: 'p1', name: 'shop', path: '/shop', nr: 2, inside: 'shop', putAt: 5, unseen: [], leaves: [] };
     const state = await save(at, id);
-    expect(at.states.get(state)).toMatchObject({ project: at.project.mark, lastAnswer: 'm-first', madeAt: at.store.get(id)!.madeAt });
+    expect(at.states.get(state)).toMatchObject({ project: at.project.mark, lastAnswer: answerOf(id, 'first'), madeAt: at.store.get(id)!.madeAt });
     const row = at.db.get<{ files: string; results: string }>('SELECT files_json AS files, results_json AS results FROM machine_states WHERE id = ?', state)!;
     expect(JSON.parse(row.files)).toEqual([['g_1', 'photo.jpg']]);
     expect((JSON.parse(row.results) as unknown[]).sort()).toEqual([['big.zip', 9, 4, null], ['page.html', 7, 3, 'd']]);
@@ -255,7 +269,7 @@ describe('when it cannot be kept', { timeout: 60_000 }, () => {
   });
 
   it('the end of the app does not wait for it', async () => {
-    const { at } = await awake();
+    const { at } = await awake({ saveMs: 60 * MINUTE });
     at.instead.save = (_ref, _state, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true }));
     at.clock.pass(6 * MINUTE);
     await until(() => at.place.asked.includes('save'));
@@ -411,9 +425,14 @@ describe('tidying up', { timeout: 60_000 }, () => {
     at.store.touched(one.id);
     expect(await save(at, one.id)).toBe('failed');
     lowerSetup(at.db, { isOn: false });
+    at.db.run(
+      `INSERT INTO machine_states (id, machine_id, saved_at, bytes, made_at, size_json, files_json, results_json) VALUES (?, ?, 1, 1, 1, '{}', '[]', '[]')`,
+      `${one.id}-s0000000a`, one.id,
+    );
     await at.states.tidy();
     await at.states.clean();
     expect(await at.place.states!.list()).toHaveLength(1);
+    expect(at.states.list()).toHaveLength(1);
   });
 
   it('a row goes before what it leads to, and one that does not go is tried again', async () => {

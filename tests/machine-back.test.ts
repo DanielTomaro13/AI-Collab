@@ -6,7 +6,7 @@ import type { ProjectMark } from '../src/server/machines/project/types.js';
 import { lowerSetup } from '../src/server/machines/setup.js';
 import { NOT_BACK } from '../src/server/machines/states.js';
 import { MACHINE_LIMITS, type MachineSize } from '../src/shared/machines.js';
-import { asleep, change, MINUTE, moments, NEVER, read, save, write, type Moments } from './machine-moments.js';
+import { answerOf, asleep, change, MINUTE, moments, NEVER, read, save, write, type Moments } from './machine-moments.js';
 import { until } from './machines-harness.js';
 import { GB, later, setupOf } from './machines-holding.js';
 import { SIZE } from './machines-made-up.js';
@@ -27,7 +27,7 @@ interface Shop {
 /** It has "third" in it. Kept are "first" and "second", and the answers say so. Asleep, without a program. */
 async function shop(at: Moments): Promise<Shop> {
   const one = await asleep(at, 'first');
-  const messages = ['m-first'];
+  const messages = [answerOf(one.id, 'first')];
   const states: string[] = [];
   for (const text of ['second', 'third']) {
     states.push(await save(at, one.id));
@@ -97,7 +97,7 @@ describe('going back', { timeout: 60_000 }, () => {
       { name: 'page.html', bytes: 7, changedAt: 3, digest: 'd' }, { name: 'big.zip', bytes: 9, changedAt: 4, digest: null },
     ]);
     expect(at.project.backTo).toEqual([[one.threadId, mark(1), madeAt]]);
-    expect(at.states.now(one.id)).toMatchObject({ lastAnswer: 'm-first' });
+    expect(at.states.now(one.id)).toMatchObject({ lastAnswer: answerOf(one.id, 'first') });
 
     at.clock.at += MINUTE;
     await at.holder.goBack(one.id, { undo: true });
@@ -107,7 +107,7 @@ describe('going back', { timeout: 60_000 }, () => {
     expect({ files: after.files, results: after.results, answers: after.answers }).toEqual({ files: before.files, results: before.results, answers: before.answers });
     expect(at.store.get(one.id)).toMatchObject({ madeAt: madeAt + 5, sentBytes: 70 });
     // Nothing was done in between, so it is as if nobody had gone back.
-    expect(at.states.now(one.id)).toMatchObject({ undo: null, wentBackAt: null, lastAnswer: 'm-second' });
+    expect(at.states.now(one.id)).toMatchObject({ undo: null, wentBackAt: null, lastAnswer: answerOf(one.id, 'second') });
     await expect(at.holder.goBack(one.id, { undo: true })).rejects.toThrow(NOT_BACK.gone);
   });
 
@@ -178,15 +178,17 @@ describe('it is refused, and nothing changes', { timeout: 60_000 }, () => {
       at.store.answerBegins({ messageId, threadId: one.threadId, runId: messageId, machineId: one.id, agent: 'claude', before }, at.clock.now());
       return messageId;
     };
-    at.db.run('DELETE FROM machine_answers WHERE thread_id = ?', other.threadId);
-    at.store.answerBegins({ messageId: 'theirs', threadId: other.threadId, runId: 'theirs', machineId: other.id, agent: 'claude', before: other.states[0]! }, at.clock.now());
+    for (const [messageId, before] of [['theirs', other.states[0]!], ['theirs-empty', 'empty']] as const) {
+      at.store.answerBegins({ messageId, threadId: other.threadId, runId: messageId, machineId: other.id, agent: 'claude', before }, at.clock.now());
+    }
     const wrong = [
-      'theirs', 'nobody', answer('not-mine', other.states[0]!), answer('made-up', `${one.id}-s0000000f`), answer('unknown', null),
+      'theirs', 'theirs-empty', 'nobody', answer('not-mine', other.states[0]!), answer('made-up', `${one.id}-s0000000f`), answer('unknown', null),
       answer('no-room', 'no_room'), answer('too-large', 'too_large'), answer('failed', 'failed'),
     ];
     for (const to of wrong) await expect(at.holder.goBack(one.id, { to }), to).rejects.toMatchObject({ message: NOT_BACK.gone, status: 409 });
     await expect(at.holder.goBack(one.id, { undo: true })).rejects.toThrow(NOT_BACK.gone);
     // The machine was made after this question, so what was empty then was another one.
+    expect(at.states.target(one.id, { to: one.messages[0]! })).toMatchObject({ state: 'empty' });
     at.db.run('UPDATE machines SET made_at = ? WHERE id = ?', at.clock.now(), one.id);
     await expect(at.holder.goBack(one.id, { to: one.messages[0]! })).rejects.toThrow(NOT_BACK.gone);
     expect(allOf(at, one).row).toMatchObject({ ref: (mine.row as { ref: string }).ref });
@@ -280,12 +282,14 @@ describe('it is refused, and nothing changes', { timeout: 60_000 }, () => {
     at.free = 100 * GB;
     at.instead.save = async () => Promise.reject(new Error('it broke'));
     await expect(go()).rejects.toThrow(NOT_BACK.failed);
-    expect(countOf(at, 'back')).toBe(0);
     // It failed a moment ago. The owner asked for it, so it is tried all the same.
     delete at.instead.save;
+    await at.holder.inRow(() => at.states.save(one.id, NEVER, { isAsked: true }));
+    // How it is now is kept already. What was needs its own room.
     at.db.run('UPDATE machine_states SET bytes = ? WHERE id = ?', 96 * GB, target!);
     await expect(go()).rejects.toThrow(NOT_BACK.noRoom);
     expect(at.states.get(target!)).not.toBeNull();
+    expect(countOf(at, 'back')).toBe(0);
     expect([noteOf(at, one.threadId), at.store.get(one.id)!.ref]).toEqual(['third', ref]);
     expect(takenBack(at)).toEqual([]);
   });
@@ -365,18 +369,23 @@ describe('the machine changes only when all is well', { timeout: 60_000 }, () =>
     expect((await at.place.list()).map((there) => there.ref)).toEqual([ref]);
   });
 
-  it('and one that was deleted on the Mac meanwhile does not come back', async () => {
-    const at = moments();
-    const one = await shop(at);
-    at.instead.back = async (o) => {
-      const fresh = await at.place.states!.back(o);
-      await at.place.remove(at.store.get(one.id)!.ref!);
-      at.store.forget(one.id);
-      return fresh;
-    };
-    await expect(at.holder.goBack(one.id, { to: one.messages[1]! })).rejects.toThrow(NOT_BACK.failed);
-    expect(await at.place.list()).toEqual([]);
-    expect(at.store.list()).toEqual([]);
+  it('and one that was deleted on the Mac meanwhile does not come back, nor one whose place another one has taken', async () => {
+    for (const isForgotten of [true, false]) {
+      const at = moments();
+      const one = await shop(at);
+      const { ref } = at.store.get(one.id)!;
+      let now = '';
+      at.instead.back = async (o) => {
+        const fresh = await at.place.states!.back(o);
+        await at.place.remove(ref!);
+        if (isForgotten) at.store.forget(one.id);
+        else at.store.made(one.id, (now = await at.place.make({ id: `${one.id}-other`, size: SIZE })), SIZE, at.clock.now());
+        return fresh;
+      };
+      await expect(at.holder.goBack(one.id, { to: one.messages[1]! })).rejects.toThrow(NOT_BACK.failed);
+      expect((await at.place.list()).map((there) => there.ref)).toEqual(isForgotten ? [] : [now]);
+      expect(at.store.get(one.id)?.ref).toBe(isForgotten ? undefined : now);
+    }
   });
 
   it('two taps are one, and a question that comes meanwhile waits and finds it as it was', async () => {

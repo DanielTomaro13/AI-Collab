@@ -155,11 +155,13 @@ export async function asleep(at: Moments, text: string): Promise<{ threadId: str
   change(at, { threadId, id }, text);
   return { threadId, id };
 }
+/** The answer that wrote this in this workspace. */
+export const answerOf = (id: string, text: string): string => `m-${text}-${id}`;
 /** As if an answer had written this into its file. */
 export function change(at: Moments, { threadId, id }: { threadId: string; id: string }, text: string): string {
   at.clock.at += MINUTE;
-  const messageId = `m-${text}`;
-  const of = { machineId: id, threadId, runId: `run-${text}`, messageId, agent: 'claude' as const };
+  const messageId = answerOf(id, text);
+  const of = { machineId: id, threadId, runId: `run-${messageId}`, messageId, agent: 'claude' as const };
   at.store.answerBegins({ ...of, before: at.states.now(id)!.same ?? undefined }, at.clock.now());
   at.store.startStep({ ...of, tool: 'workspace_run', why: '', command: 'true' }, at.clock.now());
   write('note.txt', text)(at.work(threadId));
