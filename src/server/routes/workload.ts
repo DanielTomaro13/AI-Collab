@@ -2,7 +2,7 @@ import type { Env, Hono, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import { ProviderIdSchema } from '../../shared/types.js';
-import { WorkSharePatchSchema, type AgentJob, type WorkloadDays } from '../../shared/workload.js';
+import { WorkSharePatchSchema, type WorkloadDays } from '../../shared/workload.js';
 import type { AdapterRegistryLike } from '../adapters/types.js';
 import type { Repository } from '../db/repo.js';
 import { assertLinked } from '../linked/check.js';
@@ -51,8 +51,10 @@ export function registerWorkloadRoutes<E extends Env>(
 
   /** What one AI did lately, newest first. */
   app.get('/api/workload/jobs', authed, (c) => {
-    if (!JobsQuerySchema.safeParse(c.req.query()).success) throw invalid('Ask for one AI, and for 5 to 20 of its answers.');
-    return c.json({ jobs: [] satisfies AgentJob[] });
+    const query = JobsQuerySchema.safeParse(c.req.query());
+    if (!query.success) throw invalid('Ask for one AI, and for 5 to 20 of its answers.');
+    const { agent, limit } = query.data;
+    return c.json({ jobs: workload.listJobs(agent, limit) });
   });
 
   app.put('/api/workload/share/:provider', authed, async (c) => {
