@@ -67,6 +67,10 @@
   min-width: 0;
 }
 
+.machine-done > summary > svg {
+  flex-shrink: 0;
+}
+
 .machine-done + .machine-buttons {
   margin: 4px 0 6px;
 }

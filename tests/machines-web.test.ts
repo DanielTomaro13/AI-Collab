@@ -67,6 +67,7 @@ describe('the words', () => {
     expect(at({ state: 'failed', exitCode: null })).toBe('Did not work, after 8 s');
     expect(at({ state: 'stopped' })).toBe('Stopped after 8 s');
     expect(at({ state: 'running', endedAt: null })).toBe('Still running for 3 min');
+    expect(at({ state: 'running', endedAt: null, startedAt: 170_000 })).toBe('Still running');
     expect(at({ state: 'unknown' })).toBe('Nobody saw how it ended');
     expect(describeSteps([])).toBe('No steps');
     expect(describeSteps(someSteps())).toBe('7 steps · 6 min');

@@ -156,7 +156,7 @@ export function stepEnd(step: Pick<MachineStep, 'state' | 'exitCode' | 'startedA
   const took = formatSpan(Math.max(0, (step.endedAt ?? now) - step.startedAt));
   switch (step.state) {
     case 'running':
-      return `Still running for ${formatMinutes(now - step.startedAt)}`;
+      return now - step.startedAt < 60_000 ? 'Still running' : `Still running for ${formatMinutes(now - step.startedAt)}`;
     case 'done':
       return `Finished after ${took}`;
     case 'failed':

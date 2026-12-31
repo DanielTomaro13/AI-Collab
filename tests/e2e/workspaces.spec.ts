@@ -249,7 +249,7 @@ test('what was made can be opened and saved, and the steps are below the answer'
         fakeMade({ id: 'made-t', name: 'out/<b>notes</b>.html', bytes: 900 }), fakeMade({ id: 'made-p', name: 'house.png', bytes: PNG.length }),
         fakeMade({ id: 'made-z', name: 'all.zip', bytes: 4_000_000 }), fakeMade({ id: 'made-f', name: 'film.mp4', bytes: 340 * 1024 ** 2, isHere: false }),
       ],
-    } as (typeof machines.answers)[string],
+    },
   };
   await machines.serve(page);
   await page.route('**/api/made/made-t', (route) => route.fulfill({ contentType: 'application/octet-stream', body: '<script>document.title = "no"</script>Hello\u202e there' }));
@@ -286,6 +286,14 @@ test('what was made can be opened and saved, and the steps are below the answer'
   // Nobody has proved any of it.
   await expect(answer(page).locator('.machine-steps svg')).toHaveCount(0);
   expect(await misfitsIn(answer(page))).toEqual([]);
+  // With large text the line breaks, and its icon stays as it is.
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width: 360, height });
+  await page.evaluate(() => (document.documentElement.style.fontSize = '150%'));
+  expect(await misfitsIn(answer(page))).toEqual([]);
+  expect((await answer(page).locator('.machine-done > summary > svg').first().boundingBox())!.width).toBe(14);
+  await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+  await page.setViewportSize({ width, height });
 
   await answer(page).getByRole('button', { name: 'Let Antigravity try it' }).click();
   await expect(box(page)).toHaveValue('@antigravity Try out what Claude made in the workspace. Run it, look for mistakes, say what you found.');
