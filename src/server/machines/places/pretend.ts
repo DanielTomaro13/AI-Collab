@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import { buildScrubbedEnv } from '../../adapters/process-runner.js';
 import type { AppConfig } from '../../config.js';
 import { helperArgs } from '../helper/start.js';
 import { MachineLine } from '../line.js';
-import type { MachineFolders, MachineSettings, Place } from './types.js';
+import { PlaceTrouble, type MachineFolders, type MachineSettings, type Place, type PlaceStates } from './types.js';
 
 export interface PretendOptions {
   /** Where the folders of the machines lie. */
@@ -67,8 +68,82 @@ export function pretendPlace({ dir, config, groups = true, node = process.execPa
   /** Nothing is counted for a folder, so a test writes the number here. Like the counter of a real machine it begins again each time. */
   const sentOf = (ref: string): string => path.join(placeOf(ref), 'sent-bytes');
 
+  // A state is a copy of the folder. These lie apart from the machines, and what is not whole has another ending.
+  const kept = path.join(root, 'states');
+  const HALF = '.part';
+  const copying = new Set<string>();
+  const stateAt = (state: string): string => {
+    if (!/^[\w-]{1,60}-s[0-9a-f]{8}$/.test(state)) throw new Error('This is no state of a workspace.');
+    return path.join(kept, state);
+  };
+  /** All of it or nothing. Without what says how it is now, and without what nobody can copy, like a socket. */
+  async function copy(from: string, to: string, signal?: AbortSignal, change?: (at: string) => void): Promise<void> {
+    signal?.throwIfAborted();
+    const half = path.join(kept, `${path.basename(from.startsWith(kept) ? from : to)}${HALF}${randomBytes(4).toString('hex')}`);
+    fs.mkdirSync(kept, { recursive: true });
+    copying.add(half);
+    try {
+      await fs.promises.cp(from, half, {
+        recursive: true, preserveTimestamps: true, verbatimSymlinks: true,
+        filter: (at) => {
+          signal?.throwIfAborted();
+          if (at === path.join(from, 'is-on') || at === path.join(from, 'sent-bytes')) return false;
+          const stat = fs.lstatSync(at);
+          return stat.isFile() || stat.isDirectory() || stat.isSymbolicLink();
+        },
+      });
+      signal?.throwIfAborted();
+      change?.(half);
+      fs.renameSync(half, to);
+    } catch (error) {
+      await removeAt(half);
+      throw error;
+    } finally {
+      copying.delete(half);
+    }
+  }
+  const removeAt = (at: string): Promise<void> => fs.promises.rm(at, { recursive: true, force: true, maxRetries: 3 });
+  const settingsIn = (at: string): MachineSettings => JSON.parse(fs.readFileSync(path.join(at, 'settings.json'), 'utf8')) as MachineSettings;
+
+  const states: PlaceStates = {
+    async save(ref, state, signal) {
+      const from = placeOf(ref);
+      const to = stateAt(state);
+      if (!ref.startsWith(`pretend-${state.replace(/-s[0-9a-f]{8}$/, '')}`)) throw new Error('This is no state of that workspace.');
+      if (fs.existsSync(switchOf(ref))) throw new Error('A workspace is kept only while it is off.');
+      if (fs.existsSync(to)) throw new Error('This state is already there.');
+      await copy(from, to, signal);
+    },
+
+    async look({ id, state, size }) {
+      const from = stateAt(state);
+      if (!state.startsWith(`${id}-s`)) throw new Error('This is no state of that workspace.');
+      if (!fs.existsSync(from)) throw new PlaceTrouble('gone', 'This is not kept any more.');
+      if (settingsIn(from).size.diskGb !== size.diskGb) throw new Error('It was not as large then.');
+    },
+
+    async back(o) {
+      const { id, state, size, signal } = o;
+      await states.look(o);
+      const ref = `pretend-${id.slice(0, 49)}-b${randomBytes(4).toString('hex')}`;
+      await copy(stateAt(state), path.join(root, ref), signal, (at) =>
+        fs.writeFileSync(path.join(at, 'settings.json'), JSON.stringify({ ...settingsIn(at), size } satisfies MachineSettings)));
+      return ref;
+    },
+
+    drop: (state) => removeAt(stateAt(state)),
+    list: async () => (fs.existsSync(kept) ? fs.readdirSync(kept).filter((name) => !name.includes(HALF)) : []),
+    bytes: async (state) => sizeOf(stateAt(state)),
+    async sweep(tag) {
+      if (!fs.existsSync(kept)) return;
+      const halves = fs.readdirSync(kept).filter((name) => name.startsWith(`${tag}-`) && name.includes(HALF) && !copying.has(path.join(kept, name)));
+      for (const name of halves) await removeAt(path.join(kept, name));
+    },
+  };
+
   const place: Place = {
     kind: 'pretend',
+    states,
     check: async () => ({ isPossible: true }),
 
     async make({ id, size }, say) {
@@ -81,7 +156,7 @@ export function pretendPlace({ dir, config, groups = true, node = process.execPa
       return ref;
     },
 
-    settings: async (ref) => JSON.parse(fs.readFileSync(path.join(placeOf(ref), 'settings.json'), 'utf8')) as MachineSettings,
+    settings: async (ref) => settingsIn(placeOf(ref)),
     folders,
 
     async wake(ref) {

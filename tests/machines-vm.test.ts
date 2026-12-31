@@ -4,7 +4,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { MachineLine } from '../src/server/machines/line.js';
-import { flagsFor, NETWORK_RULES, whatDiffers, type NewMachine } from '../src/server/machines/places/vm.js';
+import { flagsBack, flagsFor, NETWORK_RULES, whatDiffers, type NewMachine } from '../src/server/machines/places/vm.js';
 import { LINUX_IMAGES } from '../src/server/machines/prepare.js';
 import { CLOSED_IPV4 } from '../src/server/security/private-address.js';
 import { isAlive, until } from './machines-harness.js';
@@ -23,6 +23,7 @@ async function withMachine(tests: Parameters<typeof vmHere>[0] = {}): Promise<Vm
 }
 const stateIn = ({ dir }: VmHere): Record<string, { status: string; pid: number; config: { network: { policy: { rules: unknown[] } } } }> =>
   JSON.parse(fs.readFileSync(path.join(dir, 'm', 'machines.json'), 'utf8'));
+const NEVER = new AbortController().signal;
 const logsOf = ({ dir }: VmHere, ref: string): string => path.join(dir, 'm', 'sandboxes', ref, 'logs');
 
 describe('how a machine is made', () => {
@@ -33,6 +34,12 @@ describe('how a machine is made', () => {
       'deny@169.254.0.0/16,deny@127.0.0.0/8,deny@198.18.0.0/15,deny@192.0.0.0/24,deny@224.0.0.0/4,deny@240.0.0.0/4,deny@0.0.0.0/8,deny@any:tcp:25,deny@any:tcp:465,' +
       'deny@any:tcp:587 -e PIP_BREAK_SYSTEM_PACKAGES=1 -e DEBIAN_FRONTEND=noninteractive',
     );
+  });
+
+  it('is the same for one that is made from a state, only that its disk comes from there', () => {
+    const [image, ...wall] = flagsFor(MACHINE);
+    expect(image).toBe(IMAGE);
+    expect(flagsBack('vm-a1-s0a1b2c3d', MACHINE)).toEqual(['--from-snapshot', 'vm-a1-s0a1b2c3d', '--checkpoint', 's', ...wall]);
   });
 
   it('closes every range that the app itself does not connect to, and nothing is allowed after the name server', () => {
@@ -84,10 +91,12 @@ describe('how a machine is made', () => {
 
 describe('what the program is never asked for', () => {
   /** The only commands. Nothing copies files, takes a state from a file or changes a machine that is there. */
-  const COMMANDS = ['--version', 'pull', 'image', 'ls', 'create', 'inspect', 'start', 'stop', 'exec', 'rm', 'metrics'];
+  const COMMANDS = ['--version', 'pull', 'image', 'ls', 'create', 'inspect', 'start', 'stop', 'exec', 'rm', 'metrics', 'snap'];
+  const OF_SNAP = ['create', 'ls', 'rm'];
   const FLAGS = [
     '--version', '--format', '--name', '--pull', '--cpus', '--memory', '--root-disk', '--deployment-profile', '--idle-timeout', '--max-duration',
     '--max-tcp-connections', '--net', '--net-rule', '-e', '-t', '--force', '--stream', '--no-stdin', '--',
+    '--from-snapshot', '--checkpoint', '--sandbox', '--all', '-q',
   ];
   const FORBIDDEN =
     /^(?:-[vp].*|--(?:volume|mount.*|port|publish|vsock|secret.*|proxy.*|socks.*|http-connect.*|tls-.*|nested-virt|dangerously-.*|copy.*|tmpfs|compact|replace|conf|file|remote|patch.*|net-conf|net-default.*|dns-nameserver|no-dns-rebind-protection|trust-host-cas.*))$/;
@@ -99,6 +108,7 @@ describe('what the program is never asked for', () => {
     const rules = words[words.indexOf('--net-rule') + 1] ?? '';
     return [
       ...(COMMANDS.includes(words[0]!) ? [] : [`command ${words[0]}`]),
+      ...(words[0] === 'snap' && !OF_SNAP.includes(words[1]!) ? [`command snap ${words[1]}`] : []),
       ...words.filter((word) => word.startsWith('-') && (!FLAGS.includes(word) || FORBIDDEN.test(word))),
       ...(words.includes('--net') && words[words.indexOf('--net') + 1] !== 'public' ? ['another network'] : []),
       // A rule by name can be passed by with another name for the same address.
@@ -115,6 +125,7 @@ describe('what the program is never asked for', () => {
       expect(FORBIDDEN.test(flag), flag).toBe(true);
     }
     for (const command of ['copy', 'cp', 'modify', 'snapshot', 'load', 'restore', 'ssh', 'service']) expect(problems([command])).toEqual([`command ${command}`]);
+    for (const command of ['export', 'import', 'push', 'restore']) expect(problems(['snap', command])).toEqual([`command snap ${command}`]);
     for (const rule of ['allow@example.com', 'allow@suffix=example.com', 'allow@private', 'allow@any', 'allow@10.0.0.0/8']) {
       expect(problems(['create', '--net-rule', `allow@dns,${rule}`])).toEqual([rule]);
     }
@@ -136,6 +147,19 @@ describe('what the program is never asked for', () => {
     vm.goesWrong({ create: { other: 1 } });
     await expect(place.make({ id: 'b2', size: { processors: 4, memoryMb: 6_144, diskGb: 5 } })).rejects.toMatchObject({ why: 'does_not_start' });
     await place.checkWall();
+    const states = place.states!;
+    await states.save(ref, 'a1-s00000001', NEVER);
+    vm.goesWrong({ 'snap create': { half: 1 }, create: { other: 1 } });
+    await expect(states.save(ref, 'a1-s00000002', NEVER)).rejects.toThrow();
+    await expect(states.back({ id: 'a1', state: 'a1-s00000001', size: SIZE })).rejects.toMatchObject({ why: 'does_not_start' });
+    const back = await states.back({ id: 'a1', state: 'a1-s00000001', size: SIZE });
+    await place.wake(back);
+    await place.off(back);
+    await states.save(back, 'a1-s00000003', NEVER);
+    await states.bytes('a1-s00000003');
+    for (const state of await states.list()) await states.drop(state);
+    await states.sweep('a1');
+    await place.remove(back);
     await place.remove(ref);
     await place.prepare();
     const calls = vm.calls().map(({ args }) => args);
@@ -412,6 +436,202 @@ describe('when the program goes wrong', () => {
     await vm.place.checkWall();
     expect(Object.keys(stateIn(vm)).sort()).toEqual([names.now, vm.ref].sort());
     expect(await vm.place.list()).toEqual([{ ref: vm.ref, isOn: false }]);
+  });
+});
+
+describe('a state of a machine', () => {
+  const FIRST = 'a1-s00000001';
+  const SECOND = 'a1-s00000002';
+  const kept = ({ dir }: VmHere): string[] => {
+    const at = path.join(dir, 'm', 'snapshots');
+    return fs.existsSync(at) ? fs.readdirSync(at).filter((name) => !['.groups.lock', '.msb-leases', '.snapshot-group-deletions'].includes(name)).sort() : [];
+  };
+  const rootOf = ({ dir }: VmHere, ref: string): string => path.join(dir, 'm', 'sandboxes', ref, 'root');
+  const madeSnaps = (vm: VmHere): number => vm.calls().filter(({ args }) => args[0] === 'snap' && args[1] === 'create').length;
+  const refs = async (vm: VmHere): Promise<string[]> => (await vm.place.list()).map(({ ref, isOn }) => `${ref}${isOn ? ' on' : ''}`);
+  /** Off, with a file in it, and kept like that. */
+  async function withState() {
+    const vm = await withMachine();
+    const states = vm.place.states!;
+    fs.writeFileSync(path.join(rootOf(vm, vm.ref), 'note.txt'), 'first');
+    await states.save(vm.ref, FIRST, NEVER);
+    return { vm, states };
+  }
+
+  it('is kept while the machine is off, and a new machine comes from it with what was in it then', async () => {
+    const { vm, states } = await withState();
+    fs.writeFileSync(path.join(rootOf(vm, vm.ref), 'note.txt'), 'second');
+    expect(await states.list()).toEqual([FIRST]);
+    expect(await states.bytes(FIRST)).toBeGreaterThan(0);
+    const ref = await states.back({ id: 'a1', state: FIRST, size: SIZE });
+    expect(ref).toMatch(/^vm-a1-b[0-9a-f]{8}$/);
+    expect(await refs(vm)).toEqual([vm.ref, ref]);
+    expect(fs.readFileSync(path.join(rootOf(vm, ref), 'note.txt'), 'utf8')).toBe('first');
+    expect(fs.readFileSync(path.join(rootOf(vm, vm.ref), 'note.txt'), 'utf8')).toBe('second');
+    expect(await vm.place.settings(ref)).toEqual(await vm.place.settings(vm.ref));
+    // It is a machine like every other: it wakes, and it is kept again.
+    await vm.place.wake(ref);
+    await vm.place.off(ref);
+    await states.save(ref, SECOND, NEVER);
+    expect((await states.list()).sort()).toEqual([FIRST, SECOND]);
+  });
+
+  it('is never made of a machine that is on', async () => {
+    const vm = await withMachine();
+    await vm.place.wake(vm.ref);
+    await expect(vm.place.states!.save(vm.ref, FIRST, NEVER)).rejects.toThrow('only while it is off');
+    expect(madeSnaps(vm)).toBe(0);
+    expect(kept(vm)).toEqual([]);
+  });
+
+  it('comes back only with the rules of now, and otherwise not at all', async () => {
+    const { vm, states } = await withState();
+    vm.goesWrong({ create: { other: 1 } });
+    await expect(states.back({ id: 'a1', state: FIRST, size: SIZE })).rejects.toMatchObject({ why: 'does_not_start' });
+    expect(await refs(vm)).toEqual([vm.ref]);
+    await vm.place.wake(vm.ref);
+  });
+
+  it.each<[string, Fault]>([
+    ['is ended when the machine is already there', { late: 1 }],
+    ['does not become ready', { half: 1 }],
+  ])('leaves no machine behind when going back %s', async (_what, fault) => {
+    const { vm, states } = await withState();
+    vm.goesWrong({ create: fault });
+    const stop = new AbortController();
+    const going = expect(states.back({ id: 'a1', state: FIRST, size: SIZE, signal: stop.signal })).rejects.toThrow(fault.late ? 'It was stopped.' : 'could not be made');
+    await until(() => Object.keys(stateIn(vm)).length === 2 || !fault.late);
+    if (fault.late) stop.abort(new Error('It was stopped.'));
+    await going;
+    expect(await refs(vm)).toEqual([vm.ref]);
+  });
+
+  it.each<[string, Parameters<NonNullable<VmHere['place']['states']>['back']>[0], object]>([
+    ['of another machine', { id: 'b2', state: FIRST, size: SIZE }, { message: expect.stringContaining('no state of that workspace') }],
+    ['of a machine whose name only begins like it', { id: 'a', state: FIRST, size: SIZE }, { message: expect.stringContaining('no state of that workspace') }],
+    ['with a name that nobody gives', { id: 'a1', state: '../a1-s00000001', size: SIZE }, { message: expect.stringContaining('no state of a workspace') }],
+    ['that was never kept', { id: 'a1', state: 'a1-s0000000f', size: SIZE }, { why: 'gone' }],
+    ['with another size', { id: 'a1', state: FIRST, size: { ...SIZE, diskGb: 40 } }, { message: expect.stringContaining('and not 40 GB') }],
+  ])('refuses one %s before anything is made', async (_what, which, why) => {
+    const { vm, states } = await withState();
+    await expect(states.look(which)).rejects.toMatchObject(why);
+    await expect(states.back(which)).rejects.toMatchObject(why);
+    expect(vm.calls().filter(({ args }) => args.includes('--from-snapshot'))).toEqual([]);
+  });
+
+  it('refuses one of an older system, and one whose disk has too many parts', async () => {
+    const { vm, states } = await withState();
+    const group = path.join(vm.dir, 'm', 'snapshots', `vm-${FIRST}`);
+    const file = path.join(group, 'group.json');
+    const text = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, text.replace(IMAGE, 'node:older'));
+    await expect(states.look({ id: 'a1', state: FIRST, size: SIZE })).rejects.toMatchObject({ why: 'old_rules' });
+    fs.writeFileSync(file, text);
+    await states.look({ id: 'a1', state: FIRST, size: SIZE });
+    const layers = path.join(group, JSON.parse(text).snapshot_id, 'layers');
+    for (let i = fs.readdirSync(layers).length; i < 100; i += 1) fs.writeFileSync(path.join(layers, `layer_${i}.qcow2`), '');
+    await expect(states.look({ id: 'a1', state: FIRST, size: SIZE })).rejects.toThrow('put together from 100 parts');
+  });
+
+  it('is not there when saving was ended or has no room, and the machine still wakes', async () => {
+    const vm = await withMachine();
+    const states = vm.place.states!;
+    vm.goesWrong({ 'snap create': { hang: 1, full: 1 } });
+    await expect(states.save(vm.ref, FIRST, NEVER)).rejects.toThrow('No space left');
+    expect(kept(vm)).toEqual([]);
+    const stop = new AbortController();
+    const saving = expect(states.save(vm.ref, FIRST, stop.signal)).rejects.toThrow('It took too long.');
+    await until(() => kept(vm).some((name) => name.startsWith('.capture-') && fs.existsSync(path.join(vm.dir, 'm', 'snapshots', name, 'layers'))));
+    stop.abort(new Error('It took too long.'));
+    await saving;
+    // The program does not know of what it has left, and the app deletes that by hand.
+    expect(await states.list()).toEqual([]);
+    expect(kept(vm)).toEqual([expect.stringMatching(/^\.capture-/), `vm-${FIRST}`]);
+    await vm.place.wake(vm.ref);
+    await vm.place.off(vm.ref);
+    await states.drop(FIRST);
+    expect(kept(vm)).toEqual([expect.stringMatching(/^\.capture-/)]);
+    await states.save(vm.ref, FIRST, NEVER);
+    expect(await states.list()).toEqual([FIRST]);
+  });
+
+  it('counts as kept when all of it is there, however the program ended', async () => {
+    const vm = await withMachine();
+    const states = vm.place.states!;
+    vm.goesWrong({ 'snap create': { late: 1, nothing: 1 } });
+    await expect(states.save(vm.ref, FIRST, NEVER)).rejects.toThrow('snap create');
+    const stop = new AbortController();
+    const saving = states.save(vm.ref, FIRST, stop.signal);
+    await until(() => stateIn(vm)[vm.ref] !== undefined && 'parent' in stateIn(vm)[vm.ref]!);
+    stop.abort(new Error('It took too long.'));
+    await saving;
+    await states.back({ id: 'a1', state: FIRST, size: SIZE });
+  });
+
+  it('goes for itself, and the newer one that grew from it stays whole', async () => {
+    const { vm, states } = await withState();
+    await states.save(vm.ref, SECOND, NEVER);
+    await states.drop(FIRST);
+    expect(await states.list()).toEqual([SECOND]);
+    expect(kept(vm)).toEqual([`vm-${SECOND}`]);
+    const ref = await states.back({ id: 'a1', state: SECOND, size: SIZE });
+    expect(fs.readFileSync(path.join(rootOf(vm, ref), 'note.txt'), 'utf8')).toBe('first');
+    // Twice is no mistake, and one that does not go is said.
+    await states.drop(FIRST);
+    vm.goesWrong({ 'snap rm': { nothing: 2 } });
+    await expect(states.drop(SECOND)).rejects.toMatchObject({ why: 'stays_on' });
+    expect(await states.list()).toEqual([SECOND]);
+    await states.drop(SECOND);
+    expect(kept(vm)).toEqual([]);
+  });
+
+  /** What ended saving has left, of this set-up and of another one in the same folder. */
+  function rests(vm: VmHere): void {
+    const at = (...names: string[]): string => path.join(vm.dir, 'm', 'snapshots', ...names);
+    for (const name of ['.capture-0a1b2c', '.group-new-0a1b2c', 'vm-a1-x-s00000009', 'vm-b2-x-s00000009', 'something else']) {
+      fs.mkdirSync(at(name), { recursive: true });
+      fs.writeFileSync(at(name, '.group-creating'), '');
+    }
+    fs.mkdirSync(path.join(vm.root, 'outside'), { recursive: true });
+    fs.writeFileSync(path.join(vm.root, 'outside', 'file'), '');
+    fs.symlinkSync(path.join(vm.root, 'outside'), at('.capture-link00'));
+  }
+  const OTHERS = ['.capture-link00', 'something else', 'vm-b2-x-s00000009'];
+
+  it('leaves nothing behind that this app has begun, and what belongs to others stays', async () => {
+    const { vm, states } = await withState();
+    rests(vm);
+    await states.sweep('a1');
+    expect(kept(vm)).toEqual([...OTHERS, `vm-${FIRST}`].sort());
+    expect(fs.existsSync(path.join(vm.root, 'outside', 'file'))).toBe(true);
+    expect(await states.list()).toEqual([FIRST]);
+  });
+
+  it('nothing is tidied up while somebody saves, nor when the program does not say what it knows', async () => {
+    const { vm, states } = await withState();
+    rests(vm);
+    const all = kept(vm);
+    vm.goesWrong({ 'snap ls': { refuse: 1 } });
+    await expect(states.sweep('a1')).rejects.toThrow('is not available');
+    expect(kept(vm)).toEqual(all);
+    vm.goesWrong({ 'snap create': { hang: 1 } });
+    const stop = new AbortController();
+    const saving = states.save(vm.ref, SECOND, stop.signal).catch(() => undefined);
+    await until(() => kept(vm).includes(`vm-${SECOND}`));
+    const now = kept(vm);
+    await vm.another().states!.sweep('a1');
+    expect(kept(vm)).toEqual(now);
+    stop.abort();
+    await saving;
+    await states.sweep('a1');
+    expect(kept(vm)).toEqual([...OTHERS, `vm-${FIRST}`].sort());
+  });
+
+  it('nobody asks the program where nothing was ever set up', async () => {
+    const vm = vmHere();
+    expect(await vm.place.states!.list()).toEqual([]);
+    await vm.place.states!.sweep('a1');
+    expect(vm.calls()).toEqual([]);
   });
 });
 

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -11,6 +12,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
  *   hang      it never ends             nothing   it ends well and has done nothing
  *   half      it stops in the middle    other     what it makes is not what was asked for
  *   refuse    it says no                silent    its answer is not whole
+ *   late      all is done, and it does not end
+ *   full      the disk of this computer has no more room
  *   deaf      a machine does not listen when it is to stop, and with `very` it cannot be ended by the program either
  */
 
@@ -46,7 +49,7 @@ fs.mkdirSync(home, { recursive: true });
 fs.appendFileSync(at('calls.jsonl'), `${JSON.stringify({ args, env: process.env, cwd: process.cwd(), umask: process.umask() })}\n`);
 
 const faults = read('faults.json', {});
-const command = args[0] === 'image' ? 'image' : args[0];
+const command = args[0] === 'snap' ? `snap ${args[1]}` : args[0];
 /** Says whether this fault happens now, and counts it. */
 const has = (what) => {
   const fault = faults[command]?.[what];
@@ -57,10 +60,12 @@ const has = (what) => {
   }
   return true;
 };
-if (has('hang')) {
+const hang = () => {
   process.on('SIGTERM', () => {});
-  await sleep(600_000);
-}
+  return sleep(600_000);
+};
+// One that keeps a state leaves something behind, wherever it is ended.
+if (command !== 'snap create' && has('hang')) await hang();
 if (has('refuse')) fail('the runtime is not available');
 
 const DIGEST = { x64: 'sha256:6d0f2491e51b4048eed896495be5b492622e469ccfd8f232ca01304ad639c40c', arm64: 'sha256:e4f49ad0dd127a272ed5999706cfe7ce502759c27bae6eb4d9e18e748368ea21' }[process.arch];
@@ -132,14 +137,15 @@ function rule(text) {
 }
 
 /** What the real one shows after `create` with these flags, measured on 31 December 2026. */
-function configOf(image, name, given) {
+function configOf(image, name, given, isFromState) {
   const one = (flag) => given[flag]?.[0] ?? fail(`${flag} is missing`, 2);
   const cpus = Number(one('--cpus'));
   const memory = /^(\d+)M$/.exec(one('--memory'))?.[1] ?? fail('invalid memory', 2);
-  const disk = /^(\d+)G$/.exec(one('--root-disk'))?.[1] ?? fail('invalid disk', 2);
+  // Without it the real one takes a disk as large as the state, and does not show how large that is.
+  const disk = isFromState && !given['--root-disk'] ? null : (/^(\d+)G$/.exec(one('--root-disk'))?.[1] ?? fail('invalid disk', 2));
   return {
     name, env: given['-e'],
-    image: { Oci: { reference: image, root_disk: { kind: 'managed', size_mib: disk * 1024 } } },
+    image: { Oci: { reference: image, root_disk: { kind: 'managed', ...(disk && { size_mib: disk * 1024 }) } } },
     manifest_digest: DIGEST,
     resources: { cpus, max_cpus: cpus, max_memory_mib: Number(memory), memory_mib: Number(memory) },
     lifecycle: { ephemeral: false, idle_timeout_secs: minutes(one('--idle-timeout')), max_duration_secs: minutes(one('--max-duration')) },
@@ -159,7 +165,81 @@ function configOf(image, name, given) {
   };
 }
 
+// Its states. What lies on the disk decides, as with the real one: a group without `group.json` was never finished.
+const stateDir = (...names) => at('snapshots', ...names);
+const hex = (bytes) => randomBytes(bytes).toString('hex');
+const groupIn = (group) => read(path.join('snapshots', group, 'group.json'), null);
+const allGroups = () => (fs.existsSync(stateDir()) ? fs.readdirSync(stateDir()).flatMap((name) => groupIn(name) ?? []) : []);
+const knownGroup = (group) => groupIn(group) ?? fail(`snapshot not found: snapshot group ${stateDir(group)}`);
+/** As many files as the disk has parts. */
+const layersOf = (group, id) => fs.readdirSync(stateDir(group, id, 'layers')).length;
+
+const states = {
+  async create(rest) {
+    const { rest: [group], all } = flags(rest, ['--sandbox', '--name'], ['-q']);
+    const one = known(all['--sandbox'][0]);
+    if (fs.existsSync(stateDir(group))) fail(`snapshot already exists: ${group}`);
+    if (has('full')) fail('io error: No space left on device (os error 28)');
+    if (has('nothing')) return;
+    fs.mkdirSync(stateDir(), { recursive: true });
+    for (const name of ['.groups.lock', '.msb-leases', '.snapshot-group-deletions']) fs.writeFileSync(stateDir(name), '');
+    // It works beside the group until all is there, and marks the group so long.
+    const capture = stateDir(`.capture-${hex(3)}`);
+    fs.mkdirSync(capture);
+    fs.mkdirSync(stateDir(group));
+    for (const name of ['.capture-owner', '.group-creating', '.group.lock', 'group-source.json']) fs.writeFileSync(stateDir(group, name), '');
+    const layers = one.layers ?? 1;
+    const id = `snap_${hex(16)}`;
+    fs.mkdirSync(path.join(capture, 'layers'));
+    for (let i = 0; i < layers; i += 1) fs.writeFileSync(path.join(capture, 'layers', `layer_${hex(16)}.${i === 0 ? 'raw' : 'qcow2'}`), Buffer.alloc(4_096, 1));
+    if (has('hang')) await hang();
+    if (has('half')) fail('the runtime ended');
+    fs.cpSync(at('sandboxes', all['--sandbox'][0], 'root'), path.join(capture, 'root'), { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+    fs.renameSync(capture, stateDir(group, id));
+    write(path.join('snapshots', group, 'group.json'), {
+      group, snapshot_id: id, parent_digest: one.parent ?? null, image_ref: one.config.image.Oci.reference, size_bytes: one.config.image.Oci.root_disk.size_mib * 1024 ** 2,
+      created_at: new Date().toISOString(),
+    });
+    for (const name of ['.capture-owner', '.group-creating']) fs.rmSync(stateDir(group, name));
+    // The next one grows from this one. While the machine is on, its own disk gets one more part for it.
+    one.parent = id;
+    one.layers = layers + (one.status === 'Running' ? 1 : 0);
+    keep();
+    if (has('late')) await hang();
+  },
+
+  ls(rest) {
+    const [group] = flags(rest, ['--format']).rest;
+    const list = group === undefined
+      ? allGroups().map(({ group: name, snapshot_id: head }) => ({ count: head ? 1 : 0, head, name }))
+      : [knownGroup(group)].filter(({ snapshot_id: id }) => id).map((one) => ({
+        artifact_path: stateDir(group, one.snapshot_id), availability: 'ready', checkpoint_manifest_digest: null, created_at: one.created_at, digest: one.snapshot_id,
+        format: layersOf(group, one.snapshot_id) > 1 ? 'qcow2' : 'raw', fstype: 'ext4', group, image_ref: one.image_ref, locality: 'embedded', migration_error_code: null,
+        migration_state: 'canonical', name: 's', parent_digest: one.parent_digest, reference: stateDir(group, one.snapshot_id), reference_kind: 'path', scope: has('other') ? 'full' : 'disk',
+        size_bytes: one.size_bytes, snapshot_id: one.snapshot_id, state_kind: 'file',
+      }));
+    const text = JSON.stringify(list);
+    say(has('silent') ? text.slice(0, -3) : text);
+  },
+
+  rm(rest) {
+    const { rest: [group], all } = flags(rest, ['--checkpoint'], ['--force', '--all', '-q']);
+    if (all['--all'] && (all['--force'] || all['--checkpoint'])) fail("the argument '--all' cannot be used with the others", 2);
+    const no = (text) => (all['-q'] ? process.exit(1) : fail(text));
+    const one = groupIn(group) ?? no(`snapshot not found: snapshot group ${stateDir(group)}`);
+    if (has('nothing')) return;
+    const grown = one.snapshot_id ? allGroups().filter(({ parent_digest: parent }) => parent === one.snapshot_id).length : 0;
+    if (grown > 0 && !all['--force']) no(`snapshot ${one.snapshot_id} has ${grown} indexed child snapshot(s); pass --force to remove anyway`);
+    if (one.snapshot_id) fs.rmSync(stateDir(group, one.snapshot_id), { recursive: true });
+    if (all['--all']) fs.rmSync(stateDir(group), { recursive: true });
+    else write(path.join('snapshots', group, 'group.json'), { ...one, snapshot_id: null });
+    if (!all['-q']) say(all['--all'] ? `  ✓ Removed             ${group}\ngroup ${group}: head - (Unchanged)` : `  ✓ Removed             ${group}\ngroup ${group}: head - (Cleared)`);
+  },
+};
+
 const commands = {
+  snap: ([what, ...rest]) => (states[what] ?? fail(`unrecognized subcommand '${what}'`, 2))(rest),
+
   '--version': () => say(has('other') ? 'msb 0.8.8' : 'msb 0.8.7'),
 
   async pull([image]) {
@@ -194,20 +274,28 @@ const commands = {
     say(has('silent') ? list.slice(0, -3) : list);
   },
 
-  create(rest) {
-    const { rest: [image], all } = flags(rest, [
-      '--name', '--pull', '--cpus', '--memory', '--root-disk', '--deployment-profile', '--idle-timeout', '--max-duration', '--max-tcp-connections', '--net', '--net-rule', '-e',
+  async create(rest) {
+    const { rest: [given], all } = flags(rest, [
+      '--from-snapshot', '--checkpoint', '--name', '--pull', '--cpus', '--memory', '--root-disk', '--deployment-profile', '--idle-timeout', '--max-duration', '--max-tcp-connections', '--net', '--net-rule', '-e',
     ]);
     const [name] = all['--name'];
+    const [group] = all['--from-snapshot'] ?? [];
+    if (group && given) fail("the argument '--from-snapshot' cannot be used with '[IMAGE]'", 2);
+    const from = group ? knownGroup(group) : null;
+    if (from && (all['--checkpoint']?.[0] !== 's' || !from.snapshot_id)) fail(`snapshot not found: ${group}`);
+    const image = from?.image_ref ?? given;
     if (!read('images.json', {})[image]) fail(`image not found: ${image}`);
     if (machines[name]) fail(`sandbox already exists: ${name}`);
     if (has('nothing')) return;
-    const config = configOf(image, name, all);
+    const config = configOf(image, name, all, from !== null);
     if (has('other')) config.network.policy.rules.splice(2, 1);
-    machines[name] = { config, sent: 0 };
+    // One from a state writes into a part of its own.
+    machines[name] = { config, sent: 0, layers: from ? layersOf(group, from.snapshot_id) + 1 : 1, parent: from?.snapshot_id };
     fs.mkdirSync(logs(name), { recursive: true });
+    if (from) fs.cpSync(stateDir(group, from.snapshot_id, 'root'), at('sandboxes', name, 'root'), { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
     fs.mkdirSync(at('sandboxes', name, 'root'), { recursive: true });
     start(name);
+    if (has('late')) await hang();
     if (has('half')) fail('the runtime did not become ready');
   },
 
