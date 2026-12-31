@@ -42,6 +42,7 @@ import { changeChoice, textsForMessage } from '../library/choose.js';
 import { NO_LIBRARY, type Library } from '../library/index.js';
 import { assertCalled, assertLinked } from '../linked/check.js';
 import type { Logger } from '../logger.js';
+import { MemoryStore } from '../memory/store.js';
 import type { TraceStore } from '../observability/trace.js';
 import { fileTextLimit } from '../orchestrator/attached-files.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
@@ -89,6 +90,7 @@ import { registerConnectionRoutes } from './connections.js';
 import { registerExportRoutes } from './export.js';
 import { registerLibraryRoutes } from './library.js';
 import { lookAt, registerLinkedRoutes } from './linked.js';
+import { registerMemoryRoutes } from './memory.js';
 import { registerScheduleRoutes } from './schedules.js';
 import { registerSearchRoutes } from './search.js';
 import { guardJobs, registerSavedTeamRoutes } from './saved-teams.js';
@@ -170,6 +172,8 @@ const CreateProfileSchema = z
 const UpdateProfileSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   contentMd: z.string().max(4000).optional(),
+  /** `updatedAt` of the version that was changed. When another device was faster, nothing is written over. */
+  basedOn: z.number().int().optional(),
 });
 
 const CreateThreadSchema = z.object({
@@ -947,11 +951,22 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerSearchRoutes(app, authed, { db: repo.db });
   registerAgainRoutes(app, authed, { config, repo, engine });
   registerWaitingRoutes(app, authed, waiting);
-  const parts = { config, repo, adapters, library, workflows, schedules, getBoundPort: () => getBoundPort?.(), publish: eventBus.publish.bind(eventBus) };
+  const parts = {
+    config,
+    repo,
+    adapters,
+    library,
+    workflows,
+    schedules,
+    memory: new MemoryStore(repo.db),
+    getBoundPort: () => getBoundPort?.(),
+    publish: eventBus.publish.bind(eventBus),
+  };
   registerLibraryRoutes(app, authed, parts);
   registerWorkflowRoutes(app, authed, parts);
   const connections = registerConnectionRoutes(app, authed, parts);
   registerScheduleRoutes(app, authed, parts, connections);
+  registerMemoryRoutes(app, authed, parts);
   registerChangeRoutes(app, authed, { changes, repo });
 
   // ---------------------------------------------------------------------------
@@ -985,7 +1000,16 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
       });
     }
 
-    const body = await parseJsonBody(c, UpdateProfileSchema);
+    const { basedOn, ...body } = await parseJsonBody(c, UpdateProfileSchema);
+    // Sent again after its answer got lost, it is not a change of another device.
+    const isThere = (['name', 'contentMd'] as const).every((key) => body[key] === undefined || body[key] === existing[key]);
+    if (basedOn !== undefined && basedOn !== existing.updatedAt && !isThere) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'This was changed on another device a moment ago. Save again to keep yours, or cancel to keep the other one.',
+        status: 409,
+      });
+    }
     if (
       existing.kind === 'user_default' &&
       body.contentMd !== undefined &&
@@ -1379,6 +1403,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         forkedFromRunId: body.forkedFromRunId,
         shownCompanies: body.shownCompanies,
         ...(texts ? { extras: { texts } } : {}),
+        typed: true,
       })
       .catch((err: unknown) => {
         discardFiles();

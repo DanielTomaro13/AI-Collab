@@ -59,6 +59,7 @@ describe('npm run projects', () => {
     expect(allowChangesCommand('my shop')).toBe("npm run projects -- changes 'my shop' on");
     const opened = await command('changes', 'my', 'shop', 'on');
     expect(opened).toMatchObject({ ok: true, text: expect.stringContaining('Nothing in the folder changes until you say yes.') });
+    expect(opened.text).toContain('Now switch on "Suggest file changes" for an agent under Your AIs in the app, and in the conversation.');
     expect(t.repo.getProject(t.shop.id)!.changes).toBe(true);
     expect(await listed()).toContain('Agents can read it and suggest changes.');
 

@@ -123,6 +123,13 @@ describe('ThreadEventStream', () => {
     expect(events).toHaveLength(1);
   });
 
+  it('brings news of what is remembered', () => {
+    const source = openStream();
+    source.open();
+    source.send({ type: 'memory.updated', seq: 11, payload: {} });
+    expect(events.map((e) => e.type)).toEqual(['memory.updated']);
+  });
+
   it('brings news of workflows and of scheduled tasks', () => {
     const source = openStream();
     source.open();

@@ -134,7 +134,7 @@ export function describeAgentAccess(
 
 export const BLOCK_REASONS: Record<Exclude<AccessBlock, null>, string> = {
   not_chosen: 'Off',
-  settings: 'Off in Settings',
+  settings: 'Off under Your AIs',
   connection: 'Not possible with this connection',
   folder: 'Folder not found on the Mac',
   mac: 'Not allowed on your Mac',

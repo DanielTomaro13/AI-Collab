@@ -9,7 +9,7 @@ npm run doctor -- --redact   # without names and addresses, for a GitHub issue
 
 The most common problems are in a [table in the README](../README.md#when-something-is-wrong). This guide has the causes and the rarer cases.
 
-**On this page:** [1. Old version on the phone](#1-the-phone-shows-an-old-version) · [2. Tailscale](#2-tailscale-certificates-and-funnel) · [3. Service cannot find or use an agent](#3-the-service-cannot-find-or-use-an-agents-program) · [4. Mac unreachable](#4-the-mac-cannot-be-reached) · [5. Signing in again](#5-an-agent-has-to-sign-in-again) · [6. Sandbox](#6-the-sandbox-does-not-start) · [7. PIN, lost phone](#7-pin-lost-phone-lost-key) · [8. Auto and teams](#8-auto-and-teams) · [9. Backups and the database](#9-backups-upgrades-and-the-database) · [10. A slow or failed run](#10-look-into-a-slow-or-failed-run) · [11. File changes](#11-suggested-file-changes) · [12. Files and PDFs](#12-files-and-pdfs-in-a-message) · [13. Messages for later](#13-messages-for-later-and-try-again) · [14. Teams of your own](#14-teams-of-your-own) · [15. The library and scheduled tasks](#15-the-library-and-scheduled-tasks) · [16. Connections](#16-connections) · [17. Other AIs](#17-other-ais) · [18. All error codes](#18-all-error-codes)
+**On this page:** [1. Old version on the phone](#1-the-phone-shows-an-old-version) · [2. Tailscale](#2-tailscale-certificates-and-funnel) · [3. Service cannot find or use an agent](#3-the-service-cannot-find-or-use-an-agents-program) · [4. Mac unreachable](#4-the-mac-cannot-be-reached) · [5. Signing in again](#5-an-agent-has-to-sign-in-again) · [6. Sandbox](#6-the-sandbox-does-not-start) · [7. PIN, lost phone](#7-pin-lost-phone-lost-key) · [8. Auto and teams](#8-auto-and-teams) · [9. Backups and the database](#9-backups-upgrades-and-the-database) · [10. A slow or failed run](#10-look-into-a-slow-or-failed-run) · [11. File changes](#11-suggested-file-changes) · [12. Files and PDFs](#12-files-and-pdfs-in-a-message) · [13. Messages for later](#13-messages-for-later-and-try-again) · [14. Teams of your own](#14-teams-of-your-own) · [15. The library and scheduled tasks](#15-the-library-and-scheduled-tasks) · [16. Connections](#16-connections) · [17. Other AIs](#17-other-ais) · [18. What your AIs remember](#18-what-your-ais-remember) · [19. All error codes](#19-all-error-codes)
 
 ---
 
@@ -120,13 +120,13 @@ The first line also takes the private address away, so the second one is needed.
 
 - Tap **Retry** on the answer that failed.
 - Send a question to this agent only.
-- Open **Settings → General** and tap **I've logged in, try again**. When no agent is ready, the same button is above the prompt.
+- Open **Your AIs**, tap the agent, and then **I've logged in, try again**. When no agent is ready, the same button is above the prompt.
 
 The first two start the program once to see whether the sign-in works. The button puts the agent back in use at once, so a sign-in that is still wrong shows up with its next answer.
 
 ### A model name is not known
 
-Model names change with new versions. Grok and ChatGPT then answer with the model that their program chooses, and **Settings → General** names the setting to change. For Grok, `grok models` shows the current names for `GROK_MODEL_FAST` and `GROK_MODEL_DEEP`. For ChatGPT, set `CODEX_MODEL_FAST` and `CODEX_MODEL_DEEP` to `default`. Then restart.
+Model names change with new versions. Grok and ChatGPT then answer with the model that their program chooses, and the page of the agent under **Your AIs** names the setting to change. That page also shows which models are set and which one wrote its last answer. For Grok, `grok models` shows the current names for `GROK_MODEL_FAST` and `GROK_MODEL_DEEP`. For ChatGPT, set `CODEX_MODEL_FAST` and `CODEX_MODEL_DEEP` to `default`. Then restart.
 
 ### ChatGPT
 
@@ -146,7 +146,7 @@ Model names change with new versions. Grok and ChatGPT then answer with the mode
 **Why:** the macOS sandbox cannot run inside another sandbox. This happens when AI-Collab is started from the terminal of an editor, or from another tool, that is in a sandbox itself.
 
 - **On your Mac, as a service:** this does not happen, because the service runs outside of such tools. It always uses `SANDBOX_MODE=strict`, which refuses to start an agent without the sandbox.
-- **While developing:** use `SANDBOX_MODE=auto`. If the sandbox does not work, the agents run without it, `sandbox_unavailable` is in the log, and **Settings → General** says so for each agent.
+- **While developing:** use `SANDBOX_MODE=auto`. If the sandbox does not work, the agents run without it, `sandbox_unavailable` is in the log, and the page of each agent under **Your AIs** says so.
 - `npm run doctor` tries the sandbox (**macOS Seatbelt**). If that fails in a normal terminal, check that `~/.local/state/ai-collab/sandbox` is a real folder, not a link, and outside of the AI-Collab folder.
 
 ### A folder named `~` in your home folder
@@ -178,7 +178,7 @@ rm -r "$HOME/~"
 - **Auto chooses badly or slowly:** Auto first uses rules and asks a fast model only when it is not sure. `ROUTER_LLM_ENABLED=false` switches that question off, and `ROUTER_TIMEOUT_MS` (default `8000`, from `200` to `15000`) limits how long it may take. You can always choose yourself in the menu behind **Auto**.
 - **`Ask the whole team →` is missing:** it is there only below a finished answer from a single agent, and only when at least two agents are ready.
 - **A team shows its plan and nothing happens:** it waits for you. Tap **Start**, or wait until the time runs out. After **Wait for me**, or once you have changed something in the plan, there is no time limit any more and it waits for you. To switch this off, choose **Never** under **Check the team's plan first** in the menu.
-- **An agent got no part:** the task had fewer parts than agents, the agent is set to **Less**, or its subscription is nearly used up. The app names an agent that gets no part. The setting and the subscriptions are in **Who does what**.
+- **An agent got no part:** the task had fewer parts than agents, the agent is set to **Less**, or its subscription is nearly used up. The app names an agent that gets no part. Both are on its page under **Your AIs**, and the setting is also in **Who does what**.
 - **A part changed hands:** the first agent failed or was stopped, or you gave the part to somebody else.
 - **Where are the drafts of a team?** While it works, tap a bar to read that text. Afterwards everything is under **How the team did it**, below the **Team answer**.
 
@@ -200,8 +200,9 @@ rm -r "$HOME/~"
 - **Pictures and files you added** are in `data/attachments/` and are not part of a copy. After a move of the folder or on another Mac they work again as soon as they are in `data/attachments/` there. AI-Collab keeps those that the restored database does not know for 7 more days, so you can undo it.
 - **Your project folders** stay as they are when you go back to a copy. Only if AI-Collab was stopped in the middle of writing to one, the command first puts those files back. Changes that you applied after the copy was made stay in your folders, but the app can no longer undo them; the command names these folders. Suggested changes that waited then wait again. Messages for later in the copy are not sent; the app says "Not sent. An older backup was restored." and keeps their text. A workflow that was at work in the copy waits until you go on with it. Scheduled tasks that you paused or deleted since then stay paused, and times that are over are not made up for. The command says how many it paused; on another Mac, where none were on yet, that can be all of them. If the current database cannot tell which ones were on, the command says that they are on again. In both cases look through them in the **Library**. Tasks that use a connection always wait for a new yes from you.
 - **Your connections** come back without what you have taken away since: one that you switched off everywhere stays off, one that you removed is back but switched off, agents and tools that you forbade stay forbidden, and what you corrected under **Only looks things up** stays corrected. In conversations all connections are off: the command says "Connections are off in all conversations, so switch them on again where you need them." If the current database cannot tell what you have changed since, or when you take a restore back, the command says "Your connections are as they were when this backup was made." Look through them then. One that you connected after the copy was made is not in it: the command names it, and you connect it again. Sign-ins and keys are in `data/connections/` and never in a copy, so on another Mac you sign in again. Programs have to be connected again there.
-- **What agents may use** never grows by a restore: web search, project files and file changes that you have forbidden an agent since then stay forbidden, a folder that you took away stays away, and one that you closed for changes stays closed. The command names each of them. On another Mac, or when the current database cannot tell, it says that everything is as it was when the backup was made. Look at it in Settings then.
+- **What agents may use** never grows by a restore: web search, project files and file changes that you have forbidden an agent since then stay forbidden, a folder that you took away stays away, and one that you closed for changes stays closed. The command names each of them. On another Mac, or when the current database cannot tell, it says that everything is as it was when the backup was made. Look at it under **Your AIs** then.
 - **AIs that you linked** are all switched off after a restore, and the app chooses none by itself: "AIs that you linked are switched off. Look through them: npm run ais". The files in `data/linked/` with their keys are never in a copy. So on the same Mac you only switch them on again, and on another Mac you link them once more. One that you removed since then stays removed.
+- **What your AIs remember** is as it was when the copy was made. The command says so, and how many things are in it again that you had deleted since; look at them under **Your AIs**. Things that you added since are not in it. What was remembered only for a linked AI that you removed stays away. Sentences that waited for your answer are dropped, and what you said no to is not suggested again. The app suggests something only when that was on in the copy and is on now. Taking a restore back brings back everything as it was before.
 - **The first start after the update takes longer,** because the search is prepared from all conversations. Wait for it to finish; the app answers after that.
 - **Before an upgrade of the database,** AI-Collab copies it to `data/backups/before-upgrade-<number>-YYYYMMDD-HHMMSS.db` and keeps the newest three of these copies. An older AI-Collab is not made for an upgraded database. To go back, get the older version, stop the server, and restore this copy.
 - **"The database needs an upgrade, and the copy that is made first did not work":** nothing was changed. The message says why. Usually the disk is full: free some space (an upgrade can need about seven times the size of `data/ai-collab.db`; the message says how much) and start again.
@@ -233,7 +234,7 @@ Three switches have to be on. The sheet behind the button above the prompt (**Wh
 | What the app says | What to do |
 | :--- | :--- |
 | "Allow it on the Mac first:", with a command | The folder is not open for changes. Run the command on the Mac, in the AI-Collab folder. |
-| "Changes: Off in Settings" | Switch on **Suggest file changes** for this agent in **Settings → Access**. **Project files** has to be on too. |
+| "Changes: Off under Your AIs" | Tap **Change this under Your AIs**, then the agent, and switch on **Suggest file changes**. **Project files** has to be on too. |
 | "Changes: Not possible with this connection" | This agent cannot do it yet, or it is set to the paid API. |
 | "To get changes, ask one AI or the team." | Answers side by side, Work It Out, and Relay only read. |
 | "“shop” is too big to copy, so …" | It has more than 20,000 files or 200 MB. Add a smaller folder inside it instead. |
@@ -339,7 +340,7 @@ A message for later that cannot be sent stays above the message box as "Not sent
 | "The web was switched off for this conversation.", "The folder of this conversation was changed.", "File changes were switched off for this conversation." | You allowed less after you wrote it. Look at the choices above the prompt, then send it again. |
 | "The folder is not there any more.", "The folder is not open for changes any more." | See `npm run projects` on the Mac. |
 | "Notion cannot be used in this conversation any more." | You switched this connection off, here or everywhere, or it needs your sign-in. |
-| "Claude may do less now than when you wrote this." | Its limit in **Settings → Access** was lowered, or a connection was taken away from it. |
+| "Claude may do less now than when you wrote this." | Its limit under **Your AIs** was lowered, or a connection was taken away from it. |
 | "Claude is signed out.", "Claude is not set up on this Mac." | See [section 5](#5-an-agent-has-to-sign-in-again). |
 | "Claude would cost money now." | It moved to a paid API since. Send it yourself if that is what you want. |
 | "An older backup was restored." | See [section 9](#9-backups-upgrades-and-the-database). |
@@ -402,7 +403,7 @@ A task that is paused does nothing until you tap **Go on**.
 | What the app says | What to do |
 | :--- | :--- |
 | "You paused it." | Tap **Go on**, or **Go on with all** in the library if you had paused all of them. |
-| "This task needs web search, and it is switched off now." | Switch it on in **Settings → Access**, then tap **Go on**. |
+| "This task needs web search, and it is switched off now." | Switch it on under **Your AIs**, on the page of the agent, then tap **Go on**. |
 | "This task needs Notion, and it is switched off now.", or another reason after the name | Something it uses is switched off, removed, waits for your sign-in, or has no tool left that runs without asking. Look at it on the Mac with `npm run connections`, or switch it off for this task under **Change**. A task that is still on says the same in its line, "cannot run: …", before its next time comes. |
 | "Paused, because its folder is not there any more." | Connect the disk or move the folder back. Or choose another folder with **Change**. |
 | "Paused, because it did not work three times in a row: …" | The sentence at the end is the reason of the last time. |
@@ -573,10 +574,10 @@ If the page itself does not open, look [above](#the-page-does-not-open): it is t
 - **It worked by hand and not in the service:** macOS can ask whether a program may look for devices in your home network. Look at **System Settings → Privacy & Security → Local Network**, and allow it for Node.js. Nobody has tried this on a Mac yet. An address in Tailscale should not need it.
 - **"The model … is not there any more. Choose another one on your Mac."** It was deleted or has a new name. The app never takes another one by itself. Run `npm run ais`, open the AI, and choose under **Model**.
 - **"The model was not loaded after 10 minutes. Try a smaller one."**, **"There is not enough memory for this model…"** Close other programs, take a smaller model, or fewer pages.
-- **"… has no credit left."** Top up your account at that company, then tap **Try again** above the message box, or **Check again** in the settings.
+- **"… has no credit left."** Top up your account at that company, then tap **Try again** above the message box, or **Check again** under **Your AIs**.
 - **"This is too long for …"** The question alone is longer than it can read at once. Send less, give it more pages, or ask another agent.
 - **"This address does not lead to … any more, so the app stopped."** Another program answers there now, the name leads to another place, or the certificate is not right. Look at it with `npm run ais`. If the address is a new one, enter it there.
-- **"… is switched off. Nobody was asked."** Switch it on in **Settings → General**, or ask another agent.
+- **"… is switched off. Nobody was asked."** Switch it on under **Your AIs**, or ask another agent.
 - **"… is not linked any more. Nobody was asked."** Somebody removed it on the Mac. Link it again with `npm run ais`, or ask another agent.
 - **"You removed that … The one that is linked now is @…"** An AI that you link again is a new one, with its own name behind the `@`. The old name stays with the old answers. Write the one that the sentence gives, and take the new one into your teams and tasks.
 - **"… is not linked on this Mac."** The entry comes from a backup of another Mac. Run `npm run ais`, open it, and link it here.
@@ -592,7 +593,53 @@ If the page itself does not open, look [above](#the-page-does-not-open): it is t
 
 ---
 
-## 18. All error codes
+## 18. What your AIs remember
+
+It is all in **Your AIs**, at the foot of the conversation list, under **Remembered**. How it works is in the [README](../README.md#what-they-remember).
+
+### The app does not suggest anything
+
+Suggestions are off at first. Switch on **Suggest things to remember** on the page **Remembered**. After three noes in a row the app switches them off by itself. When they are on, one of these can be the reason:
+
+- **Your message had nothing that should hold later,** or the AI did not notice it. That is up to the model. **Remember this** in the menu of your message always works.
+- **It was not a whole sentence.** The app takes a sentence only as you wrote it, from its beginning to its end, with 8 to 200 characters. It never takes a part of one, because "never" may stand in the rest.
+- **Something in it is better not kept:** a mail or web address, a long number, a word such as password, or something that looks like a key. You can still write such a line yourself, except one with a key.
+- **You did not type the message:** it came from a button, a shortcut, a workflow or a scheduled task, or from **Try again**.
+- **It was longer than 1,000 characters.** That is more likely pasted than typed.
+- **Several agents worked on it together.** Suggestions come after answers of one agent and after answers side by side, not after a team, Work It Out or a Relay. And not where **Suggest file changes** is on.
+- **Use what is known about me** is off in this conversation.
+- **Enough for now:** the app suggests at most three things in 24 hours, and none while five wait for your answer. They wait on the page **Remembered**, for 14 days.
+- **It is remembered already,** or you said no to it before. **Ask me again** on the page **Remembered** forgets your noes.
+
+### An AI does not keep to what is remembered
+
+Open its page under **Your AIs** and tap **What goes along with the next question**. It shows word for word what this AI gets.
+
+- **The line is not there:** it is only for another AI, or **Use what is known about me** is off in this conversation.
+- **It is there, and something else counts more.** First comes your question, then what is chosen for the conversation: the brief, a role, a skill, a job in a team, the step of a workflow. Then come the lines only for this AI, then the lines for all, and then the notes about you. Of two lines for all, the later one counts.
+- **It was changed a moment ago.** An answer that is being written keeps what it began with. The next one gets the new line.
+- **A linked AI with little room** gets only as many lines as fit into a tenth of it, those only for it first. The app says below the answer that it saw only a part of your notes. Give it [more pages](other-ais.md#what-they-can-do-and-what-not).
+- **The model does not follow it.** Make the line shorter and say what to do, not what to avoid: "Answer in short paragraphs." One that is about a single kind of text works better as a skill in the [library](library.md).
+- **Antigravity** also reads the rules that you set for its own app, in `~/.gemini`. One of them can say the opposite.
+
+When an answer has something in it that you never wrote, run `npm run doctor`. Under **Memory beside the app** it says whether Claude Code keeps notes of its own for the folder of the app, and where they are.
+
+### What the app says
+
+| What it says | What to do |
+| :--- | :--- |
+| "The memory for Grok is full (2,940 of 3,000 characters). Delete something first." | All lines always go along, so there is a limit for each AI. The lines for all count for everyone. Delete or shorten one, or put longer instructions into a role or skill in the library. |
+| "One line can have at most 200 characters. Make it shorter." | Make two lines of it. |
+| "This is remembered already." | The same sentence is there for this AI, or for all. |
+| "This was changed on another device." | The newest version is shown. Look at it, then change it again. |
+| "This was deleted on another device." | Write it again if you still want it. |
+| "This can no longer be undone. …" | An answer to a suggestion can be taken back for an hour. After that, delete the line, or write it yourself. |
+| "The words were changed since, so they stay. …" | An undo would throw away words that you wrote after the yes. Delete the line on the page **Remembered** if you do not want it. |
+| "You said no three times, so the app stops suggesting. …" | Switch it on again on the page **Remembered** if you want it. |
+
+---
+
+## 19. All error codes
 
 A failed answer says what went wrong in a sentence. The code is in its details, in the log, and in the answers of the [API](api-reference.md#4-error-envelope--error_codes-taxonomy).
 

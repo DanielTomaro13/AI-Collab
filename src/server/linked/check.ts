@@ -48,7 +48,7 @@ export function assertCalled(
   throw new AppError({
     code: ERROR_CODES.AI_NOT_LINKED,
     message: `${nameAgents(off)} ${off.length === 1 ? 'is' : 'are'} switched off. ${then}`.trim(),
-    actionHint: 'Switch it on in Settings.',
+    actionHint: 'Switch it on under Your AIs.',
     provider: off[0],
     status: 422,
   });

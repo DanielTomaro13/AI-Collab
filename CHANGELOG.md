@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **When you update:** run `npm run db:backup`, `git checkout -- package-lock.json`, `git pull`, `npm run deploy:mac`, and `npm run doctor`; see [Update](README.md#update). The packages changed, `npm run deploy:mac` gets them, and Node.js must be 22.16 or newer. The first start upgrades the database, after making a copy of it. If your version has no search yet, it prepares that too: with 2,000 conversations that took about 12 seconds in a test, and the database grew from 47 MB to 131 MB. If your `.env` still has `MAX_OUTPUT_TOKENS=4096`, `WALL_TIMEOUT_MS=180000`, or `STALL_TIMEOUT_MS=60000`, change them to `32000`, `900000`, and `120000`.
 
+**New on 31 December 2026: Your AIs, and what they remember**
+- **What it is:** one place for everything about each AI, at the foot of your conversation list. And you can tell all of them, or one of them, something that holds in every conversation.
+- **What moved there from Settings:** the tab **Access** with the limits of each agent and your project folders, whether each one is signed in with **I've logged in, try again**, **Subscription use**, the switches of your linked AIs, and the way to your connections. **About you and your projects** is behind **Your AIs** as well. Settings has a line that leads there.
+- **The same as before:** every limit and every choice that you made. A phone can still raise what an agent may use, and folders are still added only on the Mac.
+- **Off until you want it:** nothing is remembered and nothing is suggested after the update, and as long as that is so, the agents get exactly the same texts as before. See [Your AIs](README.md#your-ais).
+
 **New on 30 December 2026: a library and scheduled tasks**
 - **What you notice first:** a new conversation begins with three suggestions and **See all 22**. The four ways of asking that stood there are now behind **Other ways to ask**, and as before behind **Auto**. A button **Library** stands beside **New conversation**.
 - **Off until you switch it on:** every scheduled task. Nothing runs by itself after the update.
@@ -22,10 +28,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **New as well: other AIs**
 - **What it is:** besides Claude, Antigravity, Grok, and ChatGPT, you can link AIs of your own: a free model on your Mac with Ollama, LM Studio, or llama.cpp, one on another computer of yours, or one of a company with your own key, such as DeepSeek, Qwen, Hugging Face, or OpenRouter.
-- **Nothing is linked** after the update, and without a linked AI nothing changes, apart from one quiet line in Settings. `npm run ais` on the Mac is the only way to link one.
+- **Nothing is linked** after the update, and without a linked AI nothing changes, apart from one quiet line at the end of **Your AIs**. `npm run ais` on the Mac is the only way to link one.
 - **Good to know:** it was tried with a real Ollama and llama.cpp and small models on Linux, and with no company, because nobody had a key. See [other AIs](README.md#other-ais) and what [nobody has tried yet](docs/other-ais.md#what-nobody-has-tried-yet).
 
 ### Added
+
+Your AIs
+- **A list** says who is ready, who is at work and in which conversation, and how full each subscription is. Below are what they all know, your project folders, and how to add an AI. It has a page for each AI; a tap on a name above an answer opens it.
+- **What it did:** the last 5 or 20 answers of one AI, with the time each one took. What ran while you were not there says **By itself**.
+- **Remembered:** one short sentence each, for all AIs or only for one, up to 3,000 characters for each AI. Write it down, or take it from a message of yours with **Remember this**. You can change or delete each line, save all of them as a file, or forget everything.
+- **Suggest things to remember** is off at first. When it is on, the app can ask after an answer whether to keep a sentence that you typed. It takes only your own words, never those of an AI, a web page or a file. What you said no to is not suggested again, and after three noes in a row it stops by itself. No extra question goes to an AI for that.
+- **What goes along with the next question** shows word for word what one AI gets besides your question and the conversation.
+- **Use what is known about me** replaces **Use the notes about me** in a conversation. Off means that nothing of what is remembered goes along either.
+- `npm run db:restore` brings back what was remembered when the backup was made, and says how much of it you had deleted since. When you remove a linked AI, what was remembered only for it goes too, and the page says so before.
+- `npm run doctor` looks whether Claude Code keeps notes of its own for the folder of the app.
 
 Other AIs
 - **`npm run ais`** opens a page on the Mac. It finds Ollama, LM Studio, and llama.cpp by itself when you press the button, and leads from there to the first question in four steps. There you also change and remove them. `-- list` shows what is linked, and `-- off <name>` or `-- off all` switches off.
@@ -65,7 +81,7 @@ The library
 Scheduled tasks
 - **Your Mac asks a question by itself**, every day, on weekdays, on some days, once a month, or once. **Do this regularly…** in the menu of a message makes a task of a question you have asked already.
 - Before you switch it on, **What will happen** says when it comes, how many questions a month it takes, and what it may do. **Try it once** shows a result at once.
-- It may search the web and read one project folder when you allow that. It can use connections when you have said yes to that in advance. It never changes files and never uses a paid API. Lowering a limit in Settings also counts for tasks; raising one does not.
+- It may search the web and read one project folder when you allow that. It can use connections when you have said yes to that in advance. It never changes files and never uses a paid API. Lowering a limit under **Your AIs** also counts for tasks; raising one does not.
 - All tasks together ask at most 30 questions in 24 hours, and an agent whose subscription is more than 85% used is left for you.
 - When the Mac was asleep, a task runs once it is awake again, as long as that is not too late. You choose how late. What was missed says why, with **Do it now**.
 - **Different next time…** keeps a wish for all later results.
@@ -74,14 +90,14 @@ Scheduled tasks
 
 File changes
 - **Agents can suggest changes to the files of a project folder.** They work on a copy. You look at each file, before and after, and nothing in your folder changes until you say yes. See [how to switch it on](README.md#let-agents-suggest-file-changes).
-- Off at first in three places: for each folder (`npm run projects -- changes <name> on`, on the Mac only), for each agent in Settings → Access, and for each conversation.
+- Off at first in three places: for each folder (`npm run projects -- changes <name> on`, on the Mac only), for each agent under **Your AIs**, and for each conversation.
 - In a team the plan says who changes which file. The others check the changes, and what they find stands with the file until it is solved. "Nothing found" stands with a file only when nothing in the review can be about it.
 - **Apply** writes all chosen files or none. If the Mac stops in the middle, the app puts everything back at its next start.
 - **Undo** puts the files back for 90 days, as long as nobody changed them after that. On the Mac, `npm run projects -- applied` lists what is in your folders, `-- undo <number>` puts it back, and `-- give-up <number>` ends changes that got stuck, without writing anything.
 - ChatGPT cannot open files, so where changes are on the app sends it the files it needs as text.
 - When files wait below the end of the screen, the button "↓ 4 files to look at" leads to them.
 - Files with passwords or keys, hidden files, links, and folders that tools fill are never changed. Agents still cannot run commands.
-- An answer that uses web search or a project folder stops within seconds when you take that away in Settings or remove the folder on the Mac. A team goes on with what is left. A folder that cannot be reached for a moment ends nothing.
+- An answer that uses web search or a project folder stops within seconds when you take that away under **Your AIs** or remove the folder on the Mac. A team goes on with what is left. A folder that cannot be reached for a moment ends nothing.
 - `npm run doctor` says which folders are open for changes. `npm run doctor -- --check-access` also asks each program for three small changes and counts how many the app could use.
 
 Asking
@@ -123,12 +139,12 @@ Teams
 
 Agents and what they may use
 - **ChatGPT as an optional fourth agent**, through the official Codex CLI and your ChatGPT plan (`npm run codex:login`). It can look at pictures and, when allowed, search the web.
-- **Web search and one project folder for reading**, chosen for each conversation next to the prompt, with limits for each agent in Settings → Access. New conversations start with chat only.
+- **Web search and one project folder for reading**, chosen for each conversation next to the prompt, with limits for each agent under **Your AIs**. New conversations start with chat only.
 - `npm run projects -- add <folder>` adds a folder that agents may read. This works on the Mac only. Files with passwords or keys stay closed.
 - Answers show which files were read, what was searched, what was refused, and links to sources. Sources found by one agent reach the others and the final answer.
-- **Subscription use** in Settings → General, with bars, reset times, and totals for seven days. Auto and teams spare an agent whose plan is nearly used up, and say why.
-- Settings → General shows whether Claude, Grok, and Antigravity (from version 1.5.28) are signed in, with the command to sign in, and says when the agents' programs run without the macOS sandbox.
-- **I've logged in, try again**, in Settings → General and above the message box when no agent is ready.
+- **How full each subscription is** stands on the page of each agent under **Your AIs**, with bars and reset times. Auto and teams spare an agent whose plan is nearly used up, and say why.
+- **Your AIs** shows whether Claude, Grok, and Antigravity (from version 1.5.28) are signed in, with the command to sign in, and says when the agents' programs run without the macOS sandbox.
+- **I've logged in, try again**, under **Your AIs** and above the message box when no agent is ready.
 
 Phone and desktop
 - On a wide window several answers stand next to each other, and text keeps a comfortable width.
@@ -188,7 +204,7 @@ For programs that use the API
 - Grok does not load hooks, MCP servers, rules, and skills that were set up for other tools.
 - Antigravity runs with limits from AI-Collab, and a script checks each tool it wants to use. Versions before 1.5.8 can chat but get no access; run `agy update`.
 - An answer stops with an error when a program reports that it did something it was not allowed to do.
-- The default Grok models are `grok-4.5` (Fast) and `grok-4.6` (Deep). If the installed version does not know a model, it answers with its own default, and Settings names the setting to change.
+- The default Grok models are `grok-4.5` (Fast) and `grok-4.6` (Deep). If the installed version does not know a model, it answers with its own default, and its page under **Your AIs** names the setting to change.
 - Cost estimates use the current prices of the Claude API.
 - `ai-collab` works from any folder, prints one answer after the other, and keeps the agents of a conversation that goes on.
 - `./scripts/setup.sh` always updates the packages. It and `npm run deploy:mac` no longer run the tests of the app; `--with-tests` does.
@@ -266,6 +282,7 @@ Phone and Mac
 - A phone that was signed out shows the sign-in page, deletes its saved conversations, and gets no more notifications.
 - Signing out without a connection counts: the app tells the Mac the next time it is open and reaches it.
 - Safari: menus are as high as other controls, and the conversation list gives the focus back to its button.
+- Going back twice quickly closes two pages, not a third one as well.
 - Safari on the Mac itself stays signed in at the plain `http://127.0.0.1` address, as long as Tailscale sign-in names are not set.
 - Safari: **Retry** gets through again after the Mac was asleep.
 - Without the Mac and without saved conversations, the app says what is wrong and opens by itself once the Mac answers.

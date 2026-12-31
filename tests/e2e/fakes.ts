@@ -1,5 +1,6 @@
 import type { ChangeSet } from '../../src/shared/changes.js';
 import type { Page } from '@playwright/test';
+import { EMPTY_MEMORY } from '../../src/shared/memory.js';
 import type {
   MessageRecord,
   ProviderId,
@@ -277,6 +278,13 @@ export async function openFake(
     (window as unknown as { EventSource: unknown }).EventSource = FakeEventSource;
   });
   await page.route('**/api/usage**', (route) => route.fulfill({ json: usage }));
+  // On the context, so that what a test itself serves on the page counts more, whichever came first.
+  const context = page.context();
+  await context.route(/\/api\/memory$/, (route) =>
+    route.request().method() === 'GET' ? route.fulfill({ json: EMPTY_MEMORY }) : route.fallback(),
+  );
+  await context.route('**/api/memory/goes-along?**', (route) => route.fulfill({ json: { parts: [], leftOut: 0 } }));
+  await context.route('**/api/workload/jobs?**', (route) => route.fulfill({ json: { jobs: [] } }));
   await page.route(`**/api/threads/${THREAD_ID}/read`, (route) =>
     route.fulfill({ json: { ok: true } }),
   );

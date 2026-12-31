@@ -1,6 +1,7 @@
 import type { FileProblem } from './changes.js';
 import type { ConnectionCode } from './connections.js';
 import type { LibraryCode } from './library-words.js';
+import type { MemoryLine } from './memory.js';
 import { isBuiltIn, type LinkedId, type ProviderId } from './types.js';
 import { agentName, formatMoment } from './wording.js';
 
@@ -75,6 +76,8 @@ export interface ApiErrorEnvelope {
     problem?: LibraryCode | ConnectionCode;
     /** Whom Auto would ask now for money. Nobody was asked yet: sent again with these in `shownCompanies` it goes on. */
     companies?: LinkedId[];
+    /** The newest version of a remembered line that another device changed in the meantime. */
+    line?: MemoryLine;
   };
 }
 
@@ -89,6 +92,7 @@ export class AppError extends Error {
   readonly reason?: AccountProblem;
   readonly problem?: LibraryCode | ConnectionCode;
   readonly companies?: LinkedId[];
+  readonly line?: MemoryLine;
 
   constructor(opts: {
     code: ErrorCode;
@@ -102,6 +106,7 @@ export class AppError extends Error {
     reason?: AccountProblem;
     problem?: LibraryCode | ConnectionCode;
     companies?: LinkedId[];
+    line?: MemoryLine;
   }) {
     super(opts.message);
     this.name = 'AppError';
@@ -115,6 +120,7 @@ export class AppError extends Error {
     this.reason = opts.reason;
     this.problem = opts.problem;
     this.companies = opts.companies;
+    this.line = opts.line;
   }
 
   toEnvelope(): ApiErrorEnvelope {
@@ -130,6 +136,7 @@ export class AppError extends Error {
         ...(this.reason ? { reason: this.reason } : {}),
         ...(this.problem ? { problem: this.problem } : {}),
         ...(this.companies ? { companies: this.companies } : {}),
+        ...(this.line ? { line: this.line } : {}),
       },
     };
   }

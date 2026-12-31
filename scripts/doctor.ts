@@ -21,6 +21,7 @@ import { checkAis } from './check-ais.js';
 import { checkApiModels, checkCli, checkLimits, missingFlags } from './check-clis.js';
 import { checkConnections } from './check-connections.js';
 import { checkFolders } from './check-folders.js';
+import { checkMemory } from './check-memory.js';
 import { appAnswers, checkPort, checkService, findService } from './check-service.js';
 import { checkTailscale, TAILSCALE_ENV } from './check-tailscale.js';
 
@@ -562,6 +563,7 @@ async function main(): Promise<void> {
   checks.push(checkSqliteDb(config));
   checks.push(checkExternalSandboxDir(config));
   checks.push(checkFolders(config, { hideNames: redact }));
+  checks.push(checkMemory(config, { hideNames: redact }));
   checks.push(...linked.checks);
   checks.push(...(await checkConnections(config, { hideNames: redact })));
   if (process.platform === 'darwin') checks.push(checkService(service, answers));

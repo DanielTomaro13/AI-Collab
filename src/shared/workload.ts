@@ -4,6 +4,7 @@ import {
   type AgentMap,
   type MessageKind,
   type MessageRecord,
+  type MessageStatus,
   type ProviderId,
   type RunMode,
   type RunStatus,
@@ -25,6 +26,8 @@ const KIND_OF_MESSAGE: Partial<Record<MessageKind, WorkKind>> = {
   synthesis: 'merge',
   team_converge: 'merge',
 };
+
+export const WORK_MESSAGE_KINDS = Object.keys(KIND_OF_MESSAGE) as MessageKind[];
 
 /** Undefined for messages that are no agent's work, such as the owner's prompt. */
 export function workKindOf(kind: MessageKind): WorkKind | undefined {
@@ -126,6 +129,22 @@ export interface AgentWork {
   byKind: Partial<Record<WorkKind, { steps: number; workingMs: number }>>;
   /** How much it should do. Only with a linked AI: `shares` stays a list of the four, as older apps know it. */
   share?: WorkShare;
+}
+
+/** One thing an AI did, for its page. Answer of `GET /api/workload/jobs`, newest first. */
+export interface AgentJob {
+  messageId: string;
+  threadId: string;
+  threadTitle: string;
+  kind: WorkKind;
+  status: MessageStatus;
+  startedAt: number;
+  workingMs: number;
+  /** How much of it programs of its own were at work. Missing: it has none, or it is not known. */
+  machineMs?: number;
+  modelId: string | null;
+  /** The title of the task or workflow that did it while nobody was there. Null: the owner asked. */
+  byItself: string | null;
 }
 
 /** One thing an agent is doing now or will do next in a run that is still going. */

@@ -11,6 +11,8 @@ import './styles/workflows.css';
 import './styles/schedules.css';
 import './styles/connections.css';
 import './styles/linked.css';
+import './styles/ais.css';
+import './styles/memory.css';
 import { App } from './App.js';
 import { BrokenApp, ErrorBoundary } from './components/ErrorBoundary.js';
 

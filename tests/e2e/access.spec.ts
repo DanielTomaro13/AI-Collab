@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { AccessOverview } from '../../src/shared/access.js';
 import type { ProviderHealth } from '../../src/shared/types.js';
+import { aiRow, aisSheet, openAi, openAis } from './ais.js';
 import { THREAD_ID, emit, fakeMessage, fakeRun, openFake, teamConversation } from './fakes.js';
 
 const chip = (page: Page) => page.locator('button.access-chip');
@@ -164,11 +165,11 @@ test.describe('What agents may use', () => {
     const of = (name: string) => states.getByRole('listitem').filter({ hasText: name });
     await expect(of('Claude')).toContainText('Web search: yes');
     await expect(of('Claude')).toContainText('Files: yes');
-    await expect(of('Grok')).toContainText('Web search: Off in Settings');
+    await expect(of('Grok')).toContainText('Web search: Off under Your AIs');
     await expect(of('ChatGPT')).toContainText('Files: Not possible with this connection');
   });
 
-  test('the owner sets limits per agent in Settings, and the conversation shows them', async ({
+  test('the owner sets limits per agent under Your AIs, and the conversation shows them', async ({
     page,
   }) => {
     await page.goto('/');
@@ -176,27 +177,23 @@ test.describe('What agents may use', () => {
     await sheet.getByRole('switch', { name: /Web search/ }).click();
     const grok = sheet.getByRole('listitem').filter({ hasText: 'Grok' });
     await expect(grok).toContainText('Web search: yes');
-    await sheet.getByRole('button', { name: 'Change limits in Settings' }).click();
+    await sheet.getByRole('button', { name: 'Change this under Your AIs' }).click();
+    await expect(sheet).toBeHidden();
 
-    const settings = page.locator('dialog[aria-labelledby="settings-sheet-title"]');
-    await expect(settings.getByRole('tab', { name: 'Access' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await expect(settings.getByText('Agents can never run commands. Only the app writes to your folder, and only after your yes.')).toBeVisible();
-    await expect(settings.getByText('npm run projects -- add <folder>')).toBeVisible();
-    const limit = settings
-      .getByRole('region', { name: 'Grok access' })
-      .getByRole('switch', { name: /Web search/ });
+    const ais = aisSheet(page);
+    await expect(ais.getByText('npm run projects -- add <folder>')).toBeVisible();
+    await openAi(page, 'Grok');
+    await expect(ais.getByText('Agents never run commands on your Mac. Only the app writes to your folder, and only after your yes.')).toBeVisible();
+    const limit = ais.getByRole('switch', { name: 'Grok: Web search' });
     try {
       await expect(limit).toBeChecked();
       await limit.click();
       await expect(limit).not.toBeChecked();
-      await page.keyboard.press('Escape');
-      await expect(settings).toBeHidden();
+      await ais.getByRole('button', { name: 'Close' }).click();
+      await expect(ais).toBeHidden();
       sheet = await openAccess(page);
       await expect(sheet.getByRole('listitem').filter({ hasText: 'Grok' })).toContainText(
-        'Web search: Off in Settings',
+        'Web search: Off under Your AIs',
       );
     } finally {
       await page.request.put('/api/access/grok', {
@@ -210,12 +207,11 @@ test.describe('What agents may use', () => {
     await page.route('**/api/access', (route) => route.fulfill({ json: OVERVIEW }));
     await page.goto('/');
     const sheet = await openAccess(page);
-    await sheet.getByRole('button', { name: 'Change limits in Settings' }).click();
-    const settings = page.getByRole('dialog', { name: 'Settings' });
-    const chatgpt = settings.getByRole('region', { name: 'ChatGPT access' });
+    await sheet.getByRole('button', { name: 'Change this under Your AIs' }).click();
+    await expect(aisSheet(page).getByText('old site')).toBeVisible();
+    const chatgpt = await openAi(page, 'ChatGPT');
     await expect(chatgpt.getByRole('switch', { name: /Web search/ })).toBeDisabled();
     await expect(chatgpt.getByText('Not possible with this connection')).toHaveCount(3);
-    await expect(settings.getByText('old site')).toBeVisible();
   });
 });
 
@@ -326,7 +322,7 @@ test.describe('Agents and their limits', () => {
       detail: missing.includes(provider) ? 'Command not found.' : 'Ready',
     }));
 
-  test('an agent that is not set up is only listed in Settings, with how to add it', async ({
+  test('an agent that is not set up is only named under Your AIs, with how to add it', async ({
     page,
   }) => {
     await page.route('**/api/providers/health**', (route) =>
@@ -347,10 +343,12 @@ test.describe('Agents and their limits', () => {
     ]);
     await mode.getByRole('button', { name: 'Done' }).click();
 
-    await page.getByRole('button', { name: /settings/i }).first().click();
-    const settings = page.locator('dialog[aria-labelledby="settings-sheet-title"]');
-    await expect(settings.getByRole('heading', { name: 'Not set up' })).toBeVisible();
-    await expect(settings.getByText('npm run codex:login')).toBeVisible();
+    const ais = await openAis(page);
+    await expect(aiRow(page, 'Claude')).toBeVisible();
+    await expect(aiRow(page, 'ChatGPT')).toHaveCount(0);
+    await ais.locator('summary', { hasText: 'Add an AI' }).click();
+    await expect(ais.getByText('npm run codex:login')).toBeVisible();
+    await expect(ais.getByText('npm run grok:login')).toHaveCount(0);
   });
 
   test('shows how much of each subscription is used and warns above 85%', async ({ page }) => {
@@ -390,18 +388,25 @@ test.describe('Agents and their limits', () => {
     const claude = page.locator('.agent-picker-row').getByRole('button', { name: /Claude/ });
     await expect(claude).toContainText('91%');
 
-    await page.getByRole('button', { name: /settings/i }).first().click();
-    const use = page.getByRole('region', { name: 'Subscription use' });
+    await openAis(page);
+    await expect(aiRow(page, 'Claude')).toContainText('91%');
+    await openAi(page, 'Claude');
+    const use = aisSheet(page).getByRole('region', { name: 'How full it is' });
     await expect(use.getByRole('progressbar', { name: 'Claude, 5 hours' })).toHaveAttribute('value', '91');
     await expect(use.locator('.usage-meter.high')).toHaveCount(1);
-    // Grok reports when its week starts again, but no figure.
     await expect(use.getByRole('progressbar')).toHaveCount(2);
-    await expect(use.getByText(/^Resets /)).toHaveCount(3);
+    await expect(use.getByText(/^Resets /)).toHaveCount(2);
 
     await use.getByRole('button', { name: 'Refresh subscription use' }).click();
     await expect(use.getByRole('progressbar', { name: 'Claude, 5 hours' })).toHaveAttribute('value', '40');
     await expect(use.locator('.usage-meter.high')).toHaveCount(0);
     expect(refreshed).toBe(1);
+
+    // Grok reports when its week starts again, but no figure.
+    await aisSheet(page).getByRole('button', { name: 'Back' }).click();
+    await openAi(page, 'Grok');
+    await expect(use.getByRole('progressbar')).toHaveCount(0);
+    await expect(use.getByText(/^Resets /)).toHaveCount(1);
   });
 });
 

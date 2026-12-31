@@ -9,6 +9,7 @@ import {
 } from '../../shared/types.js';
 import { promptName } from '../../shared/wording.js';
 import type { ThreadSummaryRecord } from '../db/repo.js';
+import { knownGoesAlong } from '../memory/block.js';
 import { withFinishedWork } from './finished-work.js';
 import { fenceTaggedBlock, fenceWithNonce, sanitizeUntrustedModelOutput } from './prompts.js';
 import { withoutEarlierParts } from './run-extras.js';
@@ -421,6 +422,7 @@ export interface NoteSources {
 }
 
 export interface ContextNote {
+  what: 'user' | 'project' | 'brief' | 'summary';
   text: string;
   fence: (text: string) => string;
 }
@@ -428,21 +430,27 @@ export interface ContextNote {
 /** The notes in the order in which they stand, each at its usual most. */
 export function notesOf({ thread, userProfile, projectProfile, latestSummary }: NoteSources): ContextNote[] {
   const notes: ContextNote[] = [];
-  const add = (text: string | undefined, maxChars: number, fence: ContextNote['fence']): void => {
-    if (text?.trim()) notes.push({ text: truncateHeadTail(text.trim(), maxChars), fence });
+  const known = knownGoesAlong(thread);
+  const add = (
+    what: ContextNote['what'],
+    text: string | undefined,
+    maxChars: number,
+    fence: ContextNote['fence'],
+  ): void => {
+    if (text?.trim()) notes.push({ what, text: truncateHeadTail(text.trim(), maxChars), fence });
   };
-  if (thread.useUserProfile) {
-    add(userProfile?.contentMd, USER_PROFILE_MAX_CHARS, (text) => fenceTaggedBlock('user_profile', text));
+  if (known.owner) {
+    add('user', userProfile?.contentMd, USER_PROFILE_MAX_CHARS, (text) => fenceTaggedBlock('user_profile', text));
   }
-  if (thread.profileId && projectProfile) {
+  if (known.project && projectProfile) {
     const { name, contentMd } = projectProfile;
-    add(contentMd, PROJECT_BRIEF_MAX_CHARS, (text) => fenceTaggedBlock('project_brief', text, { name }));
+    add('project', contentMd, PROJECT_BRIEF_MAX_CHARS, (text) => fenceTaggedBlock('project_brief', text, { name }));
   }
   // Parts of it can come from a model, through a decision.
-  add(thread.briefMd, ROOM_BRIEF_MAX_CHARS, (text) =>
+  add('brief', thread.briefMd, ROOM_BRIEF_MAX_CHARS, (text) =>
     fenceTaggedBlock('room_brief', text, { readonly: 'true' }, { sanitizeUntrusted: true }),
   );
-  add(latestSummary?.summaryText, THREAD_SUMMARY_MAX_CHARS, (text) => fenceTaggedBlock('thread_summary', text));
+  add('summary', latestSummary?.summaryText, THREAD_SUMMARY_MAX_CHARS, (text) => fenceTaggedBlock('thread_summary', text));
   return notes;
 }
 

@@ -32,6 +32,8 @@ import { Repository } from './db/repo.js';
 import { HookRegistry } from './hooks/registry.js';
 import { createSecretGuardHook } from './hooks/secret-guard.js';
 import { createLibrary, type Library } from './library/index.js';
+import { createMemory } from './memory/memory.js';
+import { MemoryStore } from './memory/store.js';
 import { createLogger, type Logger } from './logger.js';
 import { TraceStore } from './observability/trace.js';
 import { OrchestrationEngine } from './orchestrator/engine.js';
@@ -355,6 +357,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       hooks,
       changes,
       connections,
+      memory: createMemory(new MemoryStore(db), adapters, logger),
       traceStore,
       logger,
       serverBootId: bootId,
@@ -471,6 +474,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
           });
         }
         new ConnectionStore(activeDb).forgetOldResults(Date.now());
+        new MemoryStore(activeDb).tidy();
       } catch (err) {
         logger.warn('periodic_run_event_prune_failed', {
           error: err instanceof Error ? err.message : String(err),

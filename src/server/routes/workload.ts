@@ -15,11 +15,13 @@ const WorkloadQuerySchema = z
   })
   .refine((q) => !(q.days && q.threadId));
 
+const JobsQuerySchema = z.object({ agent: ProviderIdSchema, limit: z.coerce.number().int().min(5).max(20).default(5) });
+
 function invalid(message: string): AppError {
   return new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message, status: 400 });
 }
 
-/** `GET /api/workload`: who did what and how much. `PUT /api/workload/share/:provider`: who should do more or less. */
+/** `GET /api/workload`: who did what and how much. `GET /api/workload/jobs`: what one of them did. `PUT /api/workload/share/:provider`: who should do more or less. */
 export function registerWorkloadRoutes<E extends Env>(
   app: Hono<E>,
   authed: MiddlewareHandler,
@@ -45,6 +47,14 @@ export function registerWorkloadRoutes<E extends Env>(
       });
     }
     return c.json(workload.getOverview({ threadId, since: thread.createdAt }));
+  });
+
+  /** What one AI did lately, newest first. */
+  app.get('/api/workload/jobs', authed, (c) => {
+    const query = JobsQuerySchema.safeParse(c.req.query());
+    if (!query.success) throw invalid('Ask for one AI, and for 5 to 20 of its answers.');
+    const { agent, limit } = query.data;
+    return c.json({ jobs: workload.listJobs(agent, limit) });
   });
 
   app.put('/api/workload/share/:provider', authed, async (c) => {

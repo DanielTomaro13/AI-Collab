@@ -9,6 +9,7 @@ import {
   whereWords,
   type LinkedView,
 } from '../../shared/linked.js';
+import { countThings } from '../../shared/memory.js';
 import type { QualityTier } from '../../shared/types.js';
 import { agentMark, chevron, type Html, type Sheet } from '../connections/mac-page-frame.js';
 import { act, back, field, linkRow, noteBox, tick, type Note, type Typed } from '../connections/mac-page-views.js';
@@ -560,11 +561,13 @@ ${noteBox(note)}
   };
 }
 
-export function removeAiSheet(base: string, { id, name }: Pick<LinkedView, 'id' | 'name'>, hasKey: boolean): Sheet {
+/** `onlyForIt`: how many lines are remembered for this one and nobody else. */
+export function removeAiSheet(base: string, { id, name }: Pick<LinkedView, 'id' | 'name'>, o: { hasKey: boolean; onlyForIt: number }): Sheet {
+  const forgets = o.onlyForIt > 0 ? `${countThings(o.onlyForIt)} remembered only for it ${o.onlyForIt === 1 ? 'goes' : 'go'} too. ` : '';
   return {
     title: `Remove ${name}?`,
     body: html`${back(base, `/ais/a/${id}`, name)}
-<div class="head"><h1>Remove ${name}?</h1><p>${hasKey ? 'Its key is deleted. ' : ''}Answers that are there stay. Teams and tasks go on without it. This cannot be undone.</p></div>
+<div class="head"><h1>Remove ${name}?</h1><p>${o.hasKey ? 'Its key is deleted. ' : ''}${forgets}Answers that are there stay. Teams and tasks go on without it. This cannot be undone.</p></div>
 <div class="btns wide">${act(`${base}/ais/a/${id}/remove`, 'Remove', 'danger')}<a class="btn" href="${base}/ais/a/${id}">Keep it</a></div>`,
   };
 }

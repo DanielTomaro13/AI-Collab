@@ -72,7 +72,7 @@ describe('an older backup', { timeout: 60_000 }, () => {
     const { copy } = await withCopy();
     const other = newRoot();
     if (where === 'where it has run before') inData(other, (repo) => repo.setAccessLimit('grok', { web: false, files: false, changes: false }));
-    expect(await restore(other, copy)).toContain('What your agents may use, and in which folders, is as it was when this backup was made.');
+    expect(await restore(other, copy)).toContain('What your agents may use, and in which folders, is as it was when this backup was made. Look at it under Your AIs.');
     expect(now(other)).toMatchObject({ claude: ALL, folders: ['Garden*', 'Notes*', 'Shop*'] });
   });
 
@@ -93,7 +93,7 @@ describe('an older backup', { timeout: 60_000 }, () => {
     const old = new DbClient(copy);
     old.exec('DROP TABLE provider_access');
     old.close();
-    expect(await restore(root, copy)).toContain('This backup is from before agents had limits. Look at what each of them may use, in Settings.');
+    expect(await restore(root, copy)).toContain('This backup is from before agents had limits. Look at what each of them may use, under Your AIs.');
   });
 
   it('may be from before agents could change files', async () => {

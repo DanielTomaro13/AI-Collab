@@ -57,15 +57,6 @@
   overflow-wrap: anywhere;
 }
 
-.linked-ais-foot code {
-  white-space: nowrap;
-}
-
-.linked-ais-foot {
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
-}
-
 .answer-missed {
   margin: 8px 0 0;
   font-size: calc(13 * var(--px));
@@ -91,10 +82,6 @@
   overscroll-behavior: contain;
 }
 
-.use-another-ai p {
-  margin: 0 0 8px;
-}
-
 .settings-card .command-line,
 .attachment-warning .command-line {
   background: var(--bg-surface);
@@ -102,20 +89,16 @@
 }
 
 /* A long name wraps beside its mark. */
-:is(.message-card-identity, .work-amount-head, .work-share-head) > .agent-mark[class*='agent-own'] + .agent-name-tag {
+:is(.message-card-identity, .work-amount-head) > .agent-mark[class*='agent-own'] + .agent-name-tag {
   max-width: calc(100% - 32px);
   overflow-wrap: anywhere;
 }
 
 /* These break only where a name is longer than the line. */
-:is(.usage-provider-head, .card-heading) > .agent-mark[class*='agent-own'] + *,
+.card-heading > .agent-mark[class*='agent-own'] + *,
 .team-agent-row-head:has(> .agent-mark[class*='agent-own']) .agent-name-tag {
   max-width: calc(100vw - 140px);
   overflow-wrap: break-word;
-}
-
-.usage-provider-head > .agent-mark[class*='agent-own'] + * {
-  max-width: 60%;
 }
 
 /* So do they inside of other words. */

@@ -24,6 +24,7 @@ import {
   type Missed,
   type RunLinked,
 } from '../../shared/linked.js';
+import { sameWords } from '../../shared/memory.js';
 import { parseMentions } from '../../shared/mentions.js';
 import {
   CouncilConfigSchema,
@@ -94,6 +95,10 @@ import { assertCalled, assertLinked } from '../linked/check.js';
 import { PICTURE_TOKENS, tokensOf } from '../linked/fit.js';
 import { whyNoCompany } from '../linked/money.js';
 import { createLogger, sanitizePublicErrorDetail, type Logger } from '../logger.js';
+import { NOTHING_STANDING, knownGoesAlong, type StandingBlock } from '../memory/block.js';
+import { instructionsFor, whatIsKnown } from '../memory/goes-along.js';
+import { NO_MEMORY, type Memory } from '../memory/memory.js';
+import { extractRemember, isWorthALook, readRemember, whoPoints, type RunRemember } from '../memory/remember.js';
 import { TraceStore, type RunTracer } from '../observability/trace.js';
 import {
   COMPACTION_INPUT_MAX_CHARS,
@@ -111,7 +116,7 @@ import {
   type AssembledContext,
 } from './context-budget.js';
 import { extrasToRepeat, readExtras, storedExtras, type RunCeiling, type RunExtras } from './run-extras.js';
-import { composeInstructions, instructionBytes, textsFor } from './turn-instructions.js';
+import { instructionBytes, textsFor } from './turn-instructions.js';
 import { fenceResults, readResults } from './earlier-results.js';
 import type { ThreadEventBus } from './event-bus.js';
 import { pickStartingPoint, scoreRankings, withFinishedWork, withPartsFirst, type AnswerMaterial } from './finished-work.js';
@@ -164,7 +169,6 @@ import {
   pickStandIn,
   routePrompt,
 } from './router.js';
-import { describeJobs } from './saved-team.js';
 import {
   addUsage,
   COPY_TO_COME,
@@ -400,6 +404,8 @@ export interface OrchestrationEngineDeps {
   changes?: ChangeService;
   /** What agents can use of the owner's services. Missing: nothing. */
   connections?: Connections;
+  /** What the owner wants their AIs to know in every conversation. Missing: nothing. */
+  memory?: Memory;
   traceStore?: TraceStore;
   logger?: Logger;
   serverBootId?: string;
@@ -441,6 +447,8 @@ export interface StartRunOptions {
   /** Companies that the screen named before this was sent. Auto asks no other one. */
   shownCompanies?: readonly LinkedId[];
   extras?: RunExtras;
+  /** The owner wrote this in the message box. Missing for everything that a button, a shortcut or a task sends. */
+  typed?: boolean;
 }
 
 export interface StartRunResult {
@@ -955,6 +963,7 @@ export class OrchestrationEngine {
   private readonly hooks: HookRegistry;
   private readonly changes: ChangeService;
   private readonly connections: Connections;
+  private readonly memory: Memory;
   private readonly traceStore: TraceStore;
   private readonly logger: Logger;
   private readonly serverBootId: string;
@@ -983,6 +992,7 @@ export class OrchestrationEngine {
     this.hooks = deps.hooks ?? new HookRegistry();
     this.changes = deps.changes ?? NO_CHANGES;
     this.connections = deps.connections ?? NO_CONNECTIONS;
+    this.memory = deps.memory ?? NO_MEMORY;
     this.logger = deps.logger ?? createLogger(deps.config.logLevel);
     this.traceStore =
       deps.traceStore ??
@@ -1279,6 +1289,7 @@ export class OrchestrationEngine {
     // 6. Atomically create user message + run (enforcing Idempotency-Key & single active run lock)
     const runId = crypto.randomUUID();
     const userMsgId = shared?.id ?? crypto.randomUUID();
+    const typed = !shared && this.isTyped(opts, sanitizedPrompt);
     const moderatorAgent =
       mode === 'council' || mode === 'collaborate'
         ? this.resolveInitialModerator(councilConfig, selectedAgents)
@@ -1302,6 +1313,8 @@ export class OrchestrationEngine {
         throw new RunConflictError(activeRun);
       }
 
+      const access = this.accessFacts(opts.threadId, selectedAgents, opts.access, extras?.ceiling);
+      const asked = { typed, mode, question: sanitizedPrompt, changes: access.access?.changes === true };
       const createdRun = this.repo.createRun({
         id: runId,
         threadId: opts.threadId,
@@ -1317,7 +1330,7 @@ export class OrchestrationEngine {
           // Only a relay goes on later with what it was started with.
           ...(opts.noAutoApi && mode === 'relay' ? { noAutoApi: true } : {}),
           promptBundleHash: PROMPT_BUNDLE_HASH,
-          ...this.accessFacts(opts.threadId, selectedAgents, opts.access, extras?.ceiling),
+          ...access,
           ...this.linkedFacts(selectedAgents, quality),
           routing: routeDecision,
           ...(team ? { team } : {}),
@@ -1325,6 +1338,7 @@ export class OrchestrationEngine {
           ...(opts.priorAnswerContext ? { priorAnswerContext: opts.priorAnswerContext } : {}),
           ...(parsedMentions.rawMentions.length > 0 ? { mentions: parsedMentions.rawMentions } : {}),
           ...(extras ? { extras } : {}),
+          ...this.rememberFacts(opts.threadId, asked, selectedAgents, quality),
         },
         promptBundleVersion: PROMPT_BUNDLE_VERSION,
         status: 'running',
@@ -1343,6 +1357,7 @@ export class OrchestrationEngine {
         kind: 'prompt',
         content: sanitizedPrompt,
         status: 'completed',
+        typed,
       });
       for (const attachment of opts.attachments ?? []) {
         this.repo.createAttachment({ ...attachment, messageId: userMessage.id });
@@ -2955,6 +2970,7 @@ export class OrchestrationEngine {
       ...run.configSnapshot,
       ...(access ? { access: { ...access, agents: { ...access.agents, [standIn]: mayUse(standIn) } } } : {}),
       routing,
+      ...(readRemember(run) ? { remember: whoPoints([standIn], (id) => this.adapters.roomOf(id, handle.quality)) ?? undefined } : {}),
     });
     if (!updated) return null;
     handle.selectedAgents = [standIn];
@@ -6164,7 +6180,8 @@ export class OrchestrationEngine {
 
     const isLinked = !isBuiltIn(opts.agentId);
     if (isLinked) this.noteLinked(opts.runId, opts.agentId, { quality: opts.quality });
-    const smallRoom = opts.fit ? this.adapters.roomOf(opts.agentId, opts.quality) : null;
+    const takesIn = this.adapters.roomOf(opts.agentId, opts.quality);
+    const smallRoom = opts.fit ? takesIn : null;
     let missed: ReadonlySet<Missed> = new Set();
     const extras = readExtras(this.repo.getRun(opts.runId));
     // Only the user can send this one answer over the paid API after all.
@@ -6212,7 +6229,14 @@ export class OrchestrationEngine {
     let resetsAtMs: number | undefined;
     let recorder: TurnRecorder | null = null;
     let folder: { path: string | null; name: string | null } = { path: null, name: null };
-    const hidesTrailers = TRAILER_MESSAGE_KINDS.has(opts.message.kind);
+    /** Whether it may point at something worth remembering, and what it was told is remembered. Both count from its start on. */
+    let recalled = this.toldOfMemory(opts, takesIn);
+    const hidesTrailers = () => recalled.mayPoint || TRAILER_MESSAGE_KINDS.has(opts.message.kind);
+    /** What the owner sees of an answer: without the blocks that only the app reads. */
+    const cleaned = (text: string): string => {
+      if (recalled.mayPoint) return extractRemember(text, this.questionOf(opts.runId)).cleanText;
+      return hidesTrailers() ? stripTrailerBlocks(text) : text;
+    };
     const copy = opts.copy ?? opts.handle?.copy;
     let turn: ChangeTurn | null = null;
     /** What the round that is going on has written, and how much of it is shown. */
@@ -6340,7 +6364,9 @@ export class OrchestrationEngine {
             // A further round only corrects file changes.
             const tools: TurnGateway | null = !followUp && gateway?.facts.services.length ? gateway : null;
             const toolFacts: TurnGateway['facts'] | undefined = tools?.facts;
-            const systemPrompt = prependTurnFacts(this.withInstructions(opts), {
+            // Read again for every turn, so that a line that was deleted is gone at once.
+            recalled = this.toldOfMemory(opts, takesIn);
+            const systemPrompt = prependTurnFacts(instructionsFor(this.repo, { ...opts, ...recalled }), {
               now: new Date(this.clock.now()),
               zone: extras?.partOf?.task?.zone,
               web: access?.web ?? false,
@@ -6359,7 +6385,7 @@ export class OrchestrationEngine {
                 before: [turn?.rules ?? ''],
                 behind,
               };
-              const small = this.fitToReader(opts, opts.fit, { systemPrompt, around }, smallRoom);
+              const small = this.fitToReader(opts, opts.fit, { systemPrompt, around, leftOut: recalled.leftOut > 0 }, smallRoom);
               if (followUp && !small.fits) break;
               texts = small.texts;
               missed = small.missed;
@@ -6368,7 +6394,7 @@ export class OrchestrationEngine {
               const room =
                 this.roomForTexts(opts.agentId, prompt, turn?.rules ?? '') -
                 Buffer.byteLength(followUp?.projectText ?? '') -
-                instructionBytes(extras, [opts.agentId]);
+                this.takenByInstructions(this.repo.getRun(opts.runId), opts.threadId, [opts.agentId]);
               if (followUp && room < 0) break;
               const projectText = [readFiles(room), followUp?.projectText].filter(Boolean).join('\n\n');
               texts = {
@@ -6427,7 +6453,7 @@ export class OrchestrationEngine {
             let ended = false;
             let outOfDate = false;
             let used: TokenUsage = {};
-            const trailers = hidesTrailers ? new TrailerFilter() : null;
+            const trailers = hidesTrailers() ? new TrailerFilter() : null;
             watch.use(access);
             const send = (kind: 'content' | 'thinking', text: string) =>
               this.eventBus.bufferDelta({
@@ -6454,10 +6480,11 @@ export class OrchestrationEngine {
               goesFirst: opts.userInitiated === true || (!extras?.partOf && !extras?.unattended),
               noAutoApi: opts.handle?.noAutoApi,
               onQueue,
-              // It can wait for many minutes, and the owner may have taken something away meanwhile.
+              // It can wait for many minutes, and the owner may have taken something away or deleted a line meanwhile.
               stillFits: (): boolean => {
                 const now = this.turnAccess(opts.runId, opts.agentId, overApi, copy?.dir).access;
-                outOfDate = JSON.stringify([now, tools?.facts]) !== JSON.stringify([access, toolFacts]);
+                const facts = [now, tools?.facts, this.toldOfMemory(opts, takesIn)];
+                outOfDate = JSON.stringify(facts) !== JSON.stringify([access, toolFacts, recalled]);
                 return !outOfDate;
               },
             })) {
@@ -6580,7 +6607,7 @@ export class OrchestrationEngine {
           changesKept = result.changed.length > 0;
           recorder?.addChanges(result.activity);
           // An answer of nothing but blocks has no words of its own.
-          if (!(hidesTrailers ? extractTeamNotes(stripTrailerBlocks(content), undefined, opts.agentId).cleanText : content).trim()) {
+          if (!(hidesTrailers() ? extractTeamNotes(cleaned(content), undefined, opts.agentId).cleanText : content).trim()) {
             content = [describeResult(result), content.trim()].filter(Boolean).join('\n\n');
           }
           if (!content) {
@@ -6667,7 +6694,7 @@ export class OrchestrationEngine {
       // A price that is only assumed counts for the limits, but it is shown nowhere as if it were known.
       estimatedCostUsd: usage.some((round) => round?.costIsAssumed) ? null : (costUsd ?? null),
     };
-    const displayText = hidesTrailers ? stripTrailerBlocks(content) : content;
+    const displayText = cleaned(content);
     const usedSources = (text: string) => ({
       citations:
         opts.adoptSources && text.trim()
@@ -6719,6 +6746,11 @@ export class OrchestrationEngine {
       };
     }
 
+    if (succeeded && !errorCode && recalled.mayPoint && content.trim() && !displayText.trim()) {
+      errorCode = ERROR_CODES.MODEL_NO_ANSWER;
+      errorMessage = `${agentName(opts.agentId)} did not write an answer.`;
+      retryable = true;
+    }
     if (succeeded && !errorCode && FINAL_ANSWER_KINDS.has(opts.message.kind)) {
       const { cleanText } = extractVerdictTrailer(content, SynthesisVerdictSchema, undefined, opts.agentId);
       if (cleanText.trim().length === 0) {
@@ -6794,6 +6826,7 @@ export class OrchestrationEngine {
           ...(parsedVerdict ? { verdict: parsedVerdict } : {}),
         },
       });
+      if (recalled.mayPoint) this.suggestToRemember(opts, content);
 
       adapterSpan.end({
         status: 'ok',
@@ -6909,7 +6942,9 @@ export class OrchestrationEngine {
   }
 
   /** What a run may use, as it is stored with the run. */
-  private accessFacts(...choice: Parameters<typeof this.snapshotAccess>): Record<string, unknown> {
+  private accessFacts(
+    ...choice: Parameters<typeof this.snapshotAccess>
+  ): { access: RunAccessSnapshot | undefined; toolsPromptHash?: string } {
     const access = this.snapshotAccess(...choice);
     return { access, ...(access?.connections ? { toolsPromptHash: TOOLS_PROMPT_HASH } : {}) };
   }
@@ -6958,14 +6993,16 @@ export class OrchestrationEngine {
   private fitToReader(
     turn: RunRef & { message: MessageRecord; agentId: ProviderId; quality: QualityTier; attachments?: AttachmentRecord[] },
     fit: FitPrompt,
-    { systemPrompt, around }: { systemPrompt: string; around: AroundQuestion },
+    { systemPrompt, around, leftOut }: { systemPrompt: string; around: AroundQuestion; leftOut: boolean },
     room: number,
   ): { texts: PromptTexts; fits: boolean; missed: ReadonlySet<Missed> } {
     const taken = tokensOf(systemPrompt) + (turn.attachments?.length ?? 0) * PICTURE_TOKENS;
     const told = new Set<Missed>();
     const build = (tokens: number): FittedPrompt => {
       const fitted = fit(Math.min(this.config.contextBudgetTokens, tokens - taken), around);
-      const news = fitted.missed.filter((one) => !told.has(one));
+      // The lines that did not fit are missing in the system prompt already.
+      const missed: readonly Missed[] = leftOut ? ['notes', ...fitted.missed] : fitted.missed;
+      const news = missed.filter((one) => !told.has(one));
       if (news.length > 0) {
         news.forEach((one) => told.add(one));
         this.noteLinked(turn.runId, turn.agentId, { quality: turn.quality, missed: [...told] });
@@ -7067,6 +7104,16 @@ export class OrchestrationEngine {
     });
   }
 
+  /**
+   * Whether these are words that the owner typed. The text of a button or a task that is put back into the message box and
+   * sent unchanged is still not theirs.
+   */
+  private isTyped({ threadId, typed = false }: StartRunOptions, question: string): boolean {
+    if (!typed) return false;
+    const before = this.repo.listQuestionsLike(threadId, question).filter(({ content }) => sameWords(content, question));
+    return before.length === 0 || before.some((earlier) => earlier.typed);
+  }
+
   /** What is chosen in the conversation goes into the run, so that whatever comes later uses the same words. */
   private extrasFor({ threadId, extras }: StartRunOptions): RunExtras | undefined {
     const chosen = extras?.texts || extras?.partOf ? [] : chosenTexts(readChosenTexts(this.repo.db, threadId));
@@ -7121,28 +7168,6 @@ export class OrchestrationEngine {
           copyDir,
         });
     return { access, projectName: access?.projectDir || access?.text ? (snapshot?.projectName ?? '') : null };
-  }
-
-  /** Puts what the owner's saved team says about jobs, and what is chosen from the library, before the prompt of the turn. */
-  private withInstructions(turn: {
-    runId: string;
-    agentId: ProviderId;
-    message: MessageRecord;
-    systemPrompt: string;
-    adoptSources?: boolean;
-  }): string {
-    const run = this.repo.getRun(turn.runId);
-    const jobs = describeJobs(run?.configSnapshot.team as ThreadTeam | undefined, {
-      agentId: turn.agentId,
-      kind: turn.message.kind,
-      mode: run?.mode ?? 'parallel',
-      participants: run?.selectedAgents ?? [],
-    });
-    return composeInstructions(jobs, turn.systemPrompt, readExtras(run)?.texts, {
-      kind: turn.message.kind,
-      agent: turn.agentId,
-      lastStep: turn.message.kind === 'relay_step' && turn.adoptSources === true,
-    });
   }
 
   /** In a relay of a saved team others of it do the steps of an agent that is not ready. */
@@ -7509,7 +7534,11 @@ export class OrchestrationEngine {
     systemPrompt = (agentId: ProviderId) => buildDirectSystemPrompt({ agentId, quality: run.quality }),
   ) {
     const question = this.questionOf(run.id);
-    if (!readExtras(run)) return { ...this.buildContextForThread(thread, question, run.id), systemPrompt };
+    if (!readExtras(run)) {
+      const build = (budget?: number) => this.buildContextForThread(thread, question, run.id, [], undefined, budget);
+      const isTold = this.takenByInstructions(run, thread.id, whoShares(readers)) > 0;
+      return { ...(isTold ? this.asOneArgument(run, thread.id, readers, build) : build()), systemPrompt };
+    }
 
     const nonce = generateNonce();
     const notes = { runId: run.id, triggerPrompt: question, userSteers: this.earlierNotes(run.id) };
@@ -7588,13 +7617,21 @@ export class OrchestrationEngine {
       after,
     });
 
-    const run = this.repo.getRun(notes.runId);
-    const maxBytes = MAX_ARGUMENT_PROMPT_BYTES - instructionBytes(readExtras(run), whoShares(opts.readers));
-    let budget = this.contextBudgetOf(run);
+    return { ...this.asOneArgument(this.repo.getRun(notes.runId), thread.id, opts.readers, build), fit };
+  }
+
+  /** The Antigravity CLI takes its prompt as an argument, which the system limits in bytes. */
+  private asOneArgument<Built extends AssembledContext>(
+    run: RunRecord | undefined,
+    threadId: string,
+    readers: readonly ProviderId[],
+    build: (budget: number) => Built,
+  ): Built {
+    const maxBytes = MAX_ARGUMENT_PROMPT_BYTES - this.takenByInstructions(run, threadId, whoShares(readers));
+    let budget = this.contextBudgetOf(run, threadId);
     let context = build(budget);
-    // The Antigravity CLI takes its prompt as an argument, which the system limits in bytes.
     if (
-      opts.readers.includes('antigravity') &&
+      readers.includes('antigravity') &&
       this.adapters.getConfiguredTransport('antigravity') === 'cli-oneshot'
     ) {
       for (let attempt = 0; attempt < MAX_ARGUMENT_FIT_ATTEMPTS; attempt++) {
@@ -7605,7 +7642,7 @@ export class OrchestrationEngine {
         context = build(budget);
       }
     }
-    return { ...context, fit };
+    return context;
   }
 
   /** A prompt that is built again only while it is sent is checked there. */
@@ -8346,7 +8383,7 @@ export class OrchestrationEngine {
     budgetTokens?: number,
   ): RunContext {
     const run = this.repo.getRun(currentRunId);
-    const budget = budgetTokens ?? this.contextBudgetOf(run);
+    const budget = budgetTokens ?? this.contextBudgetOf(run, thread.id);
     const assemble = (blocks: readonly string[]) =>
       this.assembleContext(thread, currentPrompt, currentRunId, [...blocks, ...volatileBlocks], nonce, budget);
     const fit = this.fitFor(thread, currentPrompt, currentRunId, nonce, { before: volatileBlocks });
@@ -8361,9 +8398,59 @@ export class OrchestrationEngine {
     return { ...assemble(fenceResults(results)), shortened, fit };
   }
 
-  /** What the instructions of a run take comes off the room for everything else. */
-  private contextBudgetOf(run: RunRecord | undefined): number {
-    const taken = instructionBytes(readExtras(run), whoShares(run?.selectedAgents ?? []));
+  /** What one agent is told now of all that is remembered. `room`: the tokens that it can take in, when it is a linked AI. */
+  private standingFor(threadId: string, agent: ProviderId, kind: MessageKind, room: number | null): StandingBlock {
+    const thread = this.repo.getThread(threadId);
+    return thread ? this.memory.blockFor({ thread, agent, kind, ...(room === null ? {} : { room }) }) : NOTHING_STANDING;
+  }
+
+  /** What stands in a new run in which something may be suggested. Nothing at all in every other one. */
+  private rememberFacts(
+    threadId: string,
+    asked: Omit<Parameters<typeof isWorthALook>[0], 'thread'>,
+    agents: readonly ProviderId[],
+    quality: QualityTier,
+  ): { remember?: RunRemember } {
+    const thread = this.repo.getThread(threadId);
+    if (!thread || !isWorthALook({ ...asked, thread }) || !this.memory.maySuggest()) return {};
+    const remember = whoPoints(agents, (agent) => this.adapters.roomOf(agent, quality));
+    return remember ? { remember } : {};
+  }
+
+  /** What one turn is told now of the memory, and whether it may suggest something. Not when it is asked again or as well. */
+  private toldOfMemory(
+    { handle, runId, threadId, agentId, message }: RunRef & { handle?: ActiveRunHandle; agentId: ProviderId; message: MessageRecord },
+    room: number | null,
+  ): { standing: string; leftOut: number; mayPoint: boolean } {
+    const { text, leftOut } = this.standingFor(threadId, agentId, message.kind, room);
+    const isAsked = handle && message.kind === 'reply' && readRemember(this.repo.getRun(runId))?.agent === agentId;
+    const thread = isAsked ? this.repo.getThread(threadId) : undefined;
+    return { standing: text, leftOut, mayPoint: Boolean(thread && knownGoesAlong(thread).owner && this.memory.maySuggest()) };
+  }
+
+  /** Never touches the answer, which is saved already. */
+  private suggestToRemember({ runId, threadId }: RunRef, answer: string): void {
+    try {
+      const { words } = extractRemember(answer, this.questionOf(runId));
+      if (words && this.memory.suggest({ runId, words })) this.eventBus.publish({ threadId, type: 'memory.updated', payload: {} });
+    } catch (err) {
+      this.logger.warn('A suggestion to remember something was not kept', { runId, error: err instanceof Error ? err.name : 'Error' });
+    }
+  }
+
+  /** The most bytes that the instructions of a run and what is remembered take in the system prompt of one of these agents. */
+  private takenByInstructions(run: RunRecord | undefined, threadId: string, agents: readonly ProviderId[]): number {
+    const quality = run?.quality ?? 'fast';
+    return instructionBytes(
+      readExtras(run),
+      agents,
+      (agent) => this.standingFor(threadId, agent, 'reply', this.adapters.roomOf(agent, quality)).text,
+    );
+  }
+
+  /** What the instructions of a run and what is remembered take comes off the room for everything else. */
+  private contextBudgetOf(run: RunRecord | undefined, threadId: string): number {
+    const taken = this.takenByInstructions(run, threadId, whoShares(run?.selectedAgents ?? []));
     return Math.max(0, this.config.contextBudgetTokens - Math.ceil(taken / 4));
   }
 
@@ -8390,14 +8477,7 @@ export class OrchestrationEngine {
   }
 
   private contextSources(thread: ThreadRecord, run: RunRecord | undefined) {
-    const userProfile = thread.useUserProfile ? this.repo.getUserDefaultProfile() : undefined;
-    const projectProfile = thread.profileId ? this.repo.getProfile(thread.profileId) : undefined;
-    return {
-      thread,
-      userProfile: userProfile ?? null,
-      projectProfile: projectProfile ?? null,
-      ...this.conversationFor(thread, run),
-    };
+    return { ...whatIsKnown(this.repo, thread), ...this.conversationFor(thread, run) };
   }
 
   /** What a run may know of the conversation. */

@@ -124,7 +124,7 @@ describe('Auto', () => {
 
 describe('a choice of the owner', () => {
   it.each([
-    ['off', 'Study is switched off.', 'Switch it on in Settings.'],
+    ['off', 'Study is switched off.', 'Switch it on under Your AIs.'],
     ['not_here', 'Study is not linked on this Mac.', 'Look at Study on your Mac with `npm run ais`, or ask another agent.'],
     ['key', 'Study needs a new key.', 'Enter a new key for Study on your Mac with `npm run ais`, then tap Retry.'],
   ] as const)('of one that is %s is never answered by somebody else', async (state, message, hint) => {
@@ -140,7 +140,7 @@ describe('a choice of the owner', () => {
     const t = await bootEngine({ linked: [STUDY], onlyLinked: true });
     setStates(t.server.adapters, { [STUDY_ID]: 'off' });
     const { error } = await ask(t, { routing: 'manual', selectedAgents: [STUDY_ID] });
-    expect([error!.message, error!.actionHint]).toEqual(['Study is switched off.', 'Switch it on in Settings.']);
+    expect([error!.message, error!.actionHint]).toEqual(['Study is switched off.', 'Switch it on under Your AIs.']);
   });
 
   it('is tried also when its computer did not answer the last look', async () => {

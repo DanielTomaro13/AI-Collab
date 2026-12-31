@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { AccessOverview } from '../../src/shared/access.js';
 import type { ChangeSet } from '../../src/shared/changes.js';
+import { aisSheet, openAi } from './ais.js';
 import { CART, FakeChanges, HEBREW, HIDDEN, LONG, WIDE, thirtyFiles, type FakeFile } from './change-fakes.js';
 import { PLAN, RUN_ID, emit, fakeRun, fakeWorkItems, openFake, teamConversation } from './fakes.js';
 import { fakeWorkload } from './work-fakes.js';
@@ -582,7 +583,7 @@ test.describe('Allowing changes', () => {
     const states = access(page).getByRole('region', { name: 'What each agent gets' });
     const of = (name: string) => states.getByRole('listitem').filter({ hasText: name });
     await expect(of('Claude')).toContainText('Changes: yes');
-    await expect(of('Grok')).toContainText('Changes: Off in Settings');
+    await expect(of('Grok')).toContainText('Changes: Off under Your AIs');
     await expect(of('ChatGPT')).toContainText('Files: as text');
 
     await access(page).getByRole('radio', { name: 'my notes' }).check();
@@ -620,7 +621,7 @@ test.describe('Allowing changes', () => {
     await page.request.delete(`/api/teams/${id}`);
   });
 
-  test('Settings have a switch for each agent', async ({ page }) => {
+  test('each AI has a switch of its own for it', async ({ page }) => {
     let patch: unknown;
     await page.route('**/api/access/grok', (route) => {
       patch = route.request().postDataJSON();
@@ -628,14 +629,16 @@ test.describe('Allowing changes', () => {
     });
     await page.goto('/');
     await chip(page).click();
-    await button(page, 'Change limits in Settings').click();
-    const settings = page.getByRole('dialog', { name: 'Settings' });
-    const of = (name: string) =>
-      settings.getByRole('region', { name: `${name} access` }).getByRole('switch', { name: /Suggest file changes/ });
-    await expect(of('Claude')).toBeChecked();
-    await expect(of('Antigravity')).toBeDisabled();
-    await expect(of('Grok')).not.toBeChecked();
-    await of('Grok').click();
+    await button(page, 'Change this under Your AIs').click();
+    const of = async (name: string) => (await openAi(page, name)).getByRole('switch', { name: `${name}: Suggest file changes` });
+    const back = () => aisSheet(page).getByRole('button', { name: 'Back' }).click();
+    await expect(await of('Claude')).toBeChecked();
+    await back();
+    await expect(await of('Antigravity')).toBeDisabled();
+    await back();
+    const grok = await of('Grok');
+    await expect(grok).not.toBeChecked();
+    await grok.click();
     await expect.poll(() => patch).toEqual({ changes: true });
   });
 

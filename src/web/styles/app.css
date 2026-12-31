@@ -614,6 +614,15 @@ button:disabled {
   min-width: min-content;
 }
 
+/* The words may break. Only when that is not enough does the next button go below it. A field beside a button gets narrower instead. */
+.drawer-controls .drawer-new-row {
+  flex-wrap: wrap;
+}
+
+.drawer-controls .drawer-new-row .btn-primary {
+  flex-basis: 0;
+}
+
 .profile-select-inline {
   width: 100%;
   min-height: 40px;
@@ -3466,7 +3475,7 @@ select.field-input {
 
 .access-agent-list > li {
   display: grid;
-  grid-template-columns: auto minmax(84px, auto) minmax(0, 1fr);
+  grid-template-columns: minmax(118px, auto) minmax(0, 1fr);
   align-items: center;
   gap: 8px;
 }
@@ -3498,8 +3507,7 @@ select.field-input {
   color: var(--text-secondary);
 }
 
-.folder-row,
-.agent-status-name {
+.folder-row {
   display: flex;
   font-size: calc(14 * var(--px));
   align-items: center;
@@ -3513,49 +3521,13 @@ select.field-input {
   padding: 4px 6px;
 }
 
-.not-set-up {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.not-set-up h4 {
-  margin: 0;
-  font-size: calc(13 * var(--px));
-  font-weight: 650;
-  color: var(--text-secondary);
-}
-
 .not-set-up-row {
   display: flex;
   flex-direction: column;
   font-size: calc(14 * var(--px));
 }
 
-/* Subscription use */
-.usage-provider {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.usage-provider + .usage-provider {
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.usage-provider-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.usage-provider-head .option-card-desc {
-  margin-left: auto;
-}
-
+/* How full a subscription is */
 .usage-meter {
   display: flex;
   flex-direction: column;
@@ -3785,6 +3757,10 @@ select.field-input {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.settings-card[hidden] {
+  display: none;
 }
 
 .settings-row {

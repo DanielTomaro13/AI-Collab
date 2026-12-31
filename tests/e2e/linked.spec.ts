@@ -1,4 +1,5 @@
 import { expect, test as plain, type Locator, type Page } from '@playwright/test';
+import { aiRow, aisSheet, openAi, openAis } from './ais.js';
 import { RUN_ID, emit, fakeMessage, fakeRun, fakeThread, openFake, teamConversation } from './fakes.js';
 import { LONG, LOOKALIKE, linkedAre, startLinkedMac, test } from './linked-mac.js';
 import { onlyHere } from './list.js';
@@ -32,11 +33,6 @@ async function choose(page: Page, name: string): Promise<void> {
   await done(page);
 }
 
-async function openSettings(page: Page): Promise<Locator> {
-  await page.getByRole('button', { name: 'Open settings' }).click();
-  return dialog(page);
-}
-
 async function expectNothingCutOff(page: Page, controls: Locator): Promise<void> {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   const { width } = page.viewportSize()!;
@@ -47,23 +43,22 @@ async function expectNothingCutOff(page: Page, controls: Locator): Promise<void>
   }
 }
 
-plain('while nothing is linked there is one quiet line in the settings, and nothing else', async ({ page }) => {
+plain('while nothing is linked there is one quiet line under Your AIs, and nothing else', async ({ page }) => {
   await page.goto('/');
   await expect(composer(page)).toBeVisible();
   await chooseMode(page, /^Ask Selected/);
   await done(page);
   await expect(page.locator('.agent-chip')).toHaveCount(4);
   await expect(before(page)).toHaveCount(0);
-  const settings = await openSettings(page);
-  await expect(settings.getByRole('heading', { name: 'AIs you linked' })).toHaveCount(0);
-  await expect(settings.getByText('Subscription use')).toBeVisible();
-  const row = settings.locator('summary', { hasText: 'Use another AI' });
-  await expect(settings.getByText('npm run ais')).toBeHidden();
+  const ais = await openAis(page);
+  await expect(ais.locator('.ai-row .agent-mark')).toHaveCount(4);
+  const row = ais.locator('summary', { hasText: 'Add an AI' });
+  await expect(ais.getByText('npm run ais')).toBeHidden();
   expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await row.click();
-  await expect(settings.getByText('Ollama, LM Studio, DeepSeek, Qwen, Hugging Face')).toBeVisible();
-  await expect(settings.getByText('npm run ais')).toBeVisible();
-  await expect(settings.getByRole('button', { name: 'Copy npm run ais' })).toBeVisible();
+  await expect(ais.getByText('Ollama, LM Studio, DeepSeek, Qwen or Hugging Face')).toBeVisible();
+  await expect(ais.getByText('npm run ais')).toBeVisible();
+  await expect(ais.getByRole('button', { name: 'Copy npm run ais' })).toBeVisible();
 });
 
 for (const size of SIZES) {
@@ -109,18 +104,28 @@ for (const size of SIZES) {
       await expectNothingCutOff(page, page.locator('.agent-chip.linked'));
     });
 
-    test('the settings say of each where it is, how it is and what it costs', async ({ page }) => {
+    test('Your AIs say of each where it is, how it is and what it costs', async ({ page }) => {
       await page.goto('/');
-      const settings = await openSettings(page);
-      const card = settings.getByRole('region', { name: 'AIs you linked' });
-      const row = (name: string) => card.locator('.linked-ai, label, .switch-row').filter({ hasText: name }).first();
-      await expect(row('Study')).toContainText('On this Mac');
-      await expect(row('Study')).toContainText('Costs nothing');
-      await expect(row('Garage')).toContainText('On another computer of yours (mini.local)');
-      await expect(row('Cloud Example')).toContainText('A usual answer costs about 0.4 cents');
-      await expect(card.getByRole('switch')).toHaveCount(6);
-      await expect(settings.locator('summary', { hasText: 'Use another AI' })).toHaveCount(0);
-      await expectNothingCutOff(page, card.getByRole('switch'));
+      const ais = await openAis(page);
+      await expect(ais.locator('.ai-row .agent-mark')).toHaveCount(10);
+      await expect(aiRow(page, 'Study')).toContainText('Ready');
+      await expect(aiRow(page, 'Study')).toContainText('This Mac, costs nothing');
+      await expect(aiRow(page, 'Garage')).toContainText('Your computer, costs nothing');
+      await expectNothingCutOff(page, ais.locator('.ai-row'));
+      for (const [name, where, cost] of [
+        ['Study', 'On this Mac', 'Costs nothing'],
+        ['Garage', 'On another computer of yours (mini.local)', 'Costs nothing'],
+        ['Cloud Example', 'Cloud Example (api.example.com)', 'A usual answer costs about 0.4 cents'],
+      ] as const) {
+        await openAi(page, name);
+        const now = ais.getByRole('region', { name: 'Can it answer now' });
+        await expect(now).toContainText(where);
+        await expect(now).toContainText(cost);
+        const toAsk = now.getByRole('switch', { name: `Ask ${name}` });
+        await expect(toAsk).toBeChecked();
+        await expectNothingCutOff(page, now.getByRole('switch').or(now.getByRole('button')));
+        await ais.getByRole('button', { name: 'Back' }).click();
+      }
     });
   });
 }
@@ -324,10 +329,11 @@ for (const text of ['100%', '150%']) {
     await onSmallPhone(page, false);
     await page.goto('/');
     await fits(page, '.ask-instead > span', '.ask-instead button');
-    const settings = await openSettings(page);
-    await fits(page, 'dialog[open] .usage-provider-head > *');
-    await settings.getByRole('tab', { name: 'Access' }).click();
-    await fits(page, 'dialog[open] .card-heading > *', 'dialog[open] .option-card-desc');
+    const ais = await openAis(page);
+    await fits(page, 'dialog[open] .ai-row-head > *', 'dialog[open] .option-card-desc');
+    await aiRow(page, name).click();
+    await expect(ais.getByRole('heading', { name, level: 2 })).toBeVisible();
+    await fits(page, 'dialog[open] .sheet-title', 'dialog[open] .sheet-body:not([hidden]) .option-card-title');
   });
 
   test(`also in "How they got there", with the text at ${text}`, async ({ page }) => {
@@ -381,7 +387,7 @@ for (const text of ['100%', '150%']) {
     await expect(sheet.locator('.work-legend')).toBeVisible();
     await fits(page, 'dialog[open] .work-legend li', 'dialog[open] .agent-name-tag');
     await sheet.getByText('Days as a table').click();
-    await fits(page, 'dialog[open] .work-readout', 'dialog[open] .work-sentence', 'dialog[open] .work-share-head');
+    await fits(page, 'dialog[open] .work-readout', 'dialog[open] .work-sentence', 'dialog[open] .work-share-list .ai-door');
     expect(await sheet.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
   });
 
@@ -421,13 +427,15 @@ test('without credit it says once what to do, and "Check again" brings it back l
   await expect(warning).toContainText('No agent is ready.');
   await expect(warning).toContainText('Cloud Example: top up your account there.');
   expect((await warning.innerText()).match(/top up/gi)).toHaveLength(1);
-  const settings = await openSettings(page);
-  const row = settings.getByRole('region', { name: 'AIs you linked' });
-  await expect(row).toContainText('Has no credit left');
-  await settings.getByRole('button', { name: 'Check again' }).click();
-  await expect(row).not.toContainText('Has no credit left');
+  const ais = await openAis(page);
+  await expect(aiRow(page, 'Cloud Example')).toContainText('No credit');
+  await openAi(page, 'Cloud Example');
+  const state = ais.getByRole('region', { name: 'Can it answer now' });
+  await expect(state).toContainText('Has no credit left');
+  await ais.getByRole('button', { name: 'Check again' }).click();
+  await expect(state).not.toContainText('Has no credit left');
   expect(asked).toEqual(['/api/providers/own:cloud00001/reset']);
-  await settings.getByRole('button', { name: 'Close' }).first().click();
+  await ais.getByRole('button', { name: 'Close' }).click();
   await expect(warning).toHaveCount(0);
 });
 
@@ -458,28 +466,35 @@ test('what was changed on the Mac while the app was open is there as soon as som
   await expect(chip(page, 'Study')).toBeVisible();
   await expect(chip(page, 'Garage')).toHaveCount(0);
   await linkedAre(page, { study: { isOn: false, state: 'off' }, garage: {} });
-  const settings = await openSettings(page);
-  await expect(settings.getByRole('switch', { name: 'Study' })).not.toBeChecked();
-  await expect(settings.getByRole('switch', { name: 'Garage' })).toBeChecked();
+  await openAis(page);
+  await expect(aiRow(page, 'Study')).toContainText('Off');
+  await expect(aiRow(page, 'Garage')).toContainText('Ready');
+  await openAi(page, 'Study');
+  await expect(aisSheet(page).getByRole('switch', { name: 'Ask Study' })).not.toBeChecked();
 });
 
 test('one that is switched off here is not offered any more, and comes back', async ({ page }) => {
   const mac = await startLinkedMac();
   try {
     await page.goto(mac.url);
-    const settings = await openSettings(page);
-    const garage = settings.getByRole('switch', { name: /Garage/ });
+    const ais = await openAis(page);
+    await openAi(page, 'Garage');
+    const garage = ais.getByRole('switch', { name: 'Ask Garage' });
     await expect(garage).toBeChecked();
     await garage.click();
     await expect(garage).not.toBeChecked();
-    await expect(settings.getByRole('region', { name: 'AIs you linked' })).toContainText('Switched off');
+    await expect(ais.getByRole('region', { name: 'Can it answer now' })).toContainText('Switched off');
     await page.reload();
     await chooseMode(page, /^Ask Selected/);
     await done(page);
     await expect(chip(page, 'Study')).toBeVisible();
     await expect(chip(page, 'Garage')).toHaveCount(0);
-    await (await openSettings(page)).getByRole('switch', { name: /Garage/ }).click();
-    await expect(dialog(page).getByRole('switch', { name: /Garage/ })).toBeChecked();
+    // From the list, without going to its page first.
+    await openAis(page);
+    await ais.getByRole('button', { name: 'Switch on Garage' }).click();
+    await expect(ais.getByRole('button', { name: 'Switch on Garage' })).toHaveCount(0);
+    await openAi(page, 'Garage');
+    await expect(garage).toBeChecked();
   } finally {
     await mac.stop();
   }

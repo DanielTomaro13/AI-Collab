@@ -1,4 +1,5 @@
 import { linkedOnes } from '../shared/linked.js';
+import type { RunExtras } from '../shared/run-extras.js';
 import { readRunTeam } from '../shared/saved-teams.js';
 import {
   PROVIDER_IDS,
@@ -15,6 +16,7 @@ import {
   type WorkItemRecord,
 } from '../shared/types.js';
 import {
+  WORK_MESSAGE_KINDS,
   countWords,
   gotPlace,
   measureWork,
@@ -23,6 +25,7 @@ import {
   workStart,
   type ActiveRun,
   type ActiveStep,
+  type AgentJob,
   type AgentWork,
   type AskedOwner,
   type WorkKind,
@@ -239,6 +242,42 @@ export class WorkloadService {
     };
   }
 
+  /** What one AI did lately, newest first. The same steps count as in the overview. */
+  listJobs(agent: ProviderId, limit: number): AgentJob[] {
+    const now = this.now();
+    const asked = listAsked(this.repo);
+    type JobRow = AgentStep & { threadId: string; threadTitle: string; modelId: string | null; partJson: string | null };
+    return this.repo.db
+      .all<JobRow>(
+        `SELECT ${STEP_COLUMNS}, m.thread_id AS threadId, t.title AS threadTitle, m.model_id AS modelId,
+           json_extract(r.config_snapshot, '$.extras.partOf') AS partJson
+         FROM messages m JOIN threads t ON t.id = m.thread_id LEFT JOIN runs r ON r.id = m.run_id
+         WHERE m.role = 'assistant' AND m.agent_id = ? AND m.kind IN (SELECT value FROM json_each(?))
+           AND NOT (m.status = 'completed' AND m.latency_ms IS NULL) AND (m.queued_at IS NULL OR m.got_place_at IS NOT NULL)
+         ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`,
+        agent,
+        JSON.stringify(WORK_MESSAGE_KINDS),
+        limit,
+      )
+      .flatMap((row) => {
+        const step = measureStep({ ...row, runActive: Boolean(row.runActive) }, now, asked);
+        if (!step) return [];
+        const { threadId, threadTitle, modelId } = row;
+        return {
+          messageId: step.id,
+          threadId,
+          threadTitle,
+          kind: step.work,
+          // A restart left it open.
+          status: step.status === 'streaming' && !step.running ? 'interrupted' : step.status,
+          startedAt: step.start,
+          workingMs: step.end - step.start,
+          modelId,
+          byItself: titleOfWhatRanAlone(JSON.parse(row.partJson ?? 'null') as RunExtras['partOf'] | null),
+        };
+      });
+  }
+
   getShares(): AgentMap<WorkShare> {
     return Object.fromEntries(
       PROVIDER_IDS.map((id) => [id, this.repo.getWorkShare(id)]),
@@ -298,6 +337,10 @@ export class WorkloadService {
     return (step) => counted.get(step.id) ?? 0;
   }
 }
+
+/** Nobody was there for a scheduled task, nor for the parts of a workflow after the one that the owner started. */
+const titleOfWhatRanAlone = (part: RunExtras['partOf'] | null): string | null =>
+  part && (part.task || part.part > 1) ? part.title : null;
 
 /** An older app knows only the four, so it does not get what somebody else does. */
 function apartFromLinked(all: readonly ActiveStep[]): Pick<ActiveRun, 'steps' | 'linkedSteps'> {

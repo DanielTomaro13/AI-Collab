@@ -541,6 +541,8 @@ export interface MessageRecord {
   queuedAt: number | null;
   /** When that wait ended and the work began. Stays null when it was stopped before. */
   gotPlaceAt: number | null;
+  /** Of a question: the owner typed these words, and no button, shortcut, workflow or task sent them. */
+  typed?: true;
   createdAt: number;
   updatedAt: number;
 }
@@ -696,6 +698,8 @@ export interface ThreadSSEEvent {
     /** `{id, state}` and nothing: only a reason to load the conversation's workflows and task again. */
     | 'workflow.updated'
     | 'schedule.updated'
+    /** Nothing in it: a suggestion to remember something came or was answered. The page then loads what is remembered. */
+    | 'memory.updated'
     | 'sync_required';
   payload: Record<string, unknown>;
   createdAt: number;

@@ -1,13 +1,17 @@
 import { exportFileName } from '../../shared/file-name.js';
 import { api } from './api.js';
 
-/**
- * Saves a conversation as a text file. A phone offers where to put it, because a download from an
- * app on the Home Screen is hard to find again. True when it went to the downloads.
- */
+/** Saves a conversation as a text file. True when it went to the downloads. */
 export async function saveConversation(threadId: string, title: string): Promise<boolean> {
-  const text = await api.exportThreadMarkdown(threadId);
-  const file = new File([text], exportFileName(title), { type: 'text/markdown' });
+  return saveText(exportFileName(title), await api.exportThreadMarkdown(threadId));
+}
+
+/**
+ * Saves Markdown as a file. A phone offers where to put it, because a download from an app on the Home Screen is hard
+ * to find again. True when it went to the downloads.
+ */
+export async function saveText(name: string, text: string): Promise<boolean> {
+  const file = new File([text], name, { type: 'text/markdown' });
   if (window.matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });

@@ -314,6 +314,7 @@ export class WaitingMessages {
         noAutoApi: true,
         team: message.team ?? null,
         extras: { texts },
+        typed: true,
         ...(attachments.length > 0 ? { attachments, attachmentNotices: notices } : {}),
       });
       if (deduplicated) removeAttachmentFiles(files);

@@ -48,7 +48,7 @@ function allowChanges(repo: Repository, project: ProjectRecord, problem: string 
   repo.setProjectChanges(project.id, true);
   return (
     `Agents may now suggest changes in "${project.name}". They work on a copy. Nothing in the folder changes until you say yes.\n` +
-    'Now switch on "Suggest file changes" for an agent in the settings of the app, and in the conversation.\n'
+    'Now switch on "Suggest file changes" for an agent under Your AIs in the app, and in the conversation.\n'
   );
 }
 

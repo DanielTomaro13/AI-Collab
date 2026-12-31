@@ -748,7 +748,7 @@
   flex-basis: calc(100 * var(--px));
 }
 
-.work-run-steps .work-run-text + * {
+.work-run-steps .ai-door + * {
   margin-left: auto;
 }
 
@@ -961,12 +961,6 @@
 
 .work-share-list li:first-child {
   padding-top: 4px;
-}
-
-.work-share-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 @media (min-width: 900px) {

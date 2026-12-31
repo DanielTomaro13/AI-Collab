@@ -20,13 +20,14 @@ import { ChosenLine } from '../src/web/components/library/ChosenLine.js';
 import { ReadyCards } from '../src/web/components/library/ReadyCards.js';
 import { describeCast } from '../src/web/lib/library.js';
 import { CouncilTurnView } from '../src/web/components/CouncilTurnView.js';
-import { LinkedAis } from '../src/web/components/LinkedAis.js';
+import { AddAnAi } from '../src/web/components/ais/AddAnAi.js';
+import { LinkedSwitch } from '../src/web/components/LinkedAis.js';
 import { LinkedOfTurn, MessageCard, NotesOfAnswers } from '../src/web/components/MessageCard.js';
-import { UsageCard } from '../src/web/components/UsageCard.js';
 import { ParallelTurnView } from '../src/web/components/ParallelTurnView.js';
 import { ProviderReconnect } from '../src/web/components/ProviderReconnect.js';
 import { RoutingBadge } from '../src/web/components/RoutingBadge.js';
 import { NEW_CONVERSATION, describeAgentAccess } from '../src/web/lib/access.js';
+import { aiLine, listAis } from '../src/web/lib/ais.js';
 import {
   countTeam,
   describeFailure,
@@ -132,10 +133,10 @@ describe('without a linked AI', () => {
     expect(sayWhereTo('claude', THE_FOUR)).toBeNull();
   });
 
-  it('the settings have one quiet line with the command for the Mac', () => {
-    const html = renderToStaticMarkup(createElement(LinkedAis, { providers: THE_FOUR, onSwitch: async () => {} }));
+  it('the list of all AIs has one quiet line with the command for the Mac', () => {
+    const html = renderToStaticMarkup(createElement(AddAnAi, { providers: THE_FOUR, isFirst: false }));
     expect(html).toMatch(/^<details(?! open)/);
-    expect(html).toContain('Use another AI');
+    expect(html).toContain('Another AI');
     expect(html).toContain('npm run ais');
     expect(html).not.toContain('switch');
   });
@@ -649,7 +650,7 @@ describe('an answer', () => {
     expect(offline(alone('no_credit'))).toBe('No agent is ready. Cloud Example: top up your account there.Try again');
     expect(offline(alone('key'))).toBe('No agent is ready. Cloud Example: enter a new key with npm run ais on your Mac.Try again');
     // Whatever has no line of its own is said as before.
-    expect(offline(alone('off'))).toBe('No agent is ready. Switch on Cloud Example in Settings, then try again. ');
+    expect(offline(alone('off'))).toBe('No agent is ready. Switch on Cloud Example under Your AIs, then try again. ');
     const both = mac([...viewsWith(CLOUD, { state: 'no_credit' }), ...viewsWith(STUDY, { state: 'off' })], NOBODY);
     expect(sayNobodyReady(both)).toBe('No agent is ready.');
     expect(sayNobodyReady(NOBODY)).toBe(`No agent is ready. ${describeNoneReady(NOBODY)}`);
@@ -718,23 +719,26 @@ describe('money, files and tasks', () => {
 
   it('what it has cost stays there when it is switched off', () => {
     const used = (provider: ProviderId, messages: number) => ({ provider, windows: [], canRefresh: false, last7Days: { messages, inputTokens: 1, outputTokens: 1, costUsd: messages / 100 } });
-    const card = (usage: ReturnType<typeof used>[]): string =>
-      renderToStaticMarkup(createElement(UsageCard, { usage: { providers: usage } as UsageOverview, agents: ['claude'], providers: mac(viewsWith(CLOUD, { state: 'off', isOn: false })), onRefresh: async () => {} }));
-    expect(card([used('claude', 2), used(CLOUD_ID, 3)])).toContain('About 3 cents in 7 days');
-    expect(card([used('claude', 2), used(CLOUD_ID, 0)])).not.toContain('Cloud Example');
-    expect(card([used('claude', 2), used('grok', 3)])).not.toContain('Grok');
+    const off = mac(viewsWith(CLOUD, { state: 'off', isOn: false }), [healthOf('claude'), healthOf('grok', { ready: false, authStatus: 'missing' })]);
+    const cost = (...usage: ReturnType<typeof used>[]): Array<string | null> => {
+      const overview = { providers: usage } as UsageOverview;
+      return listAis(off, overview).map((id) => `${id} ${aiLine(id, off, overview)}`);
+    };
+    expect(cost(used('claude', 2), used(CLOUD_ID, 3))).toEqual(['claude No figures yet.', `${CLOUD_ID} Cloud Example, about 3 cents in 7 days`]);
+    // Its switch is on its page, so it stays in the list without a cost as well.
+    expect(cost(used('claude', 2), used(CLOUD_ID, 0))).toEqual(['claude No figures yet.', `${CLOUD_ID} Cloud Example, no costs in 7 days`]);
+    expect(cost(used('claude', 2), used('grok', 3)).join()).not.toContain('grok');
   });
 
-  it('the settings show place, state and price of each, and a switch that works only where it can help', () => {
-    const html = (ais: LinkedView[]) => renderToStaticMarkup(createElement(LinkedAis, { providers: mac(ais), onSwitch: async () => {} }));
+  it('its page shows place and price, and a switch that works only where it can help', () => {
+    const html = (ais: LinkedView[]) =>
+      ais.map((ai) => renderToStaticMarkup(createElement(LinkedSwitch, { ai, onSwitch: async () => {} }))).join('');
     const all = html(views([STUDY, GARAGE, CLOUD]));
     expect(all.match(/role="switch"/g)).toHaveLength(3);
     for (const words of ['On this Mac', 'On another computer of yours (mini.local)', 'Cloud Example (api.example.com)', 'Costs nothing', 'about 0.4 cents']) {
       expect(all).toContain(words);
     }
     expect(all).not.toContain('disabled');
-    expect(all).not.toContain('Use another AI');
-    expect(html(viewsWith(STUDY, { isTested: false, isOn: false, state: 'off' }))).toContain('Not tested yet. Test it on your Mac.');
     expect(html(viewsWith(STUDY, { isTested: false, isOn: false, state: 'off' }))).toContain('disabled');
     expect(html(viewsWith(STUDY, { state: 'not_here' }))).toContain('disabled');
   });
@@ -786,13 +790,13 @@ describe('money, files and tasks', () => {
         createElement(ScheduleForm, {
           entry: { item: { id: 'x', title: 'Hello', ask: 'What?', text: 'Say hello.', needs, prefer: [], card: 'Hello.' }, note: '' },
           entries: [], access, providers: health, services: null,
-          onOpenThread: () => {}, onOpenSettings: () => {}, onSaved: () => {}, onClose: () => {}, onTyped: () => {}, onSwitchedOn: () => {}, onToast: () => {},
+          onOpenThread: () => {}, onOpenAis: () => {}, onSaved: () => {}, onClose: () => {}, onTyped: () => {}, onSwitchedOn: () => {}, onToast: () => {},
         } as unknown as Parameters<typeof ScheduleForm>[0]),
       ).replace(/<[^>]+>/g, '|');
     const alone = sheet(mac(views([STUDY]), NOBODY));
     expect(alone).not.toContain('from your plans');
     expect(alone).toContain('Study cannot search the web.');
-    expect(alone).not.toContain('Allow it in Settings');
+    expect(alone).not.toContain('Allow it under Your AIs');
     const four = sheet(providers());
     expect(four).toContain('from your plans');
     expect(four).not.toContain('cannot search the web.|');

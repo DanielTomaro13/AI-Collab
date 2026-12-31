@@ -1,16 +1,21 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ProfileRecord } from '../../shared/types.js';
-import { api } from '../lib/api.js';
+import { ApiClientError, api } from '../lib/api.js';
 import { useSheet } from '../lib/hooks.js';
 import { SwitchRow } from './Choices.js';
+import { MAC_IS_AWAY } from './ais/AiPage.js';
 import { CloseIcon, TrashIcon } from './Icons.js';
 
 interface ProfileSheetProps {
   open: boolean;
-  profiles: ProfileRecord[];
+  /** Null until the Mac has said them. */
+  profiles: ProfileRecord[] | null;
+  online: boolean;
   activeThreadProfileId: string | null;
   activeThreadUseUserProfile: boolean;
   hasConversation: boolean;
+  /** "About you" or "Your projects" was tapped. The notes about the owner open right away, and new ones begin with it. */
+  startWith: ProfileRecord['kind'];
   onClose: () => void;
   onProfilesChanged: () => Promise<void>;
   onUpdateThreadProfile: (profileId: string | null, useUserProfile: boolean) => Promise<void>;
@@ -19,33 +24,61 @@ interface ProfileSheetProps {
 
 export function ProfileSheet({
   open,
-  profiles,
+  profiles: known,
+  online,
   activeThreadProfileId,
   activeThreadUseUserProfile,
   hasConversation,
+  startWith,
   onClose,
   onProfilesChanged,
   onUpdateThreadProfile,
   onToast,
 }: ProfileSheetProps) {
   const dialogRef = useSheet(open);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const isAboutYou = (one: ProfileRecord) => one.kind === 'user_default';
+  const profiles = known ? [...known.filter(isAboutYou), ...known.filter((one) => !isAboutYou(one))] : [];
+  const formRef = useRef<HTMLFormElement | null>(null);
+  /** The notes as they were when they were opened here. */
+  const [editing, setEditing] = useState<ProfileRecord | null>(null);
+  const editingId = editing?.id ?? null;
   const [name, setName] = useState('');
   const [kind, setKind] = useState<'user_default' | 'project'>('project');
   const [contentMd, setContentMd] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // Only when it opens, and what was typed before stays what it was.
+  useEffect(() => {
+    const isTyped = editing ? isChanged(editing) : name !== '' || contentMd !== '';
+    if (!open || !known || isTyped) return;
+    const aboutYou = known.find(isAboutYou);
+    resetForm();
+    if (startWith === 'user_default' && aboutYou) startEdit(aboutYou);
+    else setKind(aboutYou ? 'project' : startWith);
+  }, [open, known !== null]);
+
+  // Another device was faster, and nothing is typed here yet.
+  useEffect(() => {
+    const now = editing && known?.find((one) => one.id === editing.id);
+    if (now && now.updatedAt !== editing.updatedAt && !isChanged(editing)) startEdit(now);
+    // The form for the first notes about the owner stands open, and there are some by now.
+    const aboutYou = startWith === 'user_default' && kind === 'user_default' && known?.find(isAboutYou);
+    if (open && aboutYou && !editing && name === '' && contentMd === '') startEdit(aboutYou);
+  }, [known]);
+
   const maxChars = kind === 'user_default' ? 2000 : 4000;
 
+  const isChanged = (from: ProfileRecord) => name !== from.name || contentMd !== from.contentMd;
+
   const resetForm = () => {
-    setEditingId(null);
+    setEditing(null);
     setName('');
     setKind('project');
     setContentMd('');
   };
 
   const startEdit = (p: ProfileRecord) => {
-    setEditingId(p.id);
+    setEditing(p);
     setName(p.name);
     setKind(p.kind);
     setContentMd(p.contentMd);
@@ -56,10 +89,11 @@ export function ProfileSheet({
     if (!name.trim() || !contentMd.trim()) return;
     setSaving(true);
     try {
-      if (editingId) {
-        await api.updateProfile(editingId, {
+      if (editing) {
+        await api.updateProfile(editing.id, {
           name: name.trim(),
           contentMd: contentMd.slice(0, maxChars),
+          basedOn: editing.updatedAt,
         });
         onToast('Saved');
       } else {
@@ -74,6 +108,11 @@ export function ProfileSheet({
       await onProfilesChanged();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not save that. Try again.');
+      if (editing && err instanceof ApiClientError && err.status === 409) {
+        // The words stay as they were typed here, and the owner says which ones count.
+        const now = (await api.listProfiles().catch(() => [])).find(({ id }) => id === editing.id);
+        if (now) setEditing(now);
+      }
     } finally {
       setSaving(false);
     }
@@ -124,7 +163,8 @@ export function ProfileSheet({
           <div className="settings-card">
             <h3 className="card-heading">In this conversation</h3>
             <SwitchRow
-              title="Use the notes about me"
+              title="Use what is known about me"
+              hint="Off: the notes about you and everything that is remembered stay out of this conversation."
               checked={activeThreadUseUserProfile}
               onChange={(on) => void onUpdateThreadProfile(activeThreadProfileId, on)}
             />
@@ -146,6 +186,12 @@ export function ProfileSheet({
           </div>
         )}
 
+        {!known && (
+          <p className="notice-box" role="status">
+            {online ? 'Loading…' : MAC_IS_AWAY}
+          </p>
+        )}
+
         {/* Existing Profiles */}
         {profiles.length > 0 && (
           <div className="option-grid">
@@ -159,7 +205,16 @@ export function ProfileSheet({
                     </span>
                   </div>
                   <div className="top-bar-actions">
-                    <button type="button" className="pill-btn" onClick={() => startEdit(p)}>
+                    <button
+                      type="button"
+                      className="pill-btn"
+                      aria-label={`Edit ${p.name}`}
+                      onClick={() => {
+                        startEdit(p);
+                        // It stands below all of them, so it comes into view.
+                        formRef.current?.focus();
+                      }}
+                    >
                       Edit
                     </button>
                     <button
@@ -178,8 +233,15 @@ export function ProfileSheet({
         )}
 
         {/* Create / Edit Form */}
-        <form onSubmit={handleSave} className="settings-card">
-          <div className="option-card-title">
+        <form
+          ref={formRef}
+          onSubmit={handleSave}
+          className="settings-card"
+          aria-labelledby="profile-form-title"
+          tabIndex={-1}
+          hidden={!known}
+        >
+          <div id="profile-form-title" className="option-card-title">
             {editingId ? 'Edit notes' : 'New notes'}
           </div>
 
@@ -192,7 +254,7 @@ export function ProfileSheet({
               type="text"
               className="field-input"
               maxLength={80}
-              placeholder="For example: My online shop"
+              placeholder={kind === 'user_default' ? 'For example: About me' : 'For example: My online shop'}
               value={name}
               onChange={(e) => setName(e.target.value)}
               required

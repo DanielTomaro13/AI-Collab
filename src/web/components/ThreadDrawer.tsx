@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { SearchHit } from '../../shared/search.js';
 import type {
   ProfileRecord,
@@ -14,6 +14,8 @@ import {
   listAvailableAgents,
 } from '../lib/format.js';
 import { pickerWords } from '../lib/linked.js';
+import { MemoryHere } from '../lib/ais-context.js';
+import { WaitingCount } from './ais/WaitingCount.js';
 import { TabStrip } from './Choices.js';
 import { SearchField, SearchResults } from './ConversationSearch.js';
 import { useArchivedThreads } from '../lib/archived.js';
@@ -63,7 +65,7 @@ interface ThreadDrawerProps {
   onDeleteThread: (thread: ThreadSummary) => void;
   /** Opens what was found, at the message if there is one. */
   onOpenFound: (threadId: string, hit: SearchHit | null, terms: string[]) => void;
-  onOpenProfiles: () => void;
+  onOpenAis: () => void;
   /** Absent while there is nothing in the library. */
   onOpenLibrary?: () => void;
 }
@@ -84,9 +86,10 @@ export function ThreadDrawer({
   onArchiveThread,
   onDeleteThread,
   onOpenFound,
-  onOpenProfiles,
+  onOpenAis,
   onOpenLibrary,
 }: ThreadDrawerProps) {
+  const waiting = useContext(MemoryHere).view.waiting.length;
   const [filter, setFilter] = useState<'all' | 'active' | 'archived'>('all');
   const [query, setQuery] = useState('');
   const searching = online && query.trim() !== '';
@@ -314,10 +317,9 @@ export function ThreadDrawer({
               <div className="option-card-desc">
                 {filter === 'active'
                   ? 'Nothing is new, running or waiting for you.'
-                  : `Start one to ask ${joinNames(
-                      agents.map((id) => agentName(id)),
-                      'or'
-                    )}.`}
+                  : agents.length > 0
+                    ? `Start one to ask ${joinNames(agents.map(agentName), 'or')}.`
+                    : 'Set up an AI first. “Your AIs” below says how.'}
               </div>
               {threads.length === 0 && (
                 <div className="readiness-strip">
@@ -452,11 +454,12 @@ export function ThreadDrawer({
             type="button"
             className="btn-secondary"
             onClick={() => {
-              onOpenProfiles();
+              onOpenAis();
               onClose();
             }}
           >
-            About you and your projects
+            Your AIs
+            <WaitingCount count={waiting} />
           </button>
 
           {showA2hs && (

@@ -48,7 +48,8 @@ interface ScheduleFormProps extends EditedSchedule {
   providers: ProviderHealth[];
   services: ConnectionsState | null;
   onOpenThread: (threadId: string) => void;
-  onOpenSettings: () => void;
+  /** Opens the page of an AI, or the list of all of them. */
+  onOpenAis: (id?: ProviderId) => void;
   /** Something is stored now that was not before. */
   onSaved: () => void;
   onClose: () => void;
@@ -76,7 +77,7 @@ interface Asking {
 
 /** Everything the owner decides about a task, what follows from it, and what became of it so far. */
 export function ScheduleForm(props: ScheduleFormProps) {
-  const { entry, question, hasFiles, chosen = [], connections: wereOn = [], typed, entries, access, providers, services, onOpenThread, onOpenSettings, onSaved, onClose } = props;
+  const { entry, question, hasFiles, chosen = [], connections: wereOn = [], typed, entries, access, providers, services, onOpenThread, onOpenAis, onSaved, onClose } = props;
   const { onTyped, onSwitchedOn, onToast } = props;
   const fieldId = useId();
   const [saved, setSaved] = useState<ScheduleView | null>(props.task ?? null);
@@ -139,6 +140,8 @@ export function ScheduleForm(props: ScheduleFormProps) {
   const told = withLinkedDoers(draft, providers);
   const missing = missingNeed(told) ?? (isLoaded ? (inConnections?.problem ?? null) : 'Waiting for your Mac…');
   const nobodySearches = access !== null && !canAnyone('web', told, access, barred);
+  /** Whoever could do it as soon as the owner allows it. */
+  const couldSearch = access?.agents.find(({ provider, supported, limit }) => agents.includes(provider) && supported.web && !limit.web);
   const wrong = draftProblem(draft);
   const neverComes = whenProblem(draft.rule, draft.zone);
 
@@ -379,8 +382,8 @@ export function ScheduleForm(props: ScheduleFormProps) {
         {nobodySearches && !onlyLinked(told) && (
           <div className="schedule-hint">
             <span>No agent may search the web.</span>
-            <button type="button" className="btn-ghost" onClick={onOpenSettings}>
-              Allow it in Settings
+            <button type="button" className="btn-ghost" onClick={() => onOpenAis(couldSearch?.provider)}>
+              Allow it under Your AIs
             </button>
           </div>
         )}
@@ -499,7 +502,7 @@ function Folder({ id, task: { projectId, needs }, access, onChange }: FolderProp
       </select>
       <span className="option-card-desc">
         {isNeeded && projects.length === 0
-          ? 'No folders yet. They are added on your Mac, and Settings says how.'
+          ? 'No folders yet. They are added on your Mac, and “Your AIs” says how.'
           : 'It may read the files in it, and never change them.'}
       </span>
     </div>

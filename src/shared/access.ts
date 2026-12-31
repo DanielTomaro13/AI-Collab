@@ -5,7 +5,7 @@ import type { AgentMap, BuiltInId, ProviderId } from './types.js';
  * What an agent may use while it answers.
  *
  * Three things decide it, and all of them must say yes:
- * 1. the owner's limit for that agent (Settings, `provider_access`),
+ * 1. the owner's limit for that agent ("Your AIs", `provider_access`),
  * 2. what this conversation has switched on (`webAccess`, `workspaceId`),
  * 3. what the provider's transport can do (`ProviderCapabilities.access`).
  *

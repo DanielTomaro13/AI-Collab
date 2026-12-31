@@ -41,8 +41,8 @@ export function readLimits(db: DbClient): LimitsNow | null {
 export function keepLimitsLow(backup: DbClient, live: LimitsNow | null): string[] {
   const before = readLimits(backup);
   const now = before && live?.since !== before.since ? null : live;
-  if (!before) return now ? ['This backup is from before agents had limits. Look at what each of them may use, in Settings.\n'] : [];
-  if (!now) return isOpen(before) ? ['What your agents may use, and in which folders, is as it was when this backup was made. Look at it in Settings.\n'] : [];
+  if (!before) return now ? ['This backup is from before agents had limits. Look at what each of them may use, under Your AIs.\n'] : [];
+  if (!now) return isOpen(before) ? ['What your agents may use, and in which folders, is as it was when this backup was made. Look at it under Your AIs.\n'] : [];
   const lowered = [...lowerAgents(backup, before, now), ...lowerFolders(backup, before, now)];
   return lowered.length > 0 ? [`What you have forbidden since this backup was made stays forbidden: ${joinNames(lowered)}.\n`] : [];
 }

@@ -29,11 +29,12 @@ import type { AnswerResult, ConnectionCode, TaskYes } from '../../shared/connect
 import type { AccountProblem, ApiErrorEnvelope } from '../../shared/errors.js';
 import type { LibraryChoice } from '../../shared/library.js';
 import type { LibraryCode } from '../../shared/library-words.js';
+import type { MemoryLine } from '../../shared/memory.js';
 import type { SavedTeam, TeamSettings, ThreadTeam } from '../../shared/saved-teams.js';
 import type { SearchAnswer } from '../../shared/search.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import type { MessageForLater, QueueMessage, WaitingMessage } from '../../shared/waiting.js';
-import type { ActiveStep, AgentWork, TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
+import type { ActiveStep, AgentJob, AgentWork, TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
 import type { ConversationExtras } from './conversation-extras.js';
 import { readProviders } from './linked.js';
 
@@ -55,6 +56,8 @@ export class ApiClientError extends Error {
   readonly needsYes?: TaskYes;
   /** With the code `AI_ASK_FIRST`: whom Auto would ask now for money. */
   readonly companies?: LinkedId[];
+  /** The newest version of a remembered line that another device changed in the meantime. */
+  readonly line?: MemoryLine;
 
   constructor(opts: {
     code: string;
@@ -70,6 +73,7 @@ export class ApiClientError extends Error {
     result?: AnswerResult;
     needsYes?: TaskYes;
     companies?: LinkedId[];
+    line?: MemoryLine;
   }) {
     super(opts.message);
     this.name = 'ApiClientError';
@@ -85,6 +89,7 @@ export class ApiClientError extends Error {
     this.result = opts.result;
     this.needsYes = opts.needsYes;
     this.companies = opts.companies;
+    this.line = opts.line;
   }
 }
 
@@ -181,6 +186,7 @@ export async function apiFetch<T>(
       result: env?.result,
       needsYes: env?.needsYes,
       companies: errObj?.companies,
+      line: errObj?.line,
       activeRunId:
         env?.activeRunId ??
         (errObj && 'activeRunId' in errObj
@@ -399,6 +405,11 @@ export const api = {
     const query =
       'days' in scope ? `days=${scope.days}` : `threadId=${encodeURIComponent(scope.threadId)}`;
     return toWorkloadOverview(await apiFetch<WorkloadAnswer>(`/api/workload?${query}`));
+  },
+
+  /** What one AI did lately, newest first. */
+  async getAgentJobs(agent: ProviderId, limit: 5 | 20): Promise<AgentJob[]> {
+    return (await apiFetch<{ jobs: AgentJob[] }>(`/api/workload/jobs?${new URLSearchParams({ agent, limit: String(limit) })}`)).jobs;
   },
 
   async setWorkShare(provider: ProviderId, share: WorkShare): Promise<WorkloadOverview['shares']> {
@@ -790,7 +801,7 @@ export const api = {
 
   async updateProfile(
     profileId: string,
-    patch: { name?: string; contentMd?: string }
+    patch: { name?: string; contentMd?: string; basedOn?: number }
   ): Promise<ProfileRecord> {
     const res = await apiFetch<{ profile: ProfileRecord } | ProfileRecord>(
       `/api/profiles/${encodeURIComponent(profileId)}`,
@@ -1078,6 +1089,7 @@ export class ThreadEventStream {
       'tools.updated',
       'workflow.updated',
       'schedule.updated',
+      'memory.updated',
       'run.paused',
       'run.completed',
       'run.interrupted',

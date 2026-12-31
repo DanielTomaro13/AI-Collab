@@ -16,7 +16,8 @@ import {
   type TokenUsage,
 } from '../../shared/types.js';
 import type { UsageWindow } from '../../shared/usage.js';
-import { buildChangeBlocks, isSecondTry, planFiles, reviewFiles, withoutProjectText } from './mock-changes.js';
+import { REMEMBER_TAG } from '../memory/block.js';
+import { buildChangeBlocks, currentRequest, isSecondTry, planFiles, reviewFiles, withoutProjectText } from './mock-changes.js';
 import { useWishedTools } from './mock-tools.js';
 import { usageLabel } from './usage-readings.js';
 
@@ -771,6 +772,13 @@ function buildRelayResponse(provider: ProviderId, req: AdapterTurnRequest): stri
   ].join('\n');
 }
 
+/** "Please remember that I use euros." in a question is worth remembering, when the app asks for such sentences. */
+function pointAtSentence(req: AdapterTurnRequest): string {
+  if (!req.systemPrompt.includes(REMEMBER_TAG)) return '';
+  const words = /[^.!?\n]*\bremember\b[^.!?\n]*[.!?]?/i.exec(currentRequest(req.prompt))?.[0].trim();
+  return words ? `\`\`\`${REMEMBER_TAG}\n${JSON.stringify({ words })}\n\`\`\`` : '';
+}
+
 export class MockProviderAdapter implements ProviderAdapter {
   readonly id: ProviderId;
   readonly transport = 'mock' as const;
@@ -967,6 +975,7 @@ export class MockProviderAdapter implements ProviderAdapter {
     }
 
     let responseText: string;
+    let pointsAt = '';
     if (typeof this.faultOpts.customResponse === 'function') {
       responseText = this.faultOpts.customResponse(req);
     } else if (typeof this.faultOpts.customResponse === 'string') {
@@ -1000,10 +1009,11 @@ export class MockProviderAdapter implements ProviderAdapter {
         const blocks = buildChangeBlocks(this.id, req);
         if (blocks) responseText = isSecondTry(req) ? blocks : `${responseText}\n\n${blocks}`;
       }
+      pointsAt = pointAtSentence(req);
     }
 
     try {
-      responseText = [responseText, ...(await useWishedTools(req))].join('\n\n');
+      responseText = [responseText, ...(await useWishedTools(req)), ...(pointsAt ? [pointsAt] : [])].join('\n\n');
     } catch (error) {
       const isStopped = req.signal.aborted;
       yield {

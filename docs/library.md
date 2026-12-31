@@ -11,6 +11,8 @@ The library holds texts that tell an agent how to work, so that you do not have 
 
 None of them lets an agent use more than you have allowed.
 
+**A role, or something to remember?** One short sentence that should hold in every conversation, for all AIs or for one of them, belongs under **Your AIs**, in [Remembered](../README.md#what-they-remember). Longer instructions, and what only fits some conversations, are a role or a skill.
+
 **In the app:** open **Library** (beside **New conversation**), tap **Make your own**, and choose a kind. A name and two lines are enough. You can also open one that comes with the app and add two lines of your own, change every word, or make a copy.
 
 **As a file:** what comes with the app lies in [`library/`](../library). Add a file there when you want to change what everybody gets. `npm run build` copies the folder, and the app reads it when it starts. The rest of this page describes these files. A skill has the open `SKILL.md` form, so skills written for other programs look the same. To use one of those, [take it over from its link](#from-somebody-else).
