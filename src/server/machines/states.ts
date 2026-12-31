@@ -136,7 +136,8 @@ export class StateRows {
       return { state: now.undo, at: now.wentBackAt };
     }
     const answer = this.db.get<{ state: string | null; at: number }>(
-      `SELECT a.before_state AS state, (SELECT MIN(b.started_at) FROM machine_answers b WHERE b.run_id = a.run_id AND b.machine_id = a.machine_id) AS at
+      `SELECT a.before_state AS state, (SELECT MIN(b.started_at) FROM machine_answers b
+         WHERE b.run_id = a.run_id AND b.machine_id = a.machine_id AND b.taken_back_at IS NULL) AS at
        FROM machine_answers a WHERE a.message_id = ? AND a.machine_id = ? AND a.taken_back_at IS NULL`, to.to, machineId,
     );
     if (!answer?.state) throw notBack('gone');

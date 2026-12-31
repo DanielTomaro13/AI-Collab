@@ -5,6 +5,7 @@ import type { DbClient } from '../db/client.js';
 import type { Logger } from '../logger.js';
 import type { Place } from './places/types.js';
 import type { SetupRecord } from './setup.js';
+import { otherName } from './states.js';
 import type { MachineRecord, MachineStore } from './store.js';
 
 export interface KeeperDeps {
@@ -22,6 +23,14 @@ export interface KeeperDeps {
  */
 export async function tidyMachines({ place, store, setup, logger }: KeeperDeps): Promise<void> {
   const there = (await place.list()).filter(({ ref }) => ref.includes(setup.tag));
+  const refs = new Set(there.map(({ ref }) => ref));
+  // A backup may be older than the last going back, and that gave the workspace another name. It is still the one of its conversation.
+  for (const record of place.states ? store.list() : []) {
+    const other = otherName(record, [...refs]);
+    if (other === null) continue;
+    store.moved(record.id, other);
+    logger.info('workspace_found', { ref: other });
+  }
   const known = new Map(store.list().filter(({ ref }) => ref !== null).map((one) => [one.ref!, one]));
   for (const { ref, isOn } of there) {
     try {
@@ -43,7 +52,6 @@ export async function tidyMachines({ place, store, setup, logger }: KeeperDeps):
       logger.warn('workspace_not_tidy', { ref, error: String(error) });
     }
   }
-  const refs = new Set(there.map(({ ref }) => ref));
   for (const record of store.list()) {
     // Nothing of these is on the disk any more.
     if (record.threadId === null && (record.ref === null || !refs.has(record.ref))) store.forget(record.id);
