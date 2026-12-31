@@ -25,7 +25,8 @@ describe('a conversation with a project in its workspace, as a file', () => {
     await ask(run('echo before'));
     expect(await file()).not.toMatch(LINE);
 
-    await t.server.machines.project.choose(thread, { project: 'p1', media: false, suggests: false });
+    const { id: shop } = t.server.repo.createProject({ name: 'shop', path: t.projectDir });
+    await t.server.machines.project.choose(thread, { project: shop, media: false, suggests: false });
     const answers = [await ask(run('echo first')), await ask(run('echo second'))];
     expect((await file()).match(LINE)).toEqual(['Project in the workspace: a copy of shop, 1 file.']);
 

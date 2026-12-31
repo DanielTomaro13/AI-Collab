@@ -63,9 +63,11 @@ export function projectStandIn() {
         s.asked.push('choose');
         rows.set(threadId, { choice, state: 'wanted', madeAt: null });
       },
-      async change(threadId, { suggests }) {
+      async change(threadId, { suggests, putAgain }) {
         s.asked.push('change');
-        if (suggests !== undefined) rows.get(threadId)!.choice.suggests = suggests;
+        const row = rows.get(threadId)!;
+        if (suggests !== undefined) row.choice = { ...row.choice, suggests };
+        if (putAgain) row.state = 'wanted';
       },
       async takeOut(threadId) {
         s.asked.push('takeOut');

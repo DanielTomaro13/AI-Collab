@@ -18,9 +18,12 @@ async function boot(opts: Parameters<typeof bootMachines>[0] = {}) {
   const p = projectStandIn();
   const t = await bootMachines({ ...opts, machines: { ...opts.machines, project: p.project } });
   const { machines, repo } = t.server;
-  const choice = { project: 'p1', media: false, suggests: true };
+  const choice = { project: repo.createProject({ name: 'shop', path: t.projectDir }).id, media: false, suggests: true };
+  const otherDir = path.join(t.root, 'blog');
+  fs.mkdirSync(otherDir);
+  const other = { ...choice, project: repo.createProject({ name: 'blog', path: otherDir }).id };
   return {
-    ...t, p, machines, choice,
+    ...t, p, machines, choice, other,
     async withProject(): Promise<string> {
       const thread = await t.withMachine();
       await machines.project.choose(thread, choice);
@@ -204,10 +207,23 @@ describe('while an answer works in the project', () => {
 
     await t.machines.project.choose(thread, t.choice);
     const second = await t.open(thread);
-    await t.machines.project.choose(thread, { ...t.choice, project: 'p2' });
+    await t.machines.project.choose(thread, t.other);
     expect(second.turn.signal.reason).toMatchObject({ why: 'taken' });
     await second.over();
     expect(t.p.ended).toEqual([]);
+  });
+
+  it('it goes on when the owner decides something about the project, but not when that goes in anew', async () => {
+    const t = await boot();
+    const thread = await t.withProject();
+    // Also while it is still going in.
+    t.p.during = () => t.machines.project.change(thread, { suggests: false });
+    const { turn, over } = await t.open(thread);
+    await t.machines.project.change(thread, { suggests: true });
+    expect(turn.signal.aborted).toBe(false);
+    await t.machines.project.change(thread, { putAgain: true });
+    expect(turn.signal.reason).toMatchObject({ why: 'taken' });
+    expect(await over()).toBeNull();
   });
 
   it('others are left alone when a project is taken out', async () => {
@@ -221,7 +237,7 @@ describe('while an answer works in the project', () => {
     // One that was asked without the project does not work in it either.
     await t.machines.project.choose(thread, t.choice);
     const without = await t.open(thread, { withoutProject: true });
-    await t.machines.project.choose(thread, { ...t.choice, project: 'p2' });
+    await t.machines.project.choose(thread, t.other);
     expect(without.turn.signal.aborted).toBe(false);
     await without.over();
   });
@@ -334,6 +350,8 @@ describe('"Look for changes now"', () => {
     await expect(t.machines.project.lookNow(thread)).rejects.toThrow('You took “shop” out of the workspace.');
     expect(t.p.held).toEqual([]);
     t.p.looks = null;
+    await expect(t.machines.project.lookNow(thread)).rejects.toMatchObject({ status: 404, message: 'There is no project in the workspace.' });
+    expect(t.areOn()).toEqual([]);
     await t.machines.switchOff(thread);
     await expect(t.machines.project.lookNow(thread)).rejects.toThrow('Switch the workspace on first.');
     await expect(t.machines.project.choose(thread, t.choice)).rejects.toThrow('Switch the workspace on first.');

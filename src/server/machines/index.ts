@@ -384,8 +384,11 @@ export function createMachines(deps: MachinesDeps): Machines {
   /** "Look for changes now". The owner waits for it, so it does not stand in the row behind others. */
   async function lookNow(threadId: string): Promise<ProjectFound> {
     assertOnIn(threadId);
+    const here = project?.of(threadId);
+    // Before anything is switched on for it.
+    if (!project || !here || here.state === 'out') return NO_PROJECTS.lookNow(threadId);
     const record = store.ofThread(threadId);
-    if (!project || !record?.ref) throw gone();
+    if (!record?.ref) throw gone();
     const now = holder();
     const using = now.using();
     if (using?.threadId === threadId) throw refuse('The workspace is in use. Try again when it is done.', 'machine_in_use');
@@ -422,7 +425,12 @@ export function createMachines(deps: MachinesDeps): Machines {
       await project.choose(threadId, choice);
       if (before && project.of(threadId)?.state !== 'in') await endWorkIn(threadId, before.name);
     },
-    change: (threadId, o) => project.change(threadId, o),
+    async change(threadId, o) {
+      const before = project.of(threadId);
+      await project.change(threadId, o);
+      // It goes in again with the next question, and in the place of what is there now.
+      if (before?.state === 'in' && project.of(threadId)?.state !== 'in') await endWorkIn(threadId, before.name);
+    },
     async takeOut(threadId) {
       const before = project.of(threadId);
       await project.takeOut(threadId);
