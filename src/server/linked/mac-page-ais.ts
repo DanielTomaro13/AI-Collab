@@ -1,11 +1,10 @@
 import type { Context, Hono } from 'hono';
-import fs from 'node:fs';
 import net from 'node:net';
 import { LEAST_CONTEXT, MAX_LINKED, type LinkedSpeed } from '../../shared/linked.js';
 import { PROVIDER_IDS, type LinkedId, type QualityTier } from '../../shared/types.js';
 import { resolveBinaryOnPath } from '../adapters/process-runner.js';
 import type { AppConfig } from '../config.js';
-import { isRunning } from '../connections/mac-page-questions.js';
+import { appNow } from '../connections/mac-page-questions.js';
 import { orStopped, PageError, STOPPED, typedIn, wordsOf, type Desk } from '../connections/mac-page-desk.js';
 import type { Job, Outcome } from '../connections/mac-page-jobs.js';
 import { back, type Note, type Typed } from '../connections/mac-page-views.js';
@@ -96,9 +95,6 @@ const onlyAnAddress = (host: string): string => host.replace(/^\[|\]$/g, '');
 /** None of the four has its program on this Mac or a key for its paid API. */
 const nobodyElse = ({ providers }: AppConfig): boolean =>
   PROVIDER_IDS.every((id) => providers[id].transport !== 'api' && resolveBinaryOnPath(providers[id].bin) === null);
-
-/** What `npm start` starts. It is not there before AI-Collab was set up. */
-const isBuilt = (): boolean => fs.existsSync(new URL('../../../dist/src/server/index.js', import.meta.url));
 
 /** Everything on the page on the Mac that has to do with linked AIs. */
 class AiDesk {
@@ -676,7 +672,7 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
     const less = secondsFor(context) > PATIENCE_SECONDS ? (smaller.find((tokens) => secondsFor(tokens) <= PATIENCE_SECONDS) ?? smaller.at(-1)) : undefined;
     return desk.show(c, linkedSheet(base, {
       ...ais.shown(ai), appAt: config.publicUrl ?? `http://127.0.0.1:${config.port}`,
-      app: (await (o.isAppRunning ?? (() => isRunning(config)))()) ? 'runs' : (o.isBuilt ?? isBuilt)() ? 'stands_still' : 'not_set_up',
+      app: await appNow(config, o),
       minutes: Math.round(secondsFor(context) / 60) || null, less: less ? ais.room(less, ai.place) : null,
       another: known.isHome && !ais.isFull() && !permit.key ? { choice: known.key, name: known.name, address: permit.address } : null,
       isOnlyLinked: ais.isOnlyOne(ai.id),

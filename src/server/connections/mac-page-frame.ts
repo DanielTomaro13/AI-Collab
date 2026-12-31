@@ -99,6 +99,14 @@ a.row:hover, button.row:hover { background: var(--bg-surface-2); }
 .row:has(form) { flex-wrap: wrap; }
 .row:has(form) .text { flex-basis: 10rem; }
 
+.marks { list-style: none; display: flex; flex-direction: column; gap: 0.625rem; }
+.marks > li { display: flex; align-items: flex-start; gap: 0.625rem; }
+.marks .mark { flex: none; display: flex; align-items: center; justify-content: center; width: 1.25rem; height: 1.4rem; color: var(--text-muted); }
+.marks .good .mark { color: var(--success-ink); }
+.marks .bad .mark, .marks .bad strong { color: var(--danger-ink); }
+.marks .look .mark { color: var(--warning-ink); }
+.marks .next { color: var(--text-muted); }
+
 .state { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 0.8125rem; font-weight: 600; color: var(--text-secondary); }
 .state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
 .state.good { color: var(--success-ink); }
@@ -179,6 +187,7 @@ ins { background: var(--success-soft); color: var(--success-ink); }
 .agent.own-2 { background: var(--own2-soft); color: var(--own2-ink); }
 .agent.own-3 { background: var(--own3-soft); color: var(--own3-ink); }
 .turning { width: 28px; height: 28px; border: 3px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: turn 0.9s linear infinite; }
+.turning.little { width: 1.125rem; height: 1.125rem; border-width: 2px; }
 @keyframes turn { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .turning { animation-duration: 4s; } }
 
@@ -195,6 +204,16 @@ ins { background: var(--success-soft); color: var(--success-ink); }
 
 const line = (width: string, shape: string): Html =>
   html`<svg width="${width}" height="${width}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${raw(shape)}</svg>`;
+
+/** In front of a line in a list. `none`: nothing can be said about it. */
+export type Mark = 'good' | 'bad' | 'look' | 'none';
+const MARKS: Record<Mark, string> = {
+  good: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  bad: '<path d="M7 7l10 10M17 7L7 17"/>',
+  look: '<path d="M12 5v9M12 18.5v.01"/>',
+  none: '<path d="M7 12h10"/>',
+};
+export const markOf = (mark: Mark): Html => line('20', MARKS[mark]);
 
 export const chevron = (): Html => line('18', '<path d="M9 6l6 6-6 6"/>');
 

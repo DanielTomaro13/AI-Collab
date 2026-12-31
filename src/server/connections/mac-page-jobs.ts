@@ -19,18 +19,18 @@ const KEPT = 30;
 
 /** Work that takes a while, such as reaching a service. The page itself has no script, so it asks again and again. */
 export class Jobs {
-  private readonly jobs = new Map<string, { job: Job; ended: Promise<void> }>();
+  private readonly jobs = new Map<string, { job: Job; ended: Promise<void>; tidiesUp: boolean }>();
 
   constructor(private readonly onError: (error: unknown) => Outcome) {}
 
-  /** Resolves when the work is done, or after a short while. */
-  async start(title: string, hint: string, work: (signal: AbortSignal) => Promise<Outcome>): Promise<Job> {
+  /** Resolves when the work is done, or after a short while. `tidiesUp`: once it is stopped it still takes away what it has begun. */
+  async start(title: string, hint: string, work: (signal: AbortSignal) => Promise<Outcome>, { tidiesUp = false } = {}): Promise<Job> {
     const stopper = new AbortController();
     const job: Job = { id: randomUUID(), title, hint, outcome: null, stop: () => stopper.abort() };
     const ended = work(stopper.signal)
       .catch((error: unknown) => this.onError(error))
       .then((outcome) => void (job.outcome = outcome));
-    this.jobs.set(job.id, { job, ended });
+    this.jobs.set(job.id, { job, ended, tidiesUp });
     this.forgetOld();
     let late: NodeJS.Timeout | undefined;
     await Promise.race([ended, new Promise((resolve) => (late = setTimeout(resolve, SHORT_MS)))]);
@@ -44,6 +44,11 @@ export class Jobs {
 
   get isBusy(): boolean {
     return [...this.jobs.values()].some(({ job }) => job.outcome === null);
+  }
+
+  /** Something is under way that would leave things behind when nobody waits for its end. */
+  get hasToTidyUp(): boolean {
+    return [...this.jobs.values()].some(({ job, tidiesUp }) => tidiesUp && job.outcome === null);
   }
 
   async stopAll(): Promise<void> {
