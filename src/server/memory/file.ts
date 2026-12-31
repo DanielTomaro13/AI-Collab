@@ -1,8 +1,6 @@
-import { linesFor, type MemoryLine } from '../../shared/memory.js';
+import { MEMORY_FILE_NAME, linesFor, type MemoryLine } from '../../shared/memory.js';
 import type { ProviderId } from '../../shared/types.js';
 import { agentName } from '../../shared/wording.js';
-
-export const MEMORY_FILE_NAME = 'What your AIs remember.md';
 
 function dayWriter(timeZone: string | undefined): (at: number) => string {
   const options = { day: 'numeric', month: 'long', year: 'numeric' } as const;
@@ -26,5 +24,5 @@ export function formatMemory(lines: readonly MemoryLine[], timeZone?: string): s
     ...part('For all AIs', lines.filter(({ agent }) => agent === null)),
     ...agents.flatMap((agent) => part(`Only ${agentName(agent)}`, onlyFor(agent))),
   ];
-  return `${['# What your AIs remember', ...(parts.length > 0 ? parts : ['Nothing yet.'])].join('\n\n')}\n`;
+  return `${[`# ${MEMORY_FILE_NAME.replace(/\.md$/, '')}`, ...(parts.length > 0 ? parts : ['Nothing yet.'])].join('\n\n')}\n`;
 }

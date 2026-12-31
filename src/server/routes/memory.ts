@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import {
   AnswerSuggestionSchema,
+  MEMORY_FILE_NAME,
   MEMORY_LIMITS,
   MemoryIdSchema,
   SaveLineSchema,
@@ -13,7 +14,7 @@ import {
 import { ProviderIdSchema } from '../../shared/types.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { assertLinked } from '../linked/check.js';
-import { MEMORY_FILE_NAME, formatMemory } from '../memory/file.js';
+import { formatMemory } from '../memory/file.js';
 import type { AppEnv, PartDeps } from './parts.js';
 
 const GoesAlongQuerySchema = z.object({ agent: ProviderIdSchema, threadId: z.string().min(1).max(128).optional() });

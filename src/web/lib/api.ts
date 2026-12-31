@@ -34,7 +34,7 @@ import type { SavedTeam, TeamSettings, ThreadTeam } from '../../shared/saved-tea
 import type { SearchAnswer } from '../../shared/search.js';
 import type { UsageOverview } from '../../shared/usage.js';
 import type { MessageForLater, QueueMessage, WaitingMessage } from '../../shared/waiting.js';
-import type { ActiveStep, AgentWork, TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
+import type { ActiveStep, AgentJob, AgentWork, TeamQuestion, WorkShare, WorkloadDays, WorkloadOverview } from '../../shared/workload.js';
 import type { ConversationExtras } from './conversation-extras.js';
 import { readProviders } from './linked.js';
 
@@ -405,6 +405,11 @@ export const api = {
     const query =
       'days' in scope ? `days=${scope.days}` : `threadId=${encodeURIComponent(scope.threadId)}`;
     return toWorkloadOverview(await apiFetch<WorkloadAnswer>(`/api/workload?${query}`));
+  },
+
+  /** What one AI did lately, newest first. */
+  async getAgentJobs(agent: ProviderId, limit: 5 | 20): Promise<AgentJob[]> {
+    return (await apiFetch<{ jobs: AgentJob[] }>(`/api/workload/jobs?${new URLSearchParams({ agent, limit: String(limit) })}`)).jobs;
   },
 
   async setWorkShare(provider: ProviderId, share: WorkShare): Promise<WorkloadOverview['shares']> {

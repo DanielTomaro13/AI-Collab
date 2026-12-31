@@ -189,5 +189,7 @@ export function describeFull(agent: ProviderId | null, chars: number): string {
   return `${whose} is full (${n(chars)} of ${n(MEMORY_LIMITS.perAi)} characters). Delete something first.`;
 }
 
+export const MEMORY_FILE_NAME = 'What your AIs remember.md';
+
 export const TOO_LONG = `One line can have at most ${MEMORY_LIMITS.line} characters. Make it shorter.`;
 export const CHANGED_ELSEWHERE = 'This was changed on another device.';
