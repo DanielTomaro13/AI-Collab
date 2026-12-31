@@ -271,6 +271,9 @@ describe('stop', { timeout: 60_000 }, () => {
     await at.holder.end();
     expect([endOf(hold), await waits, await whyOf(at.take(at.thread('C')))]).toEqual(['app', 'app', 'app']);
     expect(await at.areOn()).toEqual([]);
+    // A look at the files that was asked for in the last moment.
+    expect(await whyOf(at.holder.wakeByOwner(hold.machineId))).toBe('app');
+    expect(await at.areOn()).toEqual([]);
     expect(at.clock.looksAgain).toBe(false);
   });
 });

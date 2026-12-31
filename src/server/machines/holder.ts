@@ -297,6 +297,8 @@ export class Holder {
   /** `check` throws when nobody wants it any more. It is asked again after everything that takes a while. */
   private async wake(id: string, check: () => void): Promise<Woken> {
     const { place, store, clock, logger, setup: readSetup } = this.deps;
+    // Nobody would be there to switch it off again.
+    if (this.isOver) throw new MachineEnded('app');
     check();
     const old = this.awake;
     if (old?.id === id && old.line && !old.line.ended && clock.now() - old.since < MACHINE_LIMITS.startAgainMs) {
