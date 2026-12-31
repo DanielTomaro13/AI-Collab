@@ -21,6 +21,7 @@ const GB = 1024 * MB;
 /** Everything was closed that has to be, the mail ports too. */
 export const WALL: WallCheck = {
   at: Date.now() - 2 * DAY,
+  checkedFor: 'home',
   lines: [
     { to: 'internet', found: 'open' }, { to: 'this_mac', found: 'closed' }, { to: 'home_network', found: 'closed' }, { to: 'tailnet', found: 'closed' },
     { to: 'own_address', found: 'closed' }, { to: 'metadata', found: 'closed' }, { to: 'ipv6', found: 'closed' }, { to: 'mail', found: 'closed' },

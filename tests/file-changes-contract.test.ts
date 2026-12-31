@@ -166,7 +166,7 @@ describe('who may suggest changes', () => {
     let repo: Repository;
     let shop = '';
     let supported: Partial<Record<ProviderId, ProviderCapabilities['access']>>;
-    const config = () => ({ dataDir: path.join(dir, 'data'), sandboxDir: path.join(dir, 'state/sandbox') });
+    const config = () => ({ dataDir: path.join(dir, 'data'), sandboxDir: path.join(dir, 'state/sandbox'), paths: { machinesDir: path.join(dir, 'vm') } });
     const adapters = {
       getCapabilities: (id: ProviderId) =>
         ({ supportsImages: false, supportsJsonSchema: false, access: supported[id], models: { fast: '', deep: '' } }),
@@ -246,6 +246,10 @@ describe('who may suggest changes', () => {
       fs.mkdirSync(path.join(copies, 'p/r'), { recursive: true });
       expect(projectPathProblem(path.join(copies, 'p/r'), config())).toMatch(/own data/);
       expect(projectPathProblem(copies, config())).toMatch(/own data/);
+      const machines = config().paths.machinesDir;
+      fs.mkdirSync(path.join(machines, 'm'), { recursive: true });
+      expect(projectPathProblem(machines, config())).toMatch(/own data/);
+      expect(projectPathProblem(path.join(machines, 'm'), config())).toMatch(/own data/);
     });
   });
 });

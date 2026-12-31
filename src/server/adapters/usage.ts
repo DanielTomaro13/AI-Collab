@@ -99,6 +99,7 @@ async function runCommand(deps: AskPlanDeps, opts: CommandOptions): Promise<Comm
     provider: opts.provider,
     sandboxDir,
     appDataDir: config.paths.dataDir,
+    machinesDir: config.paths.machinesDir,
     grokHomeDir: config.paths.grokHomeDir,
     codexHomeDir: config.paths.codexHomeDir,
     repoDir: process.cwd(),

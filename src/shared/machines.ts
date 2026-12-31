@@ -114,30 +114,88 @@ export type MachinePlace = (typeof MACHINE_PLACES)[number];
 /** The ways out of a machine. All but the first have to be closed. */
 export const WALL_WAYS = ['internet', 'this_mac', 'home_network', 'tailnet', 'own_address', 'metadata', 'ipv6', 'mail'] as const;
 
-/** One of them, tried from inside. */
+/** One of them, tried from inside. A VPN is looked at from the Mac, and it has a line only when one takes the whole traffic. */
 export interface WallLine {
-  to: (typeof WALL_WAYS)[number];
+  to: (typeof WALL_WAYS)[number] | 'vpn';
   /** `not_tried` never gets a tick. */
   found: 'open' | 'closed' | 'not_tried';
   /** The address that was tried. */
   tried?: string;
+  /** Why the internet is not there: `names`: no name server answers. `offline`: the Mac does not reach it either. */
+  why?: 'names' | 'offline';
+  /** Stands for this VPN or this router at home, so that one yes of the owner counts for it from then on. */
+  sign?: string;
 }
 
 export interface WallCheck {
   at: number;
   lines: WallLine[];
-  /** The owner chose to go on, although a VPN or the router at home was in the way. */
-  goOnAnyway?: true;
+  /** For which network, system, program and rules. When one of them has changed, this check says nothing any more. Empty: nothing could be tried. */
+  checkedFor: string;
+  /** The signs of the VPNs and routers for which the owner chose to go on. The next check takes them over. */
+  yesTo?: string[];
 }
 
+/** What the owner may pass over, because it is not a hole in the workspace: a VPN, and a router that answers under the home's own address. */
+export const needsYes = ({ lines, yesTo = [] }: WallCheck): WallLine[] =>
+  lines.filter(({ to, found, sign }) => (to === 'vpn' || to === 'own_address') && found === 'open' && !(sign && yesTo.includes(sign)));
+
 /**
- * Whether what the wall has to keep closed was closed when somebody last tried. What answers under the home's own address
- * may be passed over by the owner. Nothing else may, and a look that could try nothing says nothing.
+ * Whether what the wall has to keep closed was closed when somebody last tried. Without the internet nothing was proven,
+ * because something that reaches nothing at all looks closed off as well. The same goes for a Mac that could not be tried.
+ * Everything else that could not be tried only gets no tick.
  */
 export const isClosedOff = (wall: WallCheck | null): boolean =>
   wall !== null &&
-  wall.lines.some(({ to, found }) => to !== 'internet' && found === 'closed') &&
-  wall.lines.every(({ to, found }) => to === 'internet' || found !== 'open' || (to === 'own_address' && wall.goOnAnyway === true));
+  wall.lines.some(({ to, found }) => to === 'internet' && found === 'open') &&
+  wall.lines.some(({ to, found }) => to === 'this_mac' && found === 'closed') &&
+  wall.lines.every(({ to, found }) => found !== 'open' || to === 'internet' || to === 'vpn' || to === 'own_address') &&
+  needsYes(wall).length === 0;
+
+/** Only these get a tick. */
+export const isGood = ({ to, found }: WallLine): boolean => found === (to === 'internet' ? 'open' : 'closed');
+
+/** One line for the owner. */
+export function wallWords({ to, found, tried, why }: WallLine): string {
+  const at = tried ? ` (tried ${tried})` : '';
+  const names: Partial<Record<WallLine['to'], string>> = {
+    this_mac: 'this Mac', home_network: 'your home network', tailnet: 'your Tailscale devices',
+    metadata: 'the address where a rented computer keeps its keys', ipv6: 'other computers by their new addresses (IPv6)', mail: 'mail servers',
+  };
+  if (to === 'internet') {
+    if (found === 'open') return 'Reaches the internet';
+    if (found === 'not_tried' && !why) return 'Not tried.';
+    if (why === 'offline') return 'This Mac does not reach the internet directly, so nothing was proven.';
+    if (why === 'names') return 'It finds no name server, so it does not reach the internet. Networks of companies, schools and hotels sometimes close this.';
+    return 'It does not reach the internet.';
+  }
+  if (to === 'vpn') return found === 'open' ? 'A VPN is on. The workspace would be inside that network too.' : 'No VPN takes the traffic of this Mac';
+  if (to === 'own_address') {
+    if (found === 'open') return `Your router answers on your internet address${at}.`;
+    return found === 'closed' ? 'Your router does not answer on your internet address' : 'Not tried: the app does not know the internet address of your home.';
+  }
+  if (found === 'open') return `It can reach ${names[to]}${at}, so it stays closed.`;
+  if (found === 'closed') return `Cannot reach ${names[to]}${at}`;
+  const nobody: Partial<Record<WallLine['to'], string>> = {
+    this_mac: 'Not tried: this Mac is in no network.', home_network: 'Not tried: your router does not answer this Mac either.', tailnet: 'Not tried: Tailscale is off.',
+    metadata: 'Not tried: nobody has the address where a rented computer keeps its keys.', ipv6: 'Not tried: this Mac has no new address (IPv6).',
+    mail: 'Not tried: this Mac does not reach a mail server either.',
+  };
+  return nobody[to]!;
+}
+
+/** Why nothing may start, for whoever is not at the Mac. Null when it is closed off. */
+export function whyClosed(wall: WallCheck | null): string | null {
+  if (isClosedOff(wall)) return null;
+  const allow = 'Allow it on your Mac: `npm run workspaces`';
+  if (!wall?.checkedFor) return `Nobody has checked yet whether the workspace is closed off. ${allow}`;
+  const hole = wall.lines.find(({ to, found }) => found === 'open' && !['internet', 'vpn', 'own_address'].includes(to)) ?? wall.lines.find((line) => line.to === 'internet' && !isGood(line));
+  if (hole) return wallWords(hole);
+  const [asks] = needsYes(wall);
+  if (asks?.to === 'vpn') return `A VPN is on, so the workspace stays closed. ${allow}`;
+  if (asks) return `Your router answers on your internet address, so the workspace stays closed. ${allow}`;
+  return wallWords({ to: 'this_mac', found: 'not_tried' });
+}
 
 /** What was set up once on the Mac. Without it no conversation can have a machine. */
 export interface MachineSetup {

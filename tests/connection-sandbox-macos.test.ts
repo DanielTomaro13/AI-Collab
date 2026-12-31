@@ -58,23 +58,24 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 
 describe.runIf(onMac)('programs in their sandbox on a Mac', { timeout: 60_000 }, () => {
   let root = '';
-  let files: Record<'outside' | 'database' | 'keys' | 'otherProgram' | 'neighbour' | 'plan' | 'secret' | 'passwords' | 'own' | 'code', string>;
+  let files: Record<'outside' | 'database' | 'keys' | 'machine' | 'otherProgram' | 'neighbour' | 'plan' | 'secret' | 'passwords' | 'own' | 'code', string>;
   let config: ProgramDeps['config'];
   let db: DbClient;
   let deps: ProgramDeps;
   const never = new AbortController().signal;
   const at = (...parts: string[]): string => path.join(programsDirFor(config.sandboxDir), ...parts);
   const boxOf = (change: Partial<ProgramBox> = {}): ProgramBox => ({
-    codeDir: at('c1/code'), stateDir: at('c1/state'), folder: path.join(root, 'house'), internet: false, appDataDir: config.dataDir, ...change,
+    codeDir: at('c1/code'), stateDir: at('c1/state'), folder: path.join(root, 'house'), internet: false, appDataDir: config.dataDir, machinesDir: config.paths.machinesDir, ...change,
   });
 
   beforeAll(() => {
     root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-programs-mac-')));
-    config = { dataDir: path.join(root, 'data'), sandboxDir: path.join(root, 'work', 'sandbox') };
+    config = { dataDir: path.join(root, 'data'), sandboxDir: path.join(root, 'work', 'sandbox'), paths: { machinesDir: path.join(root, 'vm') } };
     files = {
       outside: path.join(root, 'letter.txt'),
       database: path.join(config.dataDir, 'copy.db'),
       keys: path.join(config.dataDir, 'connections', 'c1.json'),
+      machine: path.join(config.paths.machinesDir, 'm', 'sandboxes', 'w-1', 'logs', 'exec.log'),
       otherProgram: at('c2/state/notes.txt'),
       neighbour: path.join(root, 'household.txt'),
       plan: path.join(root, 'house', 'plan.txt'),
@@ -119,7 +120,7 @@ describe.runIf(onMac)('programs in their sandbox on a Mac', { timeout: 60_000 },
     const ownAddresses = Object.values(os.networkInterfaces()).flatMap((list) => (list ?? []).filter((a) => a.family === 'IPv4').map((a) => a.address));
     const job = {
       files: Object.values(files),
-      folders: [os.homedir(), root, config.dataDir, path.dirname(at('c1')), at('c1'), path.join(root, 'house'), at('c1/state')],
+      folders: [os.homedir(), root, config.dataDir, config.paths.machinesDir, path.dirname(at('c1')), at('c1'), path.join(root, 'house'), at('c1/state')],
       newFiles: [path.join(root, 'new.txt'), path.join(root, 'house/new.txt'), at('c1/code/new.js'), path.join(config.dataDir, 'new'), at('c1/state/new.txt')],
       places: [...ownAddresses, '0.0.0.0'].map((host) => [host, port]),
     };

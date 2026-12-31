@@ -80,7 +80,7 @@ export class RunningProgram {
     if (!entry) throw new ServiceError('away', `${connection.name} is not installed on this Mac any more.`);
     fs.mkdirSync(state, { recursive: true, mode: 0o700 });
     const child = await startInBox(
-      { codeDir: code, stateDir: state, internet: target.internet, appDataDir: deps.config.dataDir, ...(target.folder ? { folder: target.folder } : {}) },
+      { codeDir: code, stateDir: state, internet: target.internet, appDataDir: deps.config.dataDir, machinesDir: deps.config.paths.machinesDir, ...(target.folder ? { folder: target.folder } : {}) },
       [entry, ...target.args],
       variables,
     );

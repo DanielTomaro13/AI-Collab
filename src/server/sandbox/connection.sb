@@ -237,8 +237,11 @@
 (deny network-outbound
   (remote ip "localhost:*"))
 
-;; 7. AI-Collab's own data stays closed, whatever is open above.
+;; 7. AI-Collab's own data and the workspaces stay closed, whatever is open
+;;    above.
 (deny file-read* file-read-data file-read-metadata file-read-xattr file-test-existence file-map-executable
-  (subpath (param "APP_DATA_DIR")))
+  (subpath (param "APP_DATA_DIR"))
+  (subpath (param "MACHINES_DIR")))
 (deny file-write* file-write-create file-write-data file-write-unlink
-  (subpath (param "APP_DATA_DIR")))
+  (subpath (param "APP_DATA_DIR"))
+  (subpath (param "MACHINES_DIR")))

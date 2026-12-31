@@ -291,6 +291,7 @@ async function main(): Promise<void> {
     provider: internalProvider,
     sandboxDir,
     appDataDir: config.paths.dataDir,
+    machinesDir: config.paths.machinesDir,
     repoDir: process.cwd(),
     providerWriteDir: invocation.providerWriteDir,
     providerAuthDir: invocation.providerAuthDir,
