@@ -137,7 +137,7 @@ export class ScheduleStore {
   constructor(private readonly db: DbClient) {}
 
   tasks(): StoredTask[] {
-    return this.db.all<Row>('SELECT * FROM scheduled_tasks ORDER BY created_at, id').map(toTask);
+    return this.db.all<Row>('SELECT * FROM scheduled_tasks ORDER BY created_at, rowid').map(toTask);
   }
 
   task(id: string): StoredTask | undefined {

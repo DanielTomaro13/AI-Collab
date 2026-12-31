@@ -137,7 +137,7 @@ export class ConnectionStore {
   constructor(private readonly db: DbClient) {}
 
   list(): ConnectionRecord[] {
-    return this.db.all<ConnectionRow>('SELECT * FROM connections ORDER BY created_at, id').map(toConnection);
+    return this.db.all<ConnectionRow>('SELECT * FROM connections ORDER BY created_at, rowid').map(toConnection);
   }
 
   get(id: string): ConnectionRecord | undefined {
