@@ -15,6 +15,7 @@ import { machineDir } from '../src/server/machines/vm-folder.js';
 import { networkNow } from '../src/server/machines/wall-check.js';
 import { isClosedOff, whyClosed } from '../src/shared/machines.js';
 import { HIDING } from './machines-harness.js';
+import { shopGround, type Files, type ShopGround } from './project-ground.js';
 
 /**
  * The app's own code with the real program: a workspace is prepared, made, checked, used, put to sleep, woken and deleted.
@@ -257,6 +258,63 @@ describe.runIf(DIR)('a real workspace on this computer', { timeout: 10 * MINUTE 
     expect(await next.list()).toEqual([{ ref, isOn: true }]);
     await next.off(ref);
     expect(await place.list()).toEqual([{ ref, isOn: false }]);
+  });
+
+  /** A project, a conversation, and a workspace of its own for that. */
+  const shop = (files: Files): ShopGround => shopGround(files, { real: { place, size: SIZE, answerMs: MINUTE / 2 } });
+  /** What a command says that ends well. */
+  const said = async (t: ShopGround, command: string): Promise<string> => {
+    const { woken: { line: open } } = await t.machine();
+    const job = `do_${Date.now()}`;
+    let look = await open.run(job, `cd /work && ${command}`, { waitMs: 50_000 });
+    while (look.state === 'running') look = await open.look(job, { waitMs: 50_000 });
+    expect(look).toMatchObject({ state: 'ended', code: 0 });
+    return look.head;
+  };
+  /** Says how long it took. Much slower than it should be is wrong as well. */
+  const timed = async <T>(what: string, goalSeconds: number, work: () => Promise<T>): Promise<T> => {
+    const since = performance.now();
+    const result = await work();
+    const seconds = (performance.now() - since) / 1_000;
+    console.info(`${what}: ${seconds.toFixed(1)} s. The goal is ${goalSeconds} s.`);
+    expect(seconds).toBeLessThan(4 * goalSeconds * SLOWER);
+    return result;
+  };
+
+  it('the largest project goes in, what has changed comes back, and it is still there after a sleep', async () => {
+    const files = Object.fromEntries(Array.from({ length: 20_000 }, (_, i) => [`src/${i % 200}/${i}.txt`, `${i} ${'words '.repeat(1_667)}`.slice(0, 9_999)]));
+    const t = shop(files);
+    await t.machine();
+    const { answer, begun } = await timed('20,000 files with 200 MB go in', 30, () => t.begin());
+    expect(begun?.here).toMatchObject({ files: 20_000 });
+    expect(await said(t, 'cd shop && git status --short && git log --format=%s && find src -type f | wc -l && wc -c < src/7/7.txt')).toBe('As it was on your Mac\n20000\n9999\n');
+
+    await t.step(answer);
+    await said(t, 'cd shop && echo two > src/7/7.txt && echo new > src/new.txt && rm src/8/8.txt');
+    expect(await timed('They are looked at', 10, () => t.end(answer))).toMatchObject({ failed: [], problem: null });
+    expect(t.card()!.files.map(({ path: name, kind }) => [name, kind])).toEqual([['src/7/7.txt', 'changed'], ['src/8/8.txt', 'deleted'], ['src/new.txt', 'new']]);
+
+    await t.sleep();
+    await t.machine();
+    expect(await timed('They are looked at right after waking', 10, () => t.find())).toEqual({ isNew: false });
+    expect((await t.begin()).begun).toMatchObject({ here: { files: 20_000, notes: [] }, told: { waiting: { inBase: ['src/7/7.txt', 'src/8/8.txt'], others: 1 } } });
+
+    // Start fresh: it goes in anew, with what waits on the card.
+    await t.lose();
+    t.project.fresh(t.threadId);
+    expect((await t.begin()).begun?.here).toMatchObject({ files: 20_000 });
+    expect(await said(t, 'cd shop && cat src/7/7.txt src/new.txt && ls src/8 | grep -cx 8.txt || true')).toBe('two\nnew\n0\n');
+  });
+
+  it('a project stays out of a full workspace, and goes in when there is room again', async () => {
+    const t = shop(Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`${i}.txt`, `${i} ${'words '.repeat(16_000)}`])));
+    // Room for a tenth of it.
+    await said(t, '{ dd if=/dev/zero of=filler bs=1M 2>/dev/null; truncate -s -2M filler; sync; }');
+    await expect(t.begin()).rejects.toMatchObject({ why: 'project', message: 'The workspace is full, so “shop” did not go in. Nothing was asked.' });
+    expect(await said(t, 'ls -A')).toBe('filler\nfrom-you\nresults\n');
+    await said(t, 'rm filler');
+    expect((await t.begin()).begun?.here).toMatchObject({ files: 200 });
+    expect(await said(t, 'ls shop | wc -l')).toBe('200\n');
   });
 
   it('is deleted, and at the end nothing is left', async () => {
