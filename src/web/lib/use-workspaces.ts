@@ -1,10 +1,12 @@
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { GivenFile, MachineAnswer, MachineNews, MachinesOverview, MachineStep, ThreadMachine } from '../../shared/machines.js';
+import type { GivenFile, MachineAnswer, MachineNews, MachinesOverview, MachineStep, ProjectHere, ThreadMachine } from '../../shared/machines.js';
+import type { AccessOverview } from '../../shared/access.js';
 import type { ProviderHealth, ProviderId, ThreadRecord } from '../../shared/types.js';
 import type { FullscreenContent } from '../components/MarkdownView.js';
 import { ApiClientError } from './api.js';
 import { machinesApi } from './api-machines.js';
 import { withStep } from './machines.js';
+import type { ProjectState } from './use-project.js';
 
 /** How often to look again while workspaces are on screen. They have no event of their own. */
 const LOOK_AGAIN_MS = 4_000;
@@ -32,6 +34,8 @@ export interface WorkspacesState {
   /** The conversation was loaded, or another one is open now. */
   setHere: (threadId: string | null, here?: { machine?: MachineNews; givenFiles?: GivenFile[] }) => void;
   onNews: (threadId: string, news: MachineNews) => void;
+  /** After a tap that worked: how the project of a conversation stands now, until the Mac says it itself. */
+  onProject: (threadId: string, then: (now: ProjectHere | undefined) => ProjectHere | undefined) => void;
   onStep: (step: MachineStep) => void;
   onGiven: (threadId: string, files: readonly GivenFile[]) => void;
 }
@@ -137,6 +141,14 @@ export function useWorkspaces(opts: {
   const onNews = useCallback<WorkspacesState['onNews']>((threadId, news) => {
     setHereState((now) => ({ threadId, news, given: now.threadId === threadId ? now.given : NO_FILES }));
   }, []);
+  const onProject = useCallback<WorkspacesState['onProject']>((threadId, then) => {
+    setHereState((now) => {
+      if (now.threadId !== threadId) return now;
+      const { project: before, ...rest } = now.news ?? { machine: null, wait: null };
+      const project = then(before);
+      return { ...now, news: { ...rest, ...(project ? { project } : {}) } };
+    });
+  }, []);
   const onStep = useCallback((step: MachineStep) => {
     setAnswers((all) => {
       const known = all[step.messageId] ?? { steps: [], made: [], sentBytes: null };
@@ -155,8 +167,8 @@ export function useWorkspaces(opts: {
 
   const { news, given } = here;
   return useMemo(
-    () => ({ overview, refresh, act, news, given, answers, load, setHere, onNews, onStep, onGiven }),
-    [overview, refresh, act, news, given, answers, load, setHere, onNews, onStep, onGiven],
+    () => ({ overview, refresh, act, news, given, answers, load, setHere, onNews, onProject, onStep, onGiven }),
+    [overview, refresh, act, news, given, answers, load, setHere, onNews, onProject, onStep, onGiven],
   );
 }
 
@@ -175,6 +187,12 @@ export interface WorkspaceHereState extends Pick<WorkspacesState, 'overview' | '
   switched: ThreadMachine | null;
   /** The last answer, once nothing is written any more. Another AI could try what was made in it. */
   tryAfter: string | null;
+  /** The newest answer, when it is another try after one that was stopped. */
+  triesAgain: { messageId: string; stopped: string } | null;
+  /** What a tap does with the project in it. Null: without an app around it. */
+  project: ProjectState | null;
+  /** What each AI may do at most, and the folders. */
+  access: AccessOverview | null;
   providers: readonly ProviderHealth[];
   /** Who can answer now. */
   ready: readonly ProviderId[];
@@ -185,6 +203,10 @@ export interface WorkspaceHereState extends Pick<WorkspacesState, 'overview' | '
   /** Sends this as the next message, as somebody would who types it. */
   onSay: (text: string) => void;
   onGoOnWithout: (runId: string) => Promise<string | null>;
+  /** Asks the question of a run again that ended because of the project. Now without it. */
+  onAskWithoutProject: (runId: string) => Promise<void>;
+  /** Opens "Your AIs". */
+  onOpenAis: () => void;
   /** The workspace of a conversation was switched on or off. */
   onThread: (thread: ThreadRecord) => void;
   onToast: (message: string) => void;
@@ -192,8 +214,9 @@ export interface WorkspaceHereState extends Pick<WorkspacesState, 'overview' | '
 
 export const NO_WORKSPACE_HERE: WorkspaceHereState = {
   overview: null, news: null, answers: {}, load: async () => {}, act: async () => NEEDS_MAC,
-  online: false, switched: null, tryAfter: null, providers: [], ready: [],
-  onOpen: () => {}, onExpand: () => {}, onPutInBox: () => {}, onSay: () => {}, onGoOnWithout: async () => NEEDS_MAC, onThread: () => {}, onToast: () => {},
+  online: false, switched: null, tryAfter: null, triesAgain: null, project: null, access: null, providers: [], ready: [],
+  onOpen: () => {}, onExpand: () => {}, onPutInBox: () => {}, onSay: () => {}, onGoOnWithout: async () => NEEDS_MAC,
+  onAskWithoutProject: async () => {}, onOpenAis: () => {}, onThread: () => {}, onToast: () => {},
 };
 
 /** Without an app around it, and in a conversation that never had one, this says nothing. */

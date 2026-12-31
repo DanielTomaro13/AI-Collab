@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { MACHINES_COMMAND, type MachinesOverview } from '../../../shared/machines.js';
 import { whyStaysClosed } from '../../lib/machines.js';
+import type { ProjectState } from '../../lib/use-project.js';
 import { SwitchRow } from '../Choices.js';
 import { WorkspaceIcon } from '../Icons.js';
 import { WithCode } from '../WithCode.js';
@@ -23,6 +24,12 @@ export interface WorkspaceChoice {
   online: boolean;
   onSwitch: (isOn: boolean) => void;
   onLetIn: (knowsYou: boolean) => void;
+  /** The copy of a folder in it. */
+  project: ProjectState;
+  /** Something is being written here with the workspace. */
+  isAnswering: boolean;
+  /** To the place where this device is set up for a yes. */
+  onSetUpYes: () => void;
   /** Takes along what stands in the message box. */
   onNew: (withWorkspace: boolean) => Promise<void>;
 }
@@ -101,11 +108,15 @@ export function WorkspaceRow({ choice }: { choice: WorkspaceChoice }) {
   );
 }
 
-/** In the place of the folders and the connections, while the workspace is on or after it was used. */
+/**
+ * In the place of the connections, while the workspace is on or after it was used. Once it is off, a folder cannot be chosen
+ * there either.
+ */
 export function NotTogether({ choice, hasConnections }: { choice: WorkspaceChoice; hasConnections: boolean }) {
+  if (choice.isOn && !hasConnections) return null;
   return (
     <div className="machine-choice">
-      <span className="field-label">{hasConnections ? 'Project folder and connections' : 'Project folder'}</span>
+      <span className="field-label">{choice.isOn ? 'Connections' : hasConnections ? 'Project folder and connections' : 'Project folder'}</span>
       <span className="option-card-desc">
         Not together with the workspace.{!choice.wasUsed && ' Switch it off to choose something here.'}
       </span>

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { allowChangesCommand, type AccessOverview } from '../../shared/access.js';
 import type { ProviderHealth, ProviderId } from '../../shared/types.js';
 import { agentName, joinNames } from '../../shared/wording.js';
@@ -13,14 +13,16 @@ import { blockOf } from '../lib/connections.js';
 import { useSheet } from '../lib/hooks.js';
 import { sayFilesAsText } from '../lib/linked.js';
 import { workspaceBlock } from '../lib/machines.js';
+import { ADD_FOLDER_COMMAND, mayWorkThere } from '../lib/projects.js';
 import type { ConnectionsState } from '../lib/use-connections.js';
 import { AgentMark } from './AgentMark.js';
 import { AiDoor } from './ais/AiDoor.js';
 import { SwitchRow } from './Choices.js';
+import { ProjectChoice } from './machines/ProjectChoice.js';
 import { NotTogether, WorkspaceRow, type WorkspaceChoice } from './machines/WorkspaceRow.js';
 import { BlockedIcon, CheckIcon, CloseIcon, EditIcon, FolderIcon, GlobeIcon } from './Icons.js';
 
-export const ADD_FOLDER_COMMAND = 'npm run projects -- add <folder>';
+export { ADD_FOLDER_COMMAND };
 export const NEVER_COMMANDS =
   'Agents never run commands on your Mac. Only the app writes to your folder, and only after your yes.';
 
@@ -80,6 +82,17 @@ export function AccessSheet({
   const isInIt = workspace?.isOn === true;
   /** A workspace never goes together with what can be read of the owner. */
   const isApart = workspace !== undefined && (isInIt || workspace.wasUsed);
+  const projectInIt = isInIt ? workspace.project.here : null;
+  /** They may use the workspace, but not read files, so one with a project in it stays closed for them. */
+  const keptOut = (id: ProviderId): boolean =>
+    projectInIt !== null && workspaceBlock(id, workspace!.overview!, providers) === null && !mayWorkThere(id, projectInIt, overview);
+  /** What an AI in the workspace gets of the project in it. */
+  const inIt =
+    overview && workspace?.overview && projectInIt && projectInIt.state !== 'out'
+      ? describeAgentAccess(overview, agents.filter((id) => workspaceBlock(id, workspace.overview!, providers) === null), {
+          ...choices, workspaceId: projectInIt.project, changeFiles: projectInIt.suggests,
+        })
+      : [];
   const nothingOn = !choices.webAccess && !chosenProject && servicesOn.length === 0 && !isInIt;
   /** Everything that text could travel between. */
   const sources = [...(choices.webAccess ? ['web search'] : []), ...(chosenProject ? ['files'] : []), ...servicesOn.map(({ name }) => name)];
@@ -125,6 +138,16 @@ export function AccessSheet({
         />
 
         {workspace && <WorkspaceRow choice={workspace} />}
+        {isInIt && (
+          <ProjectChoice
+            project={workspace.project}
+            access={overview}
+            without={autoPicks || !workspace.isAsked || !workspace.overview ? [] : agents.filter(keptOut)}
+            isAnswering={workspace.isAnswering}
+            online={workspace.online}
+            onSetUpYes={workspace.onSetUpYes}
+          />
+        )}
         {isApart && <NotTogether choice={workspace} hasConnections={(services?.overview?.connections.length ?? 0) > 0} />}
 
         {!isApart && (
@@ -247,8 +270,17 @@ export function AccessSheet({
                         <AccessState key={one.id} label={one.name} block={blockOf(state.agentId, one, services.overview!)} />
                       ))}
                     {isInIt && workspace.overview && (
-                      <AccessState label="Workspace" block={workspaceBlock(state.agentId, workspace.overview, providers)} />
+                      <AccessState
+                        label="Workspace"
+                        block={keptOut(state.agentId) ? 'settings' : workspaceBlock(state.agentId, workspace.overview, providers)}
+                      />
                     )}
+                    {inIt.filter(({ agentId }) => agentId === state.agentId).map(({ files, changes }) => (
+                      <Fragment key="project">
+                        <AccessState label="Files" block={files} />
+                        {changes !== undefined && files === null && <AccessState label="Changes" block={changes} />}
+                      </Fragment>
+                    ))}
                   </span>
                 </li>
               ))}
