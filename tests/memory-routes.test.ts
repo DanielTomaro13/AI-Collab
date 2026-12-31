@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SavedTeamStore } from '../src/server/db/saved-teams.js';
 import { writeChosenTexts } from '../src/server/db/chosen-texts.js';
-import { createMemory } from '../src/server/memory/memory.js';
 import { MemoryStore } from '../src/server/memory/store.js';
 import { sha256Hex } from '../src/server/security/auth.js';
 import type { ApiErrorEnvelope } from '../src/shared/errors.js';
@@ -161,10 +160,9 @@ describe('what goes along with the next question', () => {
     const [remembered, ...others] = parts.map(({ text }) => text);
     await t.finish((await t.start(id, 'parallel', { selectedAgents: ['claude', 'grok'] })).id);
     const [call] = t.of('direct', 'claude');
-    for (const text of others) expect(`${call!.system}\n${call!.prompt}`).toContain(text);
-    // The very block that the engine asks for.
-    const thread = t.server.repo.getThread(id)!;
-    expect(remembered).toBe(createMemory(new MemoryStore(t.server.repo.db)).blockFor({ thread, agent: 'claude', kind: 'reply' }).text);
+    // What is remembered stands before everything else that the owner chose.
+    expect(call!.system).toContain(`${remembered}\n\n`);
+    for (const text of others) expect(`${call!.system}\n${call!.prompt}`.split(remembered!)[1]).toContain(text);
     expect(remembered).toContain('- Use euros.\n- For you alone: Keep it short.');
     // As the prompt sets them off from the question.
     expect(others[2]).toMatch(/^<user_profile[\s\S]*OWNER_WORDS[\s\S]*<\/user_profile>$/);
