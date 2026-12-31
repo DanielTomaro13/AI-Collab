@@ -309,6 +309,53 @@ describe('while it is used', { timeout: 120_000 }, () => {
   });
 });
 
+describe('a yes for what is there already', { timeout: 120_000 }, () => {
+  it('ends no answer, and what is only in the copy stays', async () => {
+    const app = await ShopApp.start(SHOP);
+    app.allow('grok', { changes: false });
+    const other = await new Phone(app.t, 'The other phone').setUp();
+    const route = `/api/threads/${app.threadId}/project`;
+    // It was asked before the first yes, and a little later once more.
+    const asked = async () => (await other.ask<{ challenges: { text: string; media: string } }>(`${route}/look?project=${app.projectId}`)).body.challenges;
+    const say = async (o: { media?: boolean; suggests?: boolean } = {}) => {
+      const challenges = await asked();
+      const proof = other.device.says(o.media ? challenges.media : challenges.text);
+      return (await other.ask(route, 'POST', { project: app.projectId, media: false, suggests: false, ...o, proof })).status;
+    };
+    await app.choose();
+    // Before it goes in, and while it does.
+    expect(await say()).toBe(200);
+    await app.ask(run('echo by grok > shop/only-there.js'), 'grok');
+    const before = app.told().project;
+    expect(before?.look?.held).toEqual([{ agent: 'grok', files: 1, why: 'agent' }]);
+
+    const id = await app.begin(run('echo here > shop/here.txt; sleep 2; ls shop'));
+    await app.t.waitFor(() => fs.existsSync(app.inside('here.txt')), 'the command');
+    expect(await say()).toBe(200);
+    // Pictures as well would be another copy, and for that this one has to be taken out first.
+    expect(await say({ media: true })).toBe(409);
+    expect(await app.answered(id)).toMatchObject({ status: 'completed', problem: null });
+    expect(app.here()).toMatchObject({ state: 'in', suggests: true, putIn: before!.putIn });
+    await app.ask(run('ls'));
+    expect(app.copy()).toMatchObject({ 'only-there.js': 'by grok\n', 'here.txt': 'here\n' });
+    expect(await app.waiting()).toEqual(['here.txt']);
+  });
+
+  it('comes while the copy goes in, and that goes on', async () => {
+    const app = await ShopApp.start(SHOP);
+    await app.choose();
+    const real = MachineLine.prototype.fill;
+    let again = 0;
+    vi.spyOn(MachineLine.prototype, 'fill').mockImplementation(async function (this: MachineLine, ...args) {
+      if (!again) again = await app.choose({ suggests: false });
+      return real.apply(this, args);
+    });
+    expect(await app.ask(run('ls shop'))).toMatchObject({ status: 'completed', problem: null });
+    expect(again).toBe(200);
+    expect(app.here()).toMatchObject({ state: 'in', suggests: true });
+  });
+});
+
 describe('one folder in two conversations', { timeout: 120_000 }, () => {
   it('has a copy, a yes and a card in each, and what is applied in one is news from the Mac in the other', async () => {
     const app = await ShopApp.start(SHOP);
@@ -399,6 +446,32 @@ describe('who works with it', { timeout: 120_000 }, () => {
     expect((await app.find()).body).toEqual({ isNew: true });
     expect(await app.waiting()).toEqual(['mine.js', 'src/price.js']);
     expect((await app.file('src/price.js'))?.by.map(({ agent }) => agent)).toEqual(['grok', 'claude']);
+  });
+
+  it.each<[string, 'relay' | 'parallel']>([
+    ['the next step of a Relay', 'relay'], ['the next question', 'parallel'],
+  ])('gets no name for what a program of another answer did, in %s', async (_which, mode) => {
+    const app = await ShopApp.start(SHOP);
+    app.allow('grok', { changes: false });
+    await app.choose();
+    // The command of the first one ends at once, and what it started would go on for a while.
+    const first = '(for i in $(seq 200); do echo x > shop/made$i.js; sleep 0.02; done) > /dev/null 2>&1 &';
+    const second = 'a=$(ls shop | wc -l); sleep 0.5; [ $a = $(ls shop | wc -l) ] && echo stands still';
+    let content = '';
+    if (mode === 'relay') {
+      const { id } = await app.t.start(app.threadId, 'relay', {
+        relayConfig: [{ agentId: 'grok', role: 'Writes' }, { agentId: 'claude', role: 'Checks' }], content: run(`if [ -e was-here ]; then ${second}; else touch was-here; ${first} sleep 0.2; fi`),
+      });
+      expect((await app.t.finish(id)).status).toBe('completed');
+      content = app.t.messages(id, 'relay_step').at(-1)!.content;
+    } else {
+      await app.ask(run(first), 'grok');
+      ({ content } = await app.ask(run(second)));
+    }
+    expect(content).toContain('stands still');
+    expect(await app.waiting()).toEqual([]);
+    const held = app.told().project?.look?.held;
+    expect(held?.map(({ agent }) => agent) ?? []).toEqual(held ? ['grok'] : []);
   });
 
   it('is asked without it when the folder is off the list on the Mac, and then the copy goes', async () => {
@@ -534,6 +607,61 @@ describe('the app ends in the middle', { timeout: 120_000 }, () => {
     expect(await app.waiting()).toEqual(['src/cart.js']);
     expect(app.told().project).not.toHaveProperty('wish');
     expect(app.told().project).not.toHaveProperty('onMac');
+  });
+
+  it.each<[string, string, string]>([
+    ['the owner writes on', 'dear\nand good\n', 'very dear\nand good\n'],
+    ['the owner takes it back', 'dear\n', SHOP['src/price.js']],
+    ['the owner writes it anew', 'dear\n', 'cheap\n'],
+  ])('of bringing in, and before the next question %s', async (_what, first, then) => {
+    const app = await ShopApp.start({ ...SHOP, 'old.js': 'old\n' });
+    await app.choose();
+    await app.ask(run('ls'));
+    write(app.mac(), { 'src/price.js': first, 'new.js': 'new\n' });
+    fs.rmSync(app.mac('old.js'));
+    await app.change({ bring: true });
+    endAt(app, line, 'fill', { isAfter: true });
+    await app.ask(run('ls'));
+    vi.restoreAllMocks();
+    await app.startFrozen();
+    expect(app.copy()['src/price.js']).toBe(first);
+    // What went in is there, and no AI has touched it.
+    write(app.mac(), { 'src/price.js': then, 'old.js': 'old\n' });
+    fs.rmSync(app.mac('new.js'));
+    const mine = app.onMac();
+    await app.change({ bring: false });
+    await app.ask(run('echo two > shop/src/cart.js'));
+    expect(await app.waiting()).toEqual(['src/cart.js']);
+    expect(app.onMac()).toEqual(mine);
+    // On the Mac it is another one now, and that can still be brought in.
+    await app.change({ bring: true });
+    await app.ask(run('ls'));
+    expect(app.copy()).toEqual({ ...mine, 'src/cart.js': 'two\n' });
+    expect(await app.waiting()).toEqual(['src/cart.js']);
+  });
+
+  it('of bringing in by a Stop', async () => {
+    const app = await ShopApp.start(SHOP);
+    await app.choose();
+    await app.ask(run('ls'));
+    write(app.mac(), { 'src/price.js': 'dear\n' });
+    await app.change({ bring: true });
+    const real = line.fill;
+    vi.spyOn(line, 'fill').mockImplementationOnce(async function (this: MachineLine, ...args) {
+      const result = await real.apply(this, args);
+      const active = app.t.server.repo.getActiveRun(app.threadId)!;
+      expect((await app.t.api(`/api/runs/${active.id}/stop`, 'POST', {})).status).toBe(200);
+      return result;
+    });
+    expect((await app.ask(run('ls'))).status).not.toBe('completed');
+    await app.t.server.machines.settled();
+    write(app.mac(), { 'src/price.js': SHOP['src/price.js'] });
+    await app.change({ bring: false });
+    // An AI goes on from the version that went in, so only what it did itself is its own.
+    await app.ask(run('echo more >> shop/src/price.js'));
+    const file = await app.file('src/price.js');
+    expect(file).toMatchObject({ added: 1, removed: 0, by: [{ agent: 'claude' }] });
+    expect(app.copy()['src/price.js']).toBe('dear\nmore\n');
   });
 
   it('of applying, and of undoing', async () => {

@@ -205,10 +205,15 @@ export const sayNotTaken = (count: number): string =>
 export const sayUnseen = (name: string): string => `What changed in “${name}” was not looked at yet.`;
 export const sayMostGone = (name: string): string => `Most of “${name}” is gone in the workspace, so nothing is suggested.`;
 
-export function sayTooMany(files: number): string {
+/** `waiting`: what was chosen has to fit beside so many files that wait on the card. */
+export function sayTooMany(files: number, waiting = 0): string {
+  if (waiting > 0) {
+    return `This does not fit beside the ${formatCount(waiting, 'file')} to look at above. Decide about ${one(waiting, 'it', 'them')} first, or choose a smaller part:`;
+  }
   if (files <= CHANGE_LIMITS.files) return `${formatCount(files, 'file')} changed. That is too much text for one look. Choose a part:`;
   return `${files.toLocaleString('en-US')} files changed. At most ${CHANGE_LIMITS.files} go into one look. Choose a part:`;
 }
+export const sayMoreFolders = (count: number): string => `${formatCount(count, 'more folder')} ${one(count, 'comes', 'come')} when you are through with these.`;
 /** One part that is too large by itself is split by the next look. Several have to fit together. */
 export const fitsOneLook = (parts: readonly { files: number }[]): boolean =>
   parts.length === 1 || (parts.length > 1 && parts.reduce((sum, { files }) => sum + files, 0) <= CHANGE_LIMITS.files);

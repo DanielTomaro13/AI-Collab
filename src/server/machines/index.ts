@@ -428,8 +428,8 @@ export function createMachines(deps: MachinesDeps): Machines {
     async choose(threadId, choice) {
       assertOnIn(threadId);
       const before = project.of(threadId);
-      await project.choose(threadId, choice);
-      if (before && project.of(threadId)?.state !== 'in') await endWorkIn(threadId, before.name);
+      const isNew = (await project.choose(threadId, choice)) !== false;
+      if (before && isNew && project.of(threadId)?.state !== 'in') await endWorkIn(threadId, before.name);
     },
     async change(threadId, o) {
       const before = project.of(threadId);

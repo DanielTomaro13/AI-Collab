@@ -3,6 +3,7 @@ import type { ProjectLook } from '../../../shared/machines.js';
 import { knownNames } from '../../changes/known-names.js';
 import { isToolFolder, sameName } from '../../changes/rules.js';
 import type { KnownNames } from '../../changes/types.js';
+import { pausing } from './inside.js';
 import { isBehind, isMediaName, isMostGone } from './look-at-mac.js';
 import type { BaseFile } from './rows.js';
 import type { WalkEntry } from './types.js';
@@ -52,18 +53,21 @@ export const namesOf = (base: ReadonlyMap<string, BaseFile>): KnownNames => know
  * `isAll` false: not everything was looked at, so nobody can say what is missing. `part`: nothing else was looked at.
  * Names are judged here, before anything is fetched, and the rest later by its content.
  */
-export function compare(
-  base: ReadonlyMap<string, BaseFile>, entries: ReadonlyMap<string, WalkEntry>, { isAll, part }: { isAll: boolean; part: readonly string[] | null },
-): Compared {
+export async function compare(
+  base: ReadonlyMap<string, BaseFile>, entries: ReadonlyMap<string, WalkEntry>,
+  { isAll, part, signal }: { isAll: boolean; part: readonly string[] | null; signal?: AbortSignal },
+): Promise<Compared> {
+  const pause = pausing(signal);
   const names = namesOf(base);
   /** A Mac takes two ways to write a name for one. When the one of the Mac is not there, the other one is that file. */
   const onMac = new Map([...base.values()].filter(({ why }) => why === null).map(({ path }) => [sameName(path), path]));
+  const seen = new Set<string>();
   const nameOnMac = (path: string): string => {
     if (base.has(path)) return path;
     const other = onMac.get(sameName(path));
-    return other !== undefined && !entries.has(other) ? other : path;
+    // Only the first one of several. The next ones are in its way.
+    return other !== undefined && !entries.has(other) && !seen.has(other) ? other : path;
   };
-  const seen = new Set<string>();
   const result: Compared = {
     found: [], stays: [], same: [], isMostGone: false,
     isNothing: (path) => isAll && (!part || isInPart(path, part)) && !seen.has(path) && base.get(path)?.why !== null,
@@ -71,11 +75,11 @@ export function compare(
   /** A link, or whatever else is no folder. What lies behind it is not missing, but out of reach. */
   const stops = new Set<string>();
   for (const [there, { kind, bytes, digest, changedAt }] of entries) {
+    await pause();
     if (kind === 'folder' && isToolFolder(there.slice(there.lastIndexOf('/') + 1))) continue;
     const path = nameOnMac(there);
     const before = base.get(path);
     const isNew = before?.why !== null;
-    if (seen.has(path)) continue;
     if (kind === 'folder' && isNew) continue;
     seen.add(path);
     const stay = (why: FileReason): void => void result.stays.push({ path, why, isNew, digest });
@@ -96,6 +100,7 @@ export function compare(
   if (!isAll) return result;
   let [gone, known] = [0, 0];
   for (const { path, why, at } of base.values()) {
+    await pause();
     if (why !== null || (part && !isInPart(path, part))) continue;
     known += 1;
     if (seen.has(path) || isBehind(path, stops)) continue;
@@ -121,17 +126,29 @@ export function asManyAsFit<T extends Pick<Found, 'path' | 'bytes'>>(files: read
 }
 export const byPath = (a: { path: string }, b: { path: string }): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 
+/** The first ones of a list. All of them together are never much text, however long a name out of a workspace is. */
+export function firstNames<T>(
+  list: readonly T[], nameOf: (one: T) => string, most: { count?: number; chars?: number } = {},
+): T[] {
+  const { count = CHANGE_LIMITS.notCopiedListed, chars: mostChars = 20_000 } = most;
+  let chars = 0;
+  const end = list.findIndex((one, i) => i === count || (chars += nameOf(one).length) > mostChars);
+  return end < 0 ? [...list] : list.slice(0, end);
+}
+
 type Some = readonly Pick<Found, 'path' | 'bytes'>[];
 
 /** The folder in which all of them lie, with `/` at the end. */
 function commonFolder(files: Some): string {
-  let common: string | null = null;
+  const [first] = files;
+  let common = first ? first.path.slice(0, first.path.lastIndexOf('/') + 1) : '';
   for (const { path } of files) {
-    let folder = path.slice(0, path.lastIndexOf('/') + 1);
-    while (common !== null && !common.startsWith(folder)) folder = folder.slice(0, folder.lastIndexOf('/', folder.length - 2) + 1);
-    common = folder;
+    if (path.startsWith(common)) continue;
+    let same = 0;
+    while (path[same] === common[same]) same += 1;
+    common = common.slice(0, common.slice(0, same).lastIndexOf('/') + 1);
   }
-  return common ?? '';
+  return common;
 }
 
 /** By the folder in `start` in which each of them lies. Those that lie right in there get its own name. */

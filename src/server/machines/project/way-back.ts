@@ -1,5 +1,5 @@
 import { CHANGE_LIMITS, type FileReason } from '../../../shared/changes.js';
-import { MACHINE_LIMITS } from '../../../shared/machines.js';
+import { MACHINE_LIMITS, type ProjectLook } from '../../../shared/machines.js';
 import type { ProviderId } from '../../../shared/types.js';
 import { inParallel } from '../../changes/parallel.js';
 import { textIn } from '../../changes/read.js';
@@ -7,8 +7,8 @@ import { TOOL_FOLDERS } from '../../changes/rules.js';
 import type { BroughtFile, ChangeResult } from '../../changes/types.js';
 import type { Repository } from '../../db/repo.js';
 import { Refused } from '../line.js';
-import { asManyAsFit, byPath, compare, groupsOf, isInPart, isTooMuch, type Compared, type Found } from './compare.js';
-import { quoted, shell, walkAll } from './inside.js';
+import { asManyAsFit, byPath, compare, firstNames, groupsOf, isInPart, isTooMuch, type Compared, type Found } from './compare.js';
+import { pausing, quoted, shell, walkAll } from './inside.js';
 import { readForCopy } from './look-at-mac.js';
 import { baseDirOf, digestOf, PackWriter, withPack } from './pack.js';
 import type { BaseFile, ProjectRow, Stays, StoredLook, Version } from './rows.js';
@@ -32,7 +32,7 @@ const TRIES = 3;
 const IGNORED_BYTES = 1024 * 1024;
 const GIT_MS = 30_000;
 /** What the Mac gives to a file that was not there. */
-const NEW_FILE_MODE = 0o644;
+export const NEW_FILE_MODE = 0o644;
 
 export const together = (...lists: readonly (readonly { agent: ProviderId; messageId: string }[] | undefined)[]): By => {
   const all: By = [];
@@ -104,22 +104,28 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
   const before = new Map(row.look?.stays.map((one) => [one.path, one]));
   const last = rows.lastAnswer(machineId);
   const fallback = together([last ?? row.put!]);
+  const knownOf = new Map<string, Version[]>();
+  for (const one of known) knownOf.set(one.path, [...(knownOf.get(one.path) ?? []), one]);
+  const versionOf = (path: string, digest: string): Version | undefined => knownOf.get(path)?.find((one) => one.digest === digest);
   const namesFor = (path: string, digest: string): By => {
     const there = now.get(path);
     if (there?.digest === digest) return there.by;
-    const by = together(known.find((one) => one.path === path && one.digest === digest)?.by, there?.by, before.get(path)?.by, answers);
+    const by = together(versionOf(path, digest)?.by, there?.by, before.get(path)?.by, answers);
     return by.length > 0 ? by : fallback;
   };
-  const fateOf = (path: string, digest: string) => known.find((one) => one.path === path && one.digest === digest)?.fate;
+  const fateOf = (path: string, digest: string) => versionOf(path, digest)?.fate;
 
   const card = changes.list(threadId).find(({ status }) => status === 'open');
   const waiting = new Set(card?.files.map(({ path }) => path));
+  const isOnCard = ({ path, digest }: Found): boolean => waiting.has(path) && fateOf(path, digest) === 'offered';
+  const pause = pausing(signal);
   const stays: Stays[] = compared.stays.map((one) => ({ ...one, by: namesFor(one.path, one.digest ?? '') }));
   const wanted: (Found & { by: By })[] = [];
   const held: typeof wanted = [];
   const notTaken: Found[] = [];
   const onCard: Found[] = [];
   for (const file of found) {
+    await pause();
     const { path, digest } = file;
     const same = before.get(path);
     if (same && digest !== '' && same.digest === digest && BY_CONTENT.has(same.why)) stays.push({ ...same, isNew: file.isNew });
@@ -127,16 +133,17 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
     else {
       const by = namesFor(path, digest);
       if (!whyHeld(repo, row, by)) wanted.push({ ...file, by });
-      else if (fateOf(path, digest) === 'offered' && waiting.has(path)) onCard.push(file);
+      else if (isOnCard(file)) onCard.push(file);
       else held.push({ ...file, by });
     }
   }
 
   // More than one look can hold
-  const isAllOfIt = !isCut && !isTooMuch(wanted);
+  const notOnCard = wanted.filter((file) => !isOnCard(file));
+  const isAllOfIt = !isCut && (notOnCard.length === 0 || !isTooMuch(wanted));
   const picked = isAllOfIt ? wanted : asManyAsFit(row.part ? wanted.filter(({ path }) => isInPart(path, row.part!)) : []);
-  const rest = isAllOfIt ? [] : wanted.filter((file) => !picked.includes(file));
-  const tooMany = isAllOfIt ? undefined : { files: wanted.length, groups: await foldersFor(there, folder, rest, isCut) };
+  const rest = isAllOfIt ? [] : notOnCard.filter((file) => !picked.includes(file));
+  const tooMany = isAllOfIt ? undefined : { files: wanted.length, ...(await foldersFor(there, folder, rest, isCut)) };
   const isFlood = held.length > CHANGE_LIMITS.files;
 
   const fetched = await fetchAll(deps, there, { row, folder, files: picked, base, known });
@@ -164,7 +171,7 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
       rows.onlyVersion(threadId, file.path, file.digest);
       rows.saveVersion(threadId, { path: file.path, digest: file.digest, by: file.by, fate, bytes: file.bytes, at, seenAt });
     };
-    if (!isFlood) for (const file of held) version(file, 'held', known.find((one) => one.path === file.path && one.digest === file.digest)?.at ?? null);
+    if (!isFlood) for (const file of held) version(file, 'held', versionOf(file.path, file.digest)?.at ?? null);
     for (const file of [...notTaken, ...onCard]) rows.sawVersion(threadId, file.path, file.digest, seenAt);
     const common = offered.filter(({ path }) => older.has(path));
     rows.moveBase(threadId, common.map(({ path, digest, bytes, at, text }) => (
@@ -198,6 +205,8 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
   });
 
   const why = result.problem;
+  // They have to fit onto the card beside what waits there.
+  const tooManyNow = why === 'too_many' ? { files: wanted.length, ...(await foldersFor(there, folder, notOnCard, isCut)), isBeside: true } : tooMany;
   rows.transaction(() => {
     if (!isAsBefore()) return;
     if (why) {
@@ -213,11 +222,11 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
       rows.dropVersion(threadId, path, file.insideDigest);
       stays.push({ path, why: reason, isNew: file.before === null, digest: file.insideDigest, by: file.by });
     }
-    const all = why === 'too_many' ? { files: files.length, groups: groupsOf(offered) } : tooMany;
     const isOver = why !== 'too_many' && why !== 'failed' && isAllOfIt && !isFlood && !fetched.isLater;
+    const kept = firstNames(stays, ({ path }) => path, KEPT);
     save({
-      stays: stays.slice(0, MOST_KEPT), moreStay: Math.max(0, stays.length - MOST_KEPT),
-      ignored: ignored.size, ...(all ? { tooMany: all } : {}),
+      stays: kept, moreStay: stays.length - kept.length,
+      ignored: ignored.size, ...(tooManyNow ? { tooMany: tooManyNow } : {}),
       more: isFlood ? { agent: whyHeld(repo, row, held[0]!.by)!.agent, files: held.length } : null,
       ...(why === 'failed' || fetched.isLater ? { saw: [] } : {}),
     }, isOver);
@@ -240,7 +249,7 @@ async function isOlder(
 }
 
 /** So many are kept by name, with whose work they are. */
-const MOST_KEPT = 1_000;
+const KEPT = { count: 1_000, chars: 200_000 };
 /** As long as the content is the same, so is this. */
 const BY_CONTENT: ReadonlySet<FileReason> = new Set(['not_text', 'secret_text', 'names_copy']);
 
@@ -252,7 +261,7 @@ async function whatIsThere(deps: LookDeps, there: There, row: ProjectRow, base: 
   try {
     const first = await walkAll(line, folder, o);
     let { isAll, behindMs } = first;
-    if (isAll || !row.part) return { compared: compare(base, first.entries, { isAll, part: null }), isCut: !isAll, behindMs };
+    if (isAll || !row.part) return { compared: await compare(base, first.entries, { isAll, part: null, signal }), isCut: !isAll, behindMs };
     // There are too many names to look at all of them, so it begins in the folders that the owner has chosen.
     const entries = new Map<string, WalkEntry>();
     isAll = true;
@@ -265,7 +274,7 @@ async function whatIsThere(deps: LookDeps, there: There, row: ProjectRow, base: 
       isAll &&= walked.isAll;
       ({ behindMs } = walked);
     }
-    return { compared: compare(base, entries, { isAll, part: row.part }), isCut: true, behindMs };
+    return { compared: await compare(base, entries, { isAll, part: row.part, signal }), isCut: true, behindMs };
   } catch (error) {
     if (error instanceof Refused && ['not_found', 'link', 'not_a_file'].includes(error.code)) return null;
     throw error;
@@ -284,13 +293,20 @@ async function foldersIn({ line, signal }: There, folder: string): Promise<strin
   return names;
 }
 
-/** Out of which the owner chooses. When not everything was seen, all folders at the top stand there, also those with nothing yet. */
-async function foldersFor(there: There, folder: string, files: readonly Found[], isCut: boolean): Promise<ReturnType<typeof groupsOf>> {
-  const groups = groupsOf(files);
-  if (!isCut) return groups;
-  const known = new Set(groups.map((group) => group.folder.split('/')[0]));
+/**
+ * Out of which the owner chooses, the largest first. The others have their turn when these are through. When not everything was seen,
+ * all folders at the top stand there, also those with nothing yet.
+ */
+async function foldersFor(
+  there: There, folder: string, files: readonly Found[], isCut: boolean,
+): Promise<Pick<NonNullable<ProjectLook['tooMany']>, 'groups' | 'moreGroups'>> {
+  const all = groupsOf(files);
+  const groups = firstNames(all, (group) => group.folder);
+  const more = all.length > groups.length ? { moreGroups: all.length - groups.length } : {};
+  if (!isCut) return { groups, ...more };
+  const known = new Set(all.map((group) => group.folder.split('/')[0]));
   const others = (await foldersIn(there, folder)).filter((name) => !known.has(name) && !TOOL_FOLDERS.has(name.toLowerCase()) && isPlainName(name));
-  return [...groups, ...others.slice(0, CHANGE_LIMITS.files).map((name) => ({ folder: name, files: 0 }))];
+  return { groups: [...groups, ...firstNames(others, (name) => name, { count: CHANGE_LIMITS.files }).map((name) => ({ folder: name, files: 0 }))], ...more };
 }
 const isPlainName = (name: string): boolean => /^[\p{L}\p{M}\p{N}_ ()+,@-][\p{L}\p{M}\p{N}_ ().+,@-]*$/u.test(name);
 
@@ -307,15 +323,27 @@ async function ignoredBy(there: There, folder: string, found: readonly Found[]):
     if (!(error instanceof Refused)) throw error;
   }
   const files = new Set(names);
-  const isIgnored = (path: string): boolean => {
-    if (files.has(path)) return true;
-    for (let cut = path.lastIndexOf('/'); cut > 0; cut = path.lastIndexOf('/', cut - 1)) if (files.has(path.slice(0, cut + 1))) return true;
-    return false;
+  /** Very many files can lie in one folder that is a long way down. */
+  const folders = new Map<string, boolean>();
+  const isIgnoredFolder = (name: string): boolean => {
+    let isIt = folders.get(name);
+    if (isIt === undefined) folders.set(name, (isIt = isIgnoredBelow(name) || files.has(`${name}/`)));
+    return isIt;
   };
-  return new Set(fresh.filter(({ there: name }) => isIgnored(name)).map(({ path }) => path));
+  const isIgnoredBelow = (path: string): boolean => {
+    const cut = path.lastIndexOf('/');
+    return cut > 0 && isIgnoredFolder(path.slice(0, cut));
+  };
+  const ignored = new Set<string>();
+  const pause = pausing(there.signal);
+  for (const { there: name, path } of files.size > 0 ? fresh : []) {
+    await pause();
+    if (files.has(name) || isIgnoredBelow(name)) ignored.add(path);
+  }
+  return ignored;
 }
 
-async function whole({ line, signal }: There, path: string, mostBytes: number): Promise<Buffer> {
+export async function whole({ line, signal }: There, path: string, mostBytes: number): Promise<Buffer> {
   const pieces: Buffer[] = [];
   for await (const piece of line.pieces(path, { mostBytes, signal })) pieces.push(piece);
   return Buffer.concat(pieces);

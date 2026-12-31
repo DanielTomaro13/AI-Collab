@@ -366,6 +366,53 @@ describe('more than one look can hold', () => {
     expect(t.file('src/f1.ts')!.by.map(({ agent }) => agent)).toEqual(['grok']);
   }, 60_000);
 
+  it('says when a part does not fit beside what waits on the card, and the others stay to choose from', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, { ...some(151, (i) => `a/f${i}.ts`), ...some(150, (i) => `b/f${i}.ts`), ...some(149, (i) => `c/f${i}.ts`) }));
+    await t.project.change(t.threadId, { part: ['a'] });
+    await t.find();
+    expect(t.names()).toHaveLength(151);
+    const groups = [{ folder: 'b', files: 150 }, { folder: 'c', files: 149 }];
+    expect(t.project.of(t.threadId)?.look?.tooMany).toEqual({ files: 450, groups });
+    await t.project.change(t.threadId, { part: ['b'] });
+    await t.find();
+    expect(t.names()).toHaveLength(151);
+    expect(t.project.of(t.threadId)?.look?.tooMany).toEqual({ files: 450, groups, waiting: 151 });
+
+    // The one that fits comes, and once the owner has decided the other does as well.
+    await t.project.change(t.threadId, { part: ['c'] });
+    await t.find();
+    expect(t.names()).toHaveLength(300);
+    expect(t.project.of(t.threadId)?.look?.tooMany).toEqual({ files: 450, groups: [groups[0]] });
+    await t.project.change(t.threadId, { part: ['b'] });
+    await t.find();
+    expect(t.project.of(t.threadId)?.look?.tooMany).toMatchObject({ waiting: 300 });
+    await t.apply();
+    expect(t.project.of(t.threadId)?.look?.tooMany).toEqual({ files: 450, groups: [groups[0]] });
+    await t.find();
+    expect(t.names()).toHaveLength(150);
+    expect(t.project.of(t.threadId)).not.toHaveProperty('look');
+  }, 120_000);
+
+  it('never tells more names than are read, however long they are', async () => {
+    const t = shopGround(SHOP);
+    const long = Array.from({ length: 12 }, (_, i) => `${'n'.repeat(200)}${i}`).join('/');
+    await t.answer((folder) => write(folder, {
+      ...some(150, (i) => `${long}/${i}.bin`), ...Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`${long}/${i}.bin`, Buffer.from([0, i])])),
+    }));
+    const { stays: listed, moreStay } = t.project.of(t.threadId)!.look!;
+    expect(listed.length).toBeGreaterThan(0);
+    expect(listed.length + moreStay).toBe(150);
+    expect(JSON.stringify(t.project.of(t.threadId)).length).toBeLessThan(40_000);
+
+    // Every folder is a part of its own.
+    await t.answer((folder) => write(folder, some(400, (i) => `${'p'.repeat(200)}${i}/a.ts`)));
+    const { groups, moreGroups } = t.project.of(t.threadId)!.look!.tooMany!;
+    expect(groups.length).toBeGreaterThan(0);
+    expect(groups.length + moreGroups!).toBe(400);
+    expect(JSON.stringify(t.project.of(t.threadId)).length).toBeLessThan(80_000);
+  }, 120_000);
+
   it('takes 300 at once', async () => {
     const t = shopGround(SHOP);
     await t.answer((folder) => write(folder, some(300, (i) => `src/f${i}.ts`)));

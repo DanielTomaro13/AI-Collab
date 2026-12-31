@@ -3,7 +3,7 @@ import type { MachineView, ProjectHere, ProjectLook } from '../../../shared/mach
 import { machinesApi } from '../../lib/api-machines.js';
 import { fileNameOf, plainLine } from '../../lib/machines.js';
 import {
-  fitsOneLook, sayHeld, sayIgnored, sayMostGone, sayNotTaken, sayPictures, sayTooMany, sayUnseen, sayWhere, sortStaying,
+  fitsOneLook, sayHeld, sayIgnored, sayMoreFolders, sayMostGone, sayNotTaken, sayPictures, sayTooMany, sayUnseen, sayWhere, sortStaying,
 } from '../../lib/projects.js';
 import { saveFromAddress } from '../../lib/save-file.js';
 import { WorkspaceHere } from '../../lib/use-workspaces.js';
@@ -182,12 +182,12 @@ function Stays({ here, look, machine, online }: { here: ProjectHere; look: Proje
   );
 }
 
-function TooMany({ files, groups, busy, off, onChoose }: NonNullable<ProjectLook['tooMany']> & { busy: boolean; off: boolean; onChoose: (part: string[]) => void }) {
+function TooMany({ files, groups, moreGroups, waiting, busy, off, onChoose }: NonNullable<ProjectLook['tooMany']> & { busy: boolean; off: boolean; onChoose: (part: string[]) => void }) {
   const [chosen, setChosen] = useState<readonly string[]>([]);
   const parts = groups.filter(({ folder }) => chosen.includes(folder));
   return (
     <fieldset className="choice-list">
-      <legend>{sayTooMany(files)}</legend>
+      <legend>{sayTooMany(files, waiting)}</legend>
       {groups.map(({ folder, files: count }) => (
         <label key={folder} className="choice-row">
           <input
@@ -209,6 +209,7 @@ function TooMany({ files, groups, busy, off, onChoose }: NonNullable<ProjectLook
           </span>
         </label>
       ))}
+      {moreGroups !== undefined && <p className="option-card-desc">{sayMoreFolders(moreGroups)}</p>}
       <div>
         <button type="button" className="btn-secondary" disabled={off || !fitsOneLook(parts)} onClick={() => onChoose(parts.map(({ folder }) => folder))}>
           {busy ? 'Looking for changes…' : 'Look at these'}

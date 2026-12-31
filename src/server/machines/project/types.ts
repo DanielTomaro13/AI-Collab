@@ -45,7 +45,9 @@ export interface ProjectDoors {
  * the owner decides on the card is written there by `changes/store.ts`, together with its own rows, and the first step of an
  * answer by `machines/store.ts`.
  */
-export interface Project extends Omit<ProjectDoors, 'lookNow' | 'tellIfNew'> {
+export interface Project extends Omit<ProjectDoors, 'choose' | 'lookNow' | 'tellIfNew'> {
+  /** False: exactly that was chosen already, and what is there stays as it is. */
+  choose(threadId: string, choice: ProjectChoice): Promise<boolean | void>;
   /**
    * Before an answer: looks at what earlier ones left, and puts in or brings in what the owner has tapped. Rejects with a
    * `MachineEnded('project')` when the project has to be there and is not, and with the reason of `signal`. Null: it is not in there.

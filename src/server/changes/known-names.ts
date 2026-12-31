@@ -2,32 +2,44 @@ import type { FileReason } from '../../shared/changes.js';
 import { ownProblem, samePart } from './rules.js';
 import type { KnowNames } from './types.js';
 
+/** One name in a folder, as it is written. */
+interface Part {
+  /** The place of the first name that goes through here. */
+  at: number;
+  /** The place of the name that ends here. */
+  whole?: number;
+  /** The place of the first name below it. */
+  above?: number;
+  below?: Folder;
+}
+/** By `samePart`, and then by how each of them is really written. */
+type Folder = Map<string, Map<string, Part>>;
+
 /** Names in the order in which they came: of several that are in the way, the first one says why. */
 class Names {
-  /** Each name with its place in the order. */
-  readonly whole = new Map<string, number>();
-  /** Each folder above them, with the place of the first name in it. */
-  private readonly folders = new Map<string, number>();
-  /** What lies in one folder, by its folder and `samePart`: how it is really written, with its first place. */
-  private readonly alike = new Map<string, Map<string, number>>();
+  private readonly names = new Set<string>();
+  private readonly top: Folder = new Map();
   private count = 0;
+
+  has = (name: string): boolean => this.names.has(name);
 
   add(name: string): void {
     const at = (this.count += 1);
-    if (!this.whole.has(name)) this.whole.set(name, at);
-    for (let path = name; ; ) {
-      const cut = path.lastIndexOf('/');
-      const folder = path.slice(0, Math.max(cut, 0));
-      const part = path.slice(cut + 1);
-      const key = `${folder}/${samePart(part)}`;
-      const written = this.alike.get(key) ?? new Map<string, number>();
-      this.alike.set(key, written);
-      if (!written.has(part)) written.set(part, at);
-      // Everything above a known folder is known as well.
-      if (cut < 0 || this.folders.has(folder)) return;
-      this.folders.set(folder, at);
-      path = folder;
-    }
+    this.names.add(name);
+    const parts = name.split('/');
+    let folder = this.top;
+    parts.forEach((written, i) => {
+      const same = samePart(written);
+      const alike = folder.get(same) ?? new Map<string, Part>();
+      folder.set(same, alike);
+      const part: Part = alike.get(written) ?? { at };
+      alike.set(written, part);
+      if (i === parts.length - 1) part.whole ??= at;
+      else {
+        part.above ??= at;
+        folder = part.below ??= new Map();
+      }
+    });
   }
 
   /** The first name that is in the way of `wanted`: as one of its folders or the same, below it, or written differently. */
@@ -36,14 +48,18 @@ class Names {
     const found = (at: number | undefined, how: 'inside' | 'above' | 'same_name', name: string): void => {
       if (at !== undefined && (first === null || at < first.at)) first = { at, how, name };
     };
-    found(this.folders.get(wanted), 'above', wanted);
-    let folder = '';
-    for (const part of wanted.split('/')) {
-      for (const [written, at] of this.alike.get(`${folder}/${samePart(part)}`) ?? []) {
-        if (written !== part) found(at, 'same_name', written);
-      }
-      folder = folder ? `${folder}/${part}` : part;
-      found(this.whole.get(folder), 'inside', folder);
+    const parts = wanted.split('/');
+    let folder = this.top;
+    // Only as far as there is something. Each folder is asked for one part of the name, so a long way down costs little.
+    for (const [i, wantedPart] of parts.entries()) {
+      const alike = folder.get(samePart(wantedPart));
+      if (!alike) break;
+      for (const [written, { at }] of alike) if (written !== wantedPart) found(at, 'same_name', written);
+      const part = alike.get(wantedPart);
+      if (part?.whole !== undefined) found(part.whole, 'inside', parts.slice(0, i + 1).join('/'));
+      if (i === parts.length - 1) found(part?.above, 'above', wanted);
+      if (!part?.below) break;
+      folder = part.below;
     }
     return first;
   }
@@ -60,7 +76,7 @@ export const knownNames: KnowNames = (copy) => {
   for (const path of copy.files.keys()) files.add(path);
   return {
     problemOf(path) {
-      const isThere = files.whole.has(path);
+      const isThere = files.has(path);
       const own = ownProblem(path, isThere);
       if (own || isThere) return own;
       const out = left.inTheWayOf(path);
@@ -69,7 +85,7 @@ export const knownNames: KnowNames = (copy) => {
       return other && (other.how === 'same_name' ? 'same_name' : 'not_a_file');
     },
     add: (path) => {
-      if (!files.whole.has(path)) files.add(path);
+      if (!files.has(path)) files.add(path);
     },
   };
 };
