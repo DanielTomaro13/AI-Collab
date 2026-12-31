@@ -1,6 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
@@ -46,6 +47,43 @@ const refusal = (work: Promise<unknown>): Promise<string> =>
 
 /** What one of the programs of this test does, whatever shell there is. */
 const node = (code: string): string => `'${process.execPath}' -e '${code}'`;
+
+describe('programs that have nothing to do with the helper', () => {
+  /** Runs it with these requests until it ends. It cannot end anybody here, and what it wanted to end is written down. */
+  async function endedBy(requests: object[]): Promise<{ said: unknown[]; ended: string[] }> {
+    const written = path.join(tempDir(), 'ended.txt');
+    fs.writeFileSync(written, '');
+    const only = `import fs from "node:fs"; process.kill = (pid, signal) => { if (signal !== 0) fs.appendFileSync(${JSON.stringify(written)}, pid + "\\n"); return true; };`;
+    const helper = spawn(process.execPath, ['--import', `data:text/javascript;base64,${Buffer.from(only).toString('base64')}`, ...helperArgs()], {
+      env: { ...process.env, AI_COLLAB_GROUPS: 'no' }, stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    const said: Buffer[] = [];
+    helper.stdout.on('data', (part: Buffer) => said.push(part));
+    helper.stdin.end(requests.map((request) => `${JSON.stringify(request)}\n`).join(''));
+    await once(helper, 'close');
+    const lines = (text: string): string[] => text.split('\n').filter(Boolean);
+    return { said: lines(Buffer.concat(said).toString()).map((line) => JSON.parse(line) as unknown), ended: lines(fs.readFileSync(written, 'utf8')) };
+  }
+  const hello = (folder: string) => ({ id: 1, do: 'hello', folder, outputs: path.join(tempDir(), 'outputs'), limits: { ...MACHINE_LIMITS, quietMs: 60_000 } });
+
+  it('go on when nobody has said hello', async () => {
+    expect(await endedBy([])).toEqual({ said: [], ended: [] });
+  });
+
+  it('go on when the folder for the work cannot be made', async () => {
+    const file = path.join(tempDir(), 'a-file');
+    fs.writeFileSync(file, '');
+    expect(await endedBy([hello(path.join(file, 'work'))])).toEqual({ said: [{ id: 1, no: 'not_found' }], ended: [] });
+  });
+
+  it('go on, because the folder for the work may be none in which others work too', async () => {
+    const home = fs.realpathSync(os.homedir());
+    for (const folder of ['/', home, path.dirname(home)]) {
+      expect(await endedBy([hello(folder)]), folder).toEqual({ said: [{ id: 1, no: 'not_allowed' }], ended: [] });
+    }
+    expect(await endedBy([hello(path.join(tempDir(), 'work'))])).toEqual({ said: [{ id: 1, ok: expect.objectContaining({ way: 'marks' }) }], ended: [] });
+  });
+});
 
 for (const way of ['groups', 'marks'] as const) {
   describe.runIf(way === 'marks' || canGroup)(way === 'groups' ? 'commands held together by control groups (Linux only)' : 'commands held together by marks', { timeout: 60_000 }, () => {

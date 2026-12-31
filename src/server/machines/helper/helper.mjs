@@ -200,6 +200,8 @@ const marks = {
 
   /** Of one job, or without one of all of them, also of those of an earlier helper. */
   members(job) {
+    // Nobody has said hello yet, so nothing here is ours.
+    if (!folder) return [];
     const all = marks.running();
     const parentOf = new Map(all.map(({ pid, parent }) => [pid, parent]));
     const own = new Set();
@@ -555,9 +557,12 @@ function onlyPlace(text, part) {
 
 const answers = {
   async hello(o) {
-    ({ folder, outputs, limits } = o);
-    fs.mkdirSync(folder, { recursive: true });
-    folder = fs.realpathSync(folder);
+    fs.mkdirSync(o.folder, { recursive: true });
+    const place = fs.realpathSync(o.folder);
+    // Whoever works in this folder is ended with the last job, so it may be none in which others work too.
+    if (place === '/' || `${os.homedir()}/`.startsWith(`${place}/`)) throw new No('not_allowed');
+    folder = place;
+    ({ outputs, limits } = o);
     // Somebody may have put something else in these places. Then only what needs them does not work.
     for (const dir of [path.join(folder, 'from-you'), path.join(folder, 'results'), outputs]) quietly(() => fs.mkdirSync(dir, { recursive: true }));
     quietly(tidyOutputs);
