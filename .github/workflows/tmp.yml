@@ -1,0 +1,32 @@
+name: Look
+on:
+  push:
+    branches: ["claude/**"]
+permissions:
+  contents: read
+jobs:
+  look:
+    name: Going back in Safari's engine
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.16.0"
+          cache: "npm"
+      - run: npm ci
+      - run: npx vitest run tests/machine-project-back.test.ts tests/machines-helper.test.ts tests/machine-moments-web.test.ts
+        if: ${{ !cancelled() }}
+      - run: npm run build
+        if: ${{ !cancelled() }}
+      - run: npx playwright install webkit
+        if: ${{ !cancelled() }}
+      - run: npx playwright test --project "iPhone 15 (WebKit)" --repeat-each 3 --retries 0 --trace off workspace-moments workspace-back
+        if: ${{ !cancelled() }}
+        env:
+          PLAYWRIGHT_WEBKIT: "1"
