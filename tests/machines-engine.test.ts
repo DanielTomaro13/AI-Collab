@@ -1,7 +1,10 @@
 import fs from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
+import type { HookRegistry, ObserverEmitResult } from '../src/server/hooks/registry.js';
+import { lowerSetup } from '../src/server/machines/setup.js';
 import { MACHINE_PROMPT_HASH } from '../src/server/machines/texts.js';
+import { MemoryStore } from '../src/server/memory/store.js';
 import type { ProviderId } from '../src/shared/types.js';
 import { closeAll, type Call } from './engine-harness.js';
 import { bootMachines, run, type MachineEngine } from './machines-engine.js';
@@ -69,8 +72,13 @@ describe('one AI with a workspace', () => {
     const t = await bootMachines();
     const { repo } = t.server;
     repo.createProfile({ name: 'About you', kind: 'user_default', contentMd: 'I live in Lisbon.' });
+    new MemoryStore(repo.db).setSuggests(true);
     const thread = await t.withMachine('Trip', { useUserProfile: true });
-    const typed = { typed: true, selectedAgents: ['claude' as const] };
+    const typed = { typed: true, selectedAgents: ['claude' as const], content: 'From now on always use euros in every price.' };
+    const usual = await t.start(t.thread({ title: 'Trip', useUserProfile: true }).id, 'parallel', typed);
+    await t.finish(usual.id);
+    expect(repo.getRun(usual.id)!.configSnapshot.remember).toBeDefined();
+    t.calls.length = 0;
     await t.finish((await t.start(thread, 'parallel', typed)).id);
     expect((await t.api(`/api/threads/${thread}/machine`, 'PUT', { knowsYou: true })).status).toBe(200);
     const second = await t.start(thread, 'parallel', typed);
@@ -220,6 +228,40 @@ describe('a Relay', () => {
     expect(t.areOn()).toEqual([t.refOf(other)]);
   });
 
+  it('begins each step with nothing running from the one before', async () => {
+    const t = await bootMachines();
+    const thread = await t.withMachine();
+    const look = 'a=$(cat tick); sleep 0.3; [ "$a" = "$(cat tick)" ] && echo stands still || echo goes on';
+    const relay = await t.start(thread, 'relay', { relayConfig, content: run(`if [ -e tick ]; then ${look}; else while true; do date +%s%N > tick; sleep 0.05; done; fi`, 'Counting', 2) });
+    await t.finish(relay.id);
+    expect(t.steps(thread)).toMatchObject([{ state: 'stopped' }, { state: 'done', tail: 'stands still\n' }]);
+  });
+
+  it.each([
+    ['is gone on with', 'paused_on_error', 'relay' as const],
+    ['has an answer that is asked again', 'completed', 'parallel' as const],
+  ])('keeps it when the run %s while devices are still being told', async (_what, state, mode) => {
+    const t = await bootMachines();
+    const thread = await t.withMachine();
+    let tell: (what: ObserverEmitResult) => void = () => {};
+    const { hooks } = t.server.engine as unknown as { hooks: HookRegistry };
+    const told = vi.spyOn(hooks, 'emitOnRunComplete').mockImplementationOnce(() => new Promise((resolve) => (tell = resolve)));
+    let fails = mode === 'relay';
+    t.h.fail = ({ phase, agent }) => fails && phase === 'relay' && agent === 'grok';
+    const content = run('test -e again && sleep 1; touch again; echo through');
+    const { id } = await t.start(thread, mode, mode === 'relay' ? { relayConfig, content } : { selectedAgents: ['claude'], content });
+    await t.waitFor(() => told.mock.calls.length === 1 && t.server.repo.getRun(id)?.status === state, state);
+    fails = false;
+    const before = t.steps(thread).length;
+    const again = mode === 'relay' ? t.api(`/api/runs/${id}/relay-resume`, 'POST', { action: 'retry' }) : t.retry(t.messages(id, 'reply')[0]!.id);
+    await t.waitFor(() => t.steps(thread).length > before, 'the next step');
+    tell({ executions: [], failedCount: 0 });
+    await again;
+    await t.waitFor(() => t.steps(thread).at(-1)!.state !== 'running', 'its end');
+    expect(t.steps(thread).at(-1)).toMatchObject({ state: 'done', tail: 'through\n' });
+    await t.finish(id);
+  });
+
   it('gives it back while it waits for the owner after a step that failed', async () => {
     const t = await bootMachines();
     const [thread, other] = [await t.withMachine(), await t.withMachine('Another one')];
@@ -280,6 +322,16 @@ describe('a second question', () => {
     await t.finish(first.id);
   });
 
+  it('ends when the owner takes it from the AI that waits', async () => {
+    const t = await bootMachines();
+    const { first, second, goOn } = await busy(t);
+    await t.lower({ withoutAgents: ['grok'] });
+    expect(await t.finish(second.id)).toMatchObject({ status: 'failed', errorCode: 'MACHINE_ENDED' });
+    expect(t.of('direct', 'grok')).toEqual([]);
+    goOn();
+    expect(await t.finish(first.id)).toMatchObject({ status: 'completed' });
+  });
+
   it('can be stopped while it waits, and the first one goes on', async () => {
     const t = await bootMachines();
     const { first, second, goOn } = await busy(t);
@@ -334,6 +386,35 @@ describe('the end of a workspace in the middle of an answer', () => {
     expect(t.areOn()).toEqual([]);
   }, 20_000);
 
+  it('comes when somebody at the Mac takes it away, past the app', async () => {
+    const t = await bootMachines();
+    const { asked } = await working(t);
+    lowerSetup(t.server.repo.db, { withoutAgents: ['claude'] });
+    expect(await t.finish(asked.id)).toMatchObject({ status: 'failed', errorCode: 'MACHINE_ENDED' });
+    expect(t.areOn()).toEqual([]);
+  });
+
+  it('does not wait for a program that goes on after a stop', async () => {
+    const t = await bootMachines();
+    const adapter = t.server.adapters.getAdapter('claude') as MockProviderAdapter;
+    const answer = adapter.streamTurn.bind(adapter);
+    let isThrough = false;
+    // Whatever it is told, it needs two more seconds.
+    adapter.streamTurn = async function* (req) {
+      try {
+        yield* answer(req);
+      } finally {
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        isThrough = true;
+      }
+    };
+    const { asked } = await working(t);
+    void t.api(`/api/runs/${asked.id}/stop`, 'POST', {});
+    await t.waitFor(() => t.areOn().length === 0, 'the end of the workspace');
+    expect(isThrough).toBe(false);
+    await t.finish(asked.id);
+  });
+
   it('comes after an hour of work', async () => {
     const t = await bootMachines({ machines: { answerMs: 700 } });
     const { asked } = await working(t);
@@ -359,5 +440,14 @@ describe('the end of a workspace in the middle of an answer', () => {
     await t.close();
     expect(t.areOn()).toEqual([]);
     expect(t.areThere()).toEqual([ref]);
+  });
+
+  it('comes with the end of the app, also when nobody was at work', async () => {
+    const t = await bootMachines();
+    const thread = await t.withMachine();
+    await t.finish((await ask(t, thread, 'claude', run('echo one'))).id);
+    expect(t.areOn()).toEqual([t.refOf(thread)]);
+    await t.close();
+    expect(t.areOn()).toEqual([]);
   });
 });

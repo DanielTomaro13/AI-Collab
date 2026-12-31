@@ -2903,7 +2903,7 @@ export class OrchestrationEngine {
       await this.failRun(handle, err);
     } finally {
       if (handle.copy.isOpen) await handle.copy.end();
-      await this.letGoOfMachine(handle.runId, handle.abortController.signal);
+      await this.endMachineOf(handle);
       this.persistHandleNextRoundSteers(handle);
       handle.phase = 'done';
       // The same run may have been started again while its notifications were sent.
@@ -2915,7 +2915,7 @@ export class OrchestrationEngine {
   private async failRun(handle: ActiveRunHandle, err: unknown): Promise<void> {
     try {
       if (handle.copy.isOpen) await handle.copy.end();
-      await this.letGoOfMachine(handle.runId, handle.abortController.signal);
+      await this.endMachineOf(handle);
       if (this.isThreadGone(handle.threadId)) {
         this.logger.debug('run_ended_after_thread_deleted', {
           runId: handle.runId,
@@ -6022,7 +6022,7 @@ export class OrchestrationEngine {
         // Step k (k > 1) failure -> transition to `paused_on_error` for explicit Retry or Skip!
         if (handle.copy.isOpen) await handle.copy.end();
         // Whoever goes on with it later takes it again, and until then others may have it.
-        await this.letGoOfMachine(handle.runId, handle.abortController.signal);
+        await this.endMachineOf(handle);
         handle.settled = true;
         this.endOpenSteps(handle.runId);
         this.repo.updateRunStatus(handle.runId, 'paused_on_error', {
@@ -7062,6 +7062,11 @@ export class OrchestrationEngine {
     } catch (err) {
       this.logger.warn('workspace_not_released', { runId, error: err instanceof Error ? err.message : String(err) });
     }
+  }
+
+  /** Once a run is settled, somebody may have gone on with it already, and has the workspace for that. */
+  private async endMachineOf({ settled, runId, abortController }: ActiveRunHandle): Promise<void> {
+    if (!settled) await this.letGoOfMachine(runId, abortController.signal);
   }
 
   private async takeMachineAlong(threadId: string): Promise<void> {
@@ -8769,7 +8774,7 @@ export class OrchestrationEngine {
     },
   ): Promise<void> {
     if (handle.copy.isOpen) await handle.copy.end();
-    await this.letGoOfMachine(handle.runId, handle.abortController.signal);
+    await this.endMachineOf(handle);
     this.finalizeRun(handle, status, extra);
 
     await this.hooks.emitOnRunComplete({

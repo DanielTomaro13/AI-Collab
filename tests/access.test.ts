@@ -109,6 +109,8 @@ describe('access rules', () => {
     ]) {
       expect(problem(bad), bad).toEqual(expect.any(String));
     }
+    const machinesDir = path.join(home, 'code/shop');
+    expect(projectPathProblem(machinesDir, { ...config, paths: { ...config.paths, machinesDir } }, home)).toEqual(expect.any(String));
   });
 
   it('compares folders by the name they have on the disk', () => {

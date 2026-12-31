@@ -5,6 +5,7 @@ import { DbClient } from '../src/server/db/client.js';
 import { assertNoMachine, assertNothingElseUsed, usedIn } from '../src/server/machines/apart.js';
 import { nameFor } from '../src/server/machines/given.js';
 import { createMachines } from '../src/server/machines/index.js';
+import { Holder } from '../src/server/machines/holder.js';
 import { madeDirOf, offersDelete, tidyMachines } from '../src/server/machines/keeper.js';
 import { isElsewhere, lowerSetup, readSetup, writeSetup } from '../src/server/machines/setup.js';
 import { cut } from '../src/server/machines/store.js';
@@ -227,15 +228,23 @@ describe('what is tidied up at the start of the app', () => {
     const g = ground();
     const { kept } = await left(g);
     await g.place.remove(kept.ref);
+    g.store.answerBegins({ machineId: kept.id, threadId: kept.threadId, runId: 'r', messageId: 'm', agent: 'claude' }, 1);
     await tidy(g);
     expect(g.store.get(kept.id)).toMatchObject({ ref: null, bytes: 0 });
+    // The next answer is told that everything is gone, and not that there never was anything.
+    const holder = new Holder({ ...g, setup: () => setupOf(g), freeBytes: () => g.freeBytes(), changed: () => {}, wentOff: () => {} });
+    const hold = await holder.take({ threadId: kept.threadId, runId: 'r2', messageId: 'm2', agent: 'claude' }, new AbortController().signal);
+    expect((await hold.wake()).found).toBe('lost');
+    await holder.end();
   });
 
   it('comes before anything is switched on', async () => {
     const g = ground();
     const { orphan, kept } = await left(g);
     const machines = createMachines({ ...g, publish: () => {} });
+    const { id } = g.store.startStep({ machineId: kept.id, threadId: kept.threadId, runId: 'r', messageId: 'm', agent: 'claude', tool: 'workspace_run', why: '', command: 'ls' }, 1);
     machines.recover();
+    expect(g.store.step(id)).toMatchObject({ state: 'unknown' });
     await machines.wake(kept.id);
     expect(g.place.asked.lastIndexOf('remove')).toBeLessThan(g.place.asked.lastIndexOf('line'));
     expect(await g.areOn()).toContain(kept.ref);
