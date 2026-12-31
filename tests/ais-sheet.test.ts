@@ -24,7 +24,7 @@ function openApp() {
   const props: Omit<AisSheetProps, 'sheet'> = {
     providers: [agent('claude'), agent('grok')], usage: null, access: null, accessFailed: false, services: null, profiles: [],
     threadId: null, change: '', online: true, onCheckAgain: async () => true, onReconnect: nothing, onSwitchLinked: nothing,
-    onRefreshUsage: nothing, onChangeLimit: nothing, onReloadAccess: nothing, onOpenAboutYou: nothing, onOpenConnections: nothing,
+    onRefreshUsage: nothing, onChangeLimit: nothing, onReloadAccess: nothing, onOpenNotes: nothing, onOpenConnections: nothing,
     onLowered: nothing, onOpenWork: nothing, onOpenThread: nothing, onToast: nothing,
   };
   const App = () => {

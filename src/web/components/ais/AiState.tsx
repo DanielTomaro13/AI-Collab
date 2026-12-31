@@ -8,6 +8,7 @@ import type { Toast } from '../../lib/use-library-entries.js';
 import { AgentMark } from '../AgentMark.js';
 import { LinkedSwitch } from '../LinkedAis.js';
 import { ProviderReconnect } from '../ProviderReconnect.js';
+import { WithCode } from '../WithCode.js';
 import { HowToAdd } from './AddAnAi.js';
 
 const TRANSPORT_WORDS: Record<TransportMode, string> = {
@@ -75,7 +76,9 @@ export function AiState({ agent, providers, work, onCheckAgain, onReconnect, onS
         <CheckAgain onCheckAgain={onCheckAgain} onToast={onToast} />
       </div>
       {isThere && !linked && health.detail && health.transport !== 'mock' && (
-        <span className="option-card-desc">{health.detail}</span>
+        <span className="option-card-desc">
+          <WithCode text={health.detail} />
+        </span>
       )}
       {work && (
         <div className="settings-row">

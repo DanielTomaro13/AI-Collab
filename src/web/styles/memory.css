@@ -35,7 +35,7 @@
   margin: 0;
 }
 
-.memory-section > h3,
+.memory-section > h3:not(.card-heading),
 .memory-section > h4 {
   font-size: calc(13 * var(--px));
   font-weight: 650;

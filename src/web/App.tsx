@@ -459,6 +459,7 @@ export function App() {
     null
   );
   const [profileSheetOpen, setProfileSheetOpen] = useState(false);
+  const [newNotesAbout, setNewNotesAbout] = useState<ProfileRecord['kind']>('project');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [workOpen, setWorkOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
@@ -2940,13 +2941,17 @@ export function App() {
         .catch((err: unknown) => {
           if (!(err instanceof ApiClientError && err.status === 404)) throw err;
         })
-        .then(() => removeCachedThreadSnapshot(threadId))
+        .then(() => {
+          // What waited for a yes in it is gone as well.
+          reloadMemorySoon();
+          return removeCachedThreadSnapshot(threadId);
+        })
         .catch(() => {
           deletedIdsRef.current.delete(threadId);
           void refreshThreads();
         });
     },
-    [refreshThreads]
+    [refreshThreads, reloadMemorySoon]
   );
 
   // The page may never come back to a timer once it is hidden.
@@ -3941,6 +3946,7 @@ export function App() {
 
       <ProfileSheet
         open={profileSheetOpen}
+        startWith={newNotesAbout}
         profiles={profiles}
         activeThreadProfileId={activeThread?.profileId ?? null}
         activeThreadUseUserProfile={activeThread?.useUserProfile ?? true}
@@ -4007,7 +4013,10 @@ export function App() {
         onRefreshUsage={handleRefreshUsage}
         onChangeLimit={handleChangeAccessLimit}
         onReloadAccess={() => void refreshAccess()}
-        onOpenAboutYou={() => setProfileSheetOpen(true)}
+        onOpenNotes={(about) => {
+          setNewNotesAbout(about);
+          setProfileSheetOpen(true);
+        }}
         onOpenConnections={() => {
           closeAroundAis();
           librarySheet.show('connections');

@@ -28,10 +28,8 @@ export interface MemoryOfAiProps {
 export function MemoryOfAi(props: MemoryOfAiProps) {
   const { loaded } = useContext(MemoryHere);
   return (
-    <section className="settings-card memory-of-ai" aria-labelledby="memory-of-ai-title">
-      <h3 id="memory-of-ai-title" className="card-heading">
-        What it remembers
-      </h3>
+    <section className="settings-card memory-of-ai" aria-label="What it remembers">
+      <h3 className="card-heading">What it remembers</h3>
       {loaded ? <Lines {...props} /> : <NotThere />}
       <GoesAlong agent={props.agent} threadId={props.threadId} />
     </section>

@@ -15,7 +15,7 @@ import type { AisSheetProps } from './AisSheet.js';
 
 export const MAC_IS_AWAY = 'Your Mac cannot be reached. This is shown again when it is back.';
 
-interface AiPageProps extends Omit<AisSheetProps, 'sheet' | 'profiles' | 'onOpenAboutYou'> {
+interface AiPageProps extends Omit<AisSheetProps, 'sheet' | 'profiles' | 'onOpenNotes'> {
   agent: ProviderId;
   week: ReturnType<typeof useWorkload>;
   onShowMemory: () => void;

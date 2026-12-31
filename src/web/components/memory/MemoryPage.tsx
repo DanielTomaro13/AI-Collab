@@ -75,8 +75,8 @@ function Everything({ providers, onOpenThread }: MemoryPageProps) {
         </p>
       )}
       {groupLines(lines.shown).map((group) => (
-        <section key={group.agent ?? 'all'} className="memory-section">
-          <h3>{forWhom(group.agent)}</h3>
+        <section key={group.agent ?? 'all'} className="settings-card memory-section">
+          <h3 className="card-heading">{forWhom(group.agent)}</h3>
           <LineList lines={group.lines} kept={lines} providers={providers} onOpenThread={onOpenThread} onClosed={onClosed} />
         </section>
       ))}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ProfileRecord } from '../../shared/types.js';
 import { api } from '../lib/api.js';
 import { useSheet } from '../lib/hooks.js';
@@ -11,6 +11,8 @@ interface ProfileSheetProps {
   activeThreadProfileId: string | null;
   activeThreadUseUserProfile: boolean;
   hasConversation: boolean;
+  /** What new notes are about to begin with: "About you" or "Your projects" was tapped. */
+  startWith: ProfileRecord['kind'];
   onClose: () => void;
   onProfilesChanged: () => Promise<void>;
   onUpdateThreadProfile: (profileId: string | null, useUserProfile: boolean) => Promise<void>;
@@ -23,6 +25,7 @@ export function ProfileSheet({
   activeThreadProfileId,
   activeThreadUseUserProfile,
   hasConversation,
+  startWith,
   onClose,
   onProfilesChanged,
   onUpdateThreadProfile,
@@ -34,6 +37,12 @@ export function ProfileSheet({
   const [kind, setKind] = useState<'user_default' | 'project'>('project');
   const [contentMd, setContentMd] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Only when it opens, and what was typed before stays what it was.
+  useEffect(() => {
+    if (!open || editingId || name !== '' || contentMd !== '') return;
+    setKind(profiles.some((one) => one.kind === 'user_default') ? 'project' : startWith);
+  }, [open]);
 
   const maxChars = kind === 'user_default' ? 2000 : 4000;
 
@@ -193,7 +202,7 @@ export function ProfileSheet({
               type="text"
               className="field-input"
               maxLength={80}
-              placeholder="For example: My online shop"
+              placeholder={kind === 'user_default' ? 'For example: About me' : 'For example: My online shop'}
               value={name}
               onChange={(e) => setName(e.target.value)}
               required

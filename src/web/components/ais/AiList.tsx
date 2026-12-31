@@ -59,9 +59,10 @@ export function AiList({ week, onShowAi, onShowMemory, ...app }: AiListProps) {
           </div>
         )}
       </section>
+      {online && noneYet && <AddAnAi providers={providers} isFirst />}
       <WhatTheyKnow {...app} onShowMemory={onShowMemory} />
       {online && <ProjectFolders access={app.access} failed={app.accessFailed} onRetry={app.onReloadAccess} />}
-      {online && <AddAnAi providers={providers} isFirst={noneYet} />}
+      {online && !noneYet && <AddAnAi providers={providers} isFirst={false} />}
     </>
   );
 }
@@ -115,9 +116,9 @@ function AiRow({
 function WhatTheyKnow({
   profiles,
   online,
-  onOpenAboutYou,
+  onOpenNotes,
   onShowMemory,
-}: Pick<AiListProps, 'profiles' | 'online' | 'onOpenAboutYou' | 'onShowMemory'>) {
+}: Pick<AiListProps, 'profiles' | 'online' | 'onOpenNotes' | 'onShowMemory'>) {
   const { view, loaded } = useContext(MemoryHere);
   const known = online ? profiles : null;
   const aboutYou = firstLine(known?.find(({ kind }) => kind === 'user_default')?.contentMd);
@@ -127,14 +128,14 @@ function WhatTheyKnow({
     <section className="settings-card" aria-label="What they all know">
       <h3 className="card-heading">What they all know</h3>
       <ul className="plain-list ai-rows">
-        <KnownRow title="About you" onOpen={onOpenAboutYou}>
+        <KnownRow title="About you" onOpen={() => onOpenNotes('user_default')}>
           {known &&
             (aboutYou ? <span className="ai-row-line">{aboutYou}</span> : 'Nothing yet. A few words about you help every answer.')}
         </KnownRow>
         <KnownRow title="Remembered" waiting={waiting} onOpen={onShowMemory}>
           {loaded && (view.lines.length > 0 ? countThings(view.lines.length) : 'Nothing yet.')}
         </KnownRow>
-        <KnownRow title="Your projects" onOpen={onOpenAboutYou}>
+        <KnownRow title="Your projects" onOpen={() => onOpenNotes('project')}>
           {known && (projects > 0 ? formatCount(projects, 'note') : 'No notes yet.')}
         </KnownRow>
       </ul>
