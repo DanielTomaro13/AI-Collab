@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { MACHINE_LIMITS } from '../../shared/machines.js';
 import { givenPath, nameFor } from './given.js';
 import { LineEnded, Refused, type MachineLine } from './line.js';
 import type { MachineStore, SentFile } from './store.js';
@@ -49,6 +50,8 @@ export async function putIn(
   if (missing.length === 0) return { names, leftOut };
   begins();
   const there = await sizesIn(line, signal);
+  // Under a name that nobody has looked at, something of the AI could be written over.
+  if (!there) return { names, leftOut: missing.map((file) => ({ file, why: 'There are too many files in from-you.' })) };
   const taken = new Set([...names.values(), ...there.keys()].map(alike));
   for (const file of missing) {
     const from = file.attachedAs === null ? givenPath(madeDir, { id: file.id, threadId }) : path.join(attachmentsDir, path.basename(file.attachedAs));
@@ -82,13 +85,14 @@ async function isSame(line: MachineLine, name: string, copy: string, o: { mostBy
   return inside.digest('hex') === outside.digest('hex');
 }
 
-/** What lies there, by name. Nothing that an AI has put there itself is written over. */
-async function sizesIn(line: MachineLine, signal: AbortSignal): Promise<Map<string, number>> {
+/** What lies there, by name. Nothing that an AI has put there itself is written over. Null: more than the app looks at. */
+async function sizesIn(line: MachineLine, signal: AbortSignal): Promise<Map<string, number> | null> {
   const there = new Map<string, number>();
   try {
     for (let from: number | null = 0; from !== null; ) {
       const { entries, next } = await line.list(FROM_YOU, from, signal);
       for (const { name, bytes } of entries) there.set(name, bytes);
+      if (there.size > MACHINE_LIMITS.filesLookedAt) return null;
       from = next;
     }
   } catch (error) {

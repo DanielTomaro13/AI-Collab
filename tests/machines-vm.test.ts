@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MachineLine } from '../src/server/machines/line.js';
 import { flagsFor, NETWORK_RULES, whatDiffers, type NewMachine } from '../src/server/machines/places/vm.js';
 import { LINUX_IMAGES } from '../src/server/machines/prepare.js';
@@ -220,6 +220,40 @@ describe('the life of a machine', () => {
     expect(all.filter((file) => fs.readFileSync(file).includes('a secret word'))).toEqual([]);
   });
 
+  it.each(['what was written down', 'the machine'])('touches nothing behind a link that lies in the place of %s', async (what) => {
+    const vm = await withMachine();
+    const theirs = path.join(vm.root, 'letters');
+    const deep = path.join('logs', ...Array.from({ length: 80 }, () => 'down'));
+    fs.mkdirSync(path.join(theirs, deep), { recursive: true });
+    fs.writeFileSync(path.join(theirs, 'logs', 'a.txt'), 'x');
+    await vm.place.wake(vm.ref);
+    const logs = logsOf(vm, vm.ref);
+    const [from, to] = what === 'the machine' ? [path.dirname(logs), theirs] : [logs, path.join(theirs, 'logs')];
+    fs.rmSync(from, { recursive: true });
+    fs.symlinkSync(to, from);
+    await vm.place.off(vm.ref);
+    vm.goesWrong({ rm: { refuse: 1 } });
+    await vm.place.remove(vm.ref);
+    expect(await vm.place.list()).toEqual([]);
+    expect(fs.readdirSync(theirs)).toEqual(['logs']);
+    expect(fs.readdirSync(path.join(theirs, 'logs')).sort()).toEqual(['a.txt', 'down']);
+    expect(fs.existsSync(path.join(theirs, deep))).toBe(true);
+  });
+
+  it('counts its disk once at a time, however often somebody asks', async () => {
+    const vm = await withMachine();
+    const root = path.dirname(logsOf(vm, vm.ref));
+    fs.writeFileSync(path.join(root, 'disk'), Buffer.alloc(10_000, 1));
+    const open = vi.spyOn(fs.promises, 'opendir');
+    const [first, second] = await Promise.all([vm.place.bytes(vm.ref), vm.place.bytes(vm.ref)]);
+    expect(first).toBeGreaterThanOrEqual(10_000);
+    expect(second).toBe(first);
+    expect(open.mock.calls.filter(([dir]) => dir === root)).toHaveLength(1);
+    await vm.place.bytes(vm.ref);
+    expect(open.mock.calls.filter(([dir]) => dir === root)).toHaveLength(2);
+    open.mockRestore();
+  });
+
   it('takes no disk that this computer does not have, and says so when there is too little', async () => {
     let free = 17.9 * GB;
     const vm = await withMachine({ freeBytes: () => free });
@@ -338,6 +372,23 @@ describe('when the program goes wrong', () => {
     expect(await vm.place.list()).toHaveLength(1);
     await vm.place.remove(vm.ref);
     expect(await vm.place.list()).toEqual([]);
+  });
+
+  it('deletes one also when folders lie in it so deep that no path reaches the last one', async () => {
+    const deep = (dir: string): void => {
+      execFileSync(process.execPath, ['-e', `process.chdir(${JSON.stringify(dir)}); for (let i = 0; i < 3000; i += 1) { fs.mkdirSync('down'); process.chdir('down'); } fs.writeFileSync('last', '')`]);
+    };
+    const vm = await withMachine();
+    const own = path.dirname(logsOf(vm, vm.ref));
+    deep(own);
+    // From a try that did not come to its end.
+    fs.mkdirSync(path.join(own, 'up-1', 'down'), { recursive: true });
+    await vm.place.remove(vm.ref);
+    expect(await vm.place.list()).toEqual([]);
+    expect(fs.existsSync(own)).toBe(false);
+    deep(path.join(vm.dir, 'm'));
+    await vm.place.removeAll();
+    expect(fs.existsSync(vm.dir)).toBe(false);
   });
 
   it('switched off while it wakes, it is off', async () => {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -117,12 +118,52 @@ export async function removeFolder(folder: VmFolder): Promise<void> {
   // Without this nobody can delete what is in it. The mark goes last, so that a second try can go on.
   if (fs.existsSync(folder.empty)) fs.chmodSync(folder.empty, 0o700);
   for (const name of await fs.promises.readdir(folder.dir)) {
-    if (name !== OURS) await fs.promises.rm(path.join(folder.dir, name), { recursive: true, force: true, maxRetries: 3 });
+    if (name !== OURS) await removeTree(path.join(folder.dir, name));
   }
   for (const name of process.platform === 'linux' ? await fs.promises.readdir('/dev/shm').catch(() => []) : []) {
     if (name.startsWith(countersOf(folder))) await fs.promises.rm(path.join('/dev/shm', name), { force: true });
   }
   await fs.promises.rm(folder.dir, { recursive: true, force: true, maxRetries: 3 });
+}
+
+/** Whether this is there, and no link leads to it. Behind one lies something that is not ours. */
+export const isItself = (at: string): boolean => fs.existsSync(at) && fs.realpathSync(at) === at;
+
+/** Bytes. Only what the program and the system can go down to without trouble, with a folder in each of them. */
+const DEEPEST = 120;
+
+/**
+ * In a machine folders can be made that lie so deep in each other that no path reaches the last one, and then nobody deletes
+ * them. This moves whatever lies too deep up into `top`.
+ */
+export async function bringUp(top: string): Promise<void> {
+  if (!isItself(top)) return;
+  const longest = Buffer.byteLength(top) + DEEPEST;
+  for (const folders = [top]; folders.length > 0; ) {
+    const folder = folders.pop()!;
+    const entries = await fs.promises.opendir(folder).catch(() => null);
+    for await (const entry of entries ?? []) {
+      if (!entry.isDirectory()) continue;
+      let at = path.join(folder, entry.name);
+      if (Buffer.byteLength(at) > longest) {
+        // Never the name of one that an earlier try has left.
+        const up = path.join(top, `up-${randomUUID()}`);
+        await fs.promises.rename(at, up);
+        at = up;
+      }
+      folders.push(at);
+    }
+  }
+}
+
+/** A folder with everything in it. */
+export async function removeTree(top: string): Promise<void> {
+  const remove = (): Promise<void> => fs.promises.rm(top, { recursive: true, force: true, maxRetries: 3 });
+  await remove().catch(async (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENAMETOOLONG') throw error;
+    await bringUp(top);
+    await remove();
+  });
 }
 
 /**
@@ -138,11 +179,15 @@ export function countersOf({ state }: VmFolder): string {
 /** What everything in a folder takes on the disk. A file full of holes counts only with what is written in it. */
 export async function bytesOnDisk(dir: string): Promise<number> {
   let bytes = 0;
-  for (const entry of await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => [])) {
-    const at = path.join(dir, entry.name);
-    if (entry.isDirectory()) bytes += await bytesOnDisk(at);
-    // Something may go away while it is counted.
-    else bytes += await fs.promises.lstat(at).then((stat) => stat.blocks * 512, () => 0);
+  // One folder after the other and piece by piece, because there can be very many files. Something may go away meanwhile.
+  for (const folders = [dir]; folders.length > 0; ) {
+    const folder = folders.pop()!;
+    const entries = await fs.promises.opendir(folder).catch(() => null);
+    for await (const entry of entries ?? []) {
+      const at = path.join(folder, entry.name);
+      if (entry.isDirectory()) folders.push(at);
+      else bytes += await fs.promises.lstat(at).then((stat) => stat.blocks * 512, () => 0);
+    }
   }
   return bytes;
 }

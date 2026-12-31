@@ -23,7 +23,9 @@ const USAGE = `Workspaces: a computer of their own for your AIs, inside this Mac
 const COMMANDS = ['list', 'check', 'off', 'delete'];
 
 type Named = OwnMachine & { name: string };
-const named = (all: readonly OwnMachine[]): Named[] => all.map((one) => ({ ...one, name: one.title.trim() || 'A conversation without a name' }));
+/** An AI may have written the title, and a Terminal does what some signs tell it. */
+const plain = (title: string): string => title.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '').trim();
+const named = (all: readonly OwnMachine[]): Named[] => all.map((one) => ({ ...one, name: plain(one.title) || 'A conversation without a name' }));
 
 function assertSetUp(own: OwnMachines): void {
   if (own.setup()) return;

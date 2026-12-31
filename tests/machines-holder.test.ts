@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import { MachineEnded, WithoutMachine } from '../src/server/machines/ended.js';
 import { Holder, sizeFor, type Hold, type HolderDeps } from '../src/server/machines/holder.js';
-import { writeWall } from '../src/server/machines/setup.js';
+import { lowerSetup, writeSetup, writeWall } from '../src/server/machines/setup.js';
 import { MACHINE_LIMITS } from '../src/shared/machines.js';
 import type { ProviderId } from '../src/shared/types.js';
 import { GB, ground, setupOf, type Ground } from './machines-holding.js';
@@ -271,6 +271,9 @@ describe('stop', { timeout: 60_000 }, () => {
     await at.holder.end();
     expect([endOf(hold), await waits, await whyOf(at.take(at.thread('C')))]).toEqual(['app', 'app', 'app']);
     expect(await at.areOn()).toEqual([]);
+    // A look at the files that was asked for in the last moment.
+    expect(await whyOf(at.holder.wakeByOwner(hold.machineId))).toBe('app');
+    expect(await at.areOn()).toEqual([]);
     expect(at.clock.looksAgain).toBe(false);
   });
 });
@@ -357,6 +360,35 @@ describe('the look every few seconds', { timeout: 60_000 }, () => {
     await again.count();
     await again.release();
     expect(at.store.get(hold.machineId)!.sentBytes).toBe(200);
+  });
+
+  it('knows what was sent, also when there is so much on the disk that nobody can count it in time', async () => {
+    const at = held();
+    const hold = await at.take(at.thread('A'));
+    await hold.wake();
+    at.place.bytes = () => new Promise(() => {});
+    at.place.sentNow = 100;
+    await at.pass(MACHINE_LIMITS.lookAtSpaceMs);
+    expect(at.store.get(hold.machineId)!.sentBytes).toBe(100);
+    await hold.release({ isStopped: true });
+  });
+
+  it('switches one off that nobody uses when somebody at the Mac has switched all of them off', async () => {
+    const at = held();
+    const hold = await at.take(at.thread('A'));
+    await hold.wake();
+    await hold.release();
+    lowerSetup(at.db, { isOn: false });
+    await at.pass(MACHINE_LIMITS.lookAtSpaceMs);
+    expect(await at.areOn()).toEqual([]);
+    // Nor does it wake again, and one that is just waking does not stay.
+    at.place.asked.length = 0;
+    expect(await whyOf(at.holder.wakeByOwner(hold.machineId))).toBe('taken');
+    expect(at.place.asked).toEqual([]);
+    writeSetup(at.db, at.config, { place: 'pretend', agents: ['claude'], size: SIZE, wall: null }, 1);
+    at.place.beforeWake = async () => lowerSetup(at.db, { isOn: false });
+    expect(await whyOf(at.holder.wakeByOwner(hold.machineId))).toBe('taken');
+    expect(await at.areOn()).toEqual([]);
   });
 
   it('notices a machine that went away by itself', async () => {

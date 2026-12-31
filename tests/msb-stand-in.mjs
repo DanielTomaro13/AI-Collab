@@ -238,9 +238,10 @@ const commands = {
   rm([name]) {
     if (known(name).status === 'Running') fail(`sandbox still running: cannot remove sandbox '${name}': still running`);
     if (has('nothing')) return;
+    // First what is on the disk. When that fails, it still knows the machine.
+    fs.rmSync(at('sandboxes', name), { recursive: true, force: true });
     delete machines[name];
     keep();
-    fs.rmSync(at('sandboxes', name), { recursive: true, force: true });
   },
 
   async exec(rest) {

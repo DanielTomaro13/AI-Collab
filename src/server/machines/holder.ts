@@ -297,6 +297,8 @@ export class Holder {
   /** `check` throws when nobody wants it any more. It is asked again after everything that takes a while. */
   private async wake(id: string, check: () => void): Promise<Woken> {
     const { place, store, clock, logger, setup: readSetup } = this.deps;
+    // Nobody would be there to switch it off again.
+    if (this.isOver) throw new MachineEnded('app');
     check();
     const old = this.awake;
     if (old?.id === id && old.line && !old.line.ended && clock.now() - old.since < MACHINE_LIMITS.startAgainMs) {
@@ -311,6 +313,7 @@ export class Holder {
       const setup = readSetup();
       const record = store.get(id);
       if (!setup || !record) throw new MachineEnded('stopped');
+      if (!setup.isOn) throw new MachineEnded('taken');
       const free = await this.deps.freeBytes();
       if (free < MACHINE_LIMITS.leastFreeBytes) throw new MachineEnded('mac_full', macFullWords(free));
       const words = await this.deps.mayWake?.();
@@ -326,6 +329,8 @@ export class Holder {
       this.look();
       await place.wake(ref);
       check();
+      // On the Mac somebody may have switched all of them off meanwhile, and saw none that was on.
+      if (!readSetup()?.isOn) throw new MachineEnded('taken');
       this.opening = place.line(ref);
       const line = (at.line = await MachineLine.open(this.opening, place.folders(ref), this.deps.lineOptions));
       check();
@@ -467,6 +472,7 @@ export class Holder {
       return;
     }
     if (at.line?.ended) return this.stop(at.id, new MachineEnded('away'));
+    if (!this.deps.setup()?.isOn) return this.stop(at.id, new MachineEnded('taken'));
     const free = await this.deps.freeBytes();
     if (free < MACHINE_LIMITS.leastFreeBytes) return this.stop(at.id, new MachineEnded('mac_full', macFullWords(free)));
     await this.measure(at);
@@ -478,14 +484,19 @@ export class Holder {
 
   private async measure(at: Awake): Promise<void> {
     const { place, store } = this.deps;
-    const look = Promise.all([place.bytes(at.ref).catch(() => null), place.sent(at.ref).catch(() => null)]);
-    const [bytes, sent] = (await within(LOOK_MS, look)) ?? [null, null];
-    if (this.awake !== at) return;
-    if (bytes !== null) store.measured(at.id, bytes);
-    if (sent === null) return;
-    const more = Math.max(0, sent - at.sent);
-    at.sent += more;
-    store.sent(at.id, more, this.user?.machineId === at.id ? this.user.messageId : null);
+    const look = async (asked: Promise<number | null>, keep: (found: number) => void): Promise<void> => {
+      const found = await within(LOOK_MS, asked.catch(() => null));
+      if (typeof found === 'number' && this.awake === at) keep(found);
+    };
+    // Each for itself: a disk with very many files takes long to count, and what was sent is still known.
+    await Promise.all([
+      look(place.bytes(at.ref), (bytes) => store.measured(at.id, bytes)),
+      look(place.sent(at.ref), (sent) => {
+        const more = Math.max(0, sent - at.sent);
+        at.sent += more;
+        store.sent(at.id, more, this.user?.machineId === at.id ? this.user.messageId : null);
+      }),
+    ]);
   }
 
   /** For tests: whatever was begun is through. */

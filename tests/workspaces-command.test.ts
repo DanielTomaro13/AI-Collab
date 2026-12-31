@@ -65,6 +65,14 @@ describe('npm run workspaces', { timeout: 60_000 }, () => {
     expect((await command('list')).text).toMatch(/\n\nPrice list\n {2}Takes less than 0\.1 GB\. Last used [^\n]+\n$/);
   });
 
+  it('shows a name without signs that would tell the Terminal something', async () => {
+    await setUp();
+    await used('Price \u001b[2J\u001b]0;x\u0007list\r\u202e');
+    const { text } = await command('list');
+    expect(text).toContain('\n\nPrice [2J]0;xlist\n');
+    expect(text).not.toMatch(/[^\P{Cc}\n]|\u202e/u);
+  });
+
   it('switches one off, or all of them', async () => {
     await setUp();
     const [one, other] = [await used('Price list'), await used('Holidays')];
