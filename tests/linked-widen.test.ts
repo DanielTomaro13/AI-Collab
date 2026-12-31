@@ -3,6 +3,7 @@ import { DbClient } from '../src/server/db/client.js';
 import { Repository } from '../src/server/db/repo.js';
 import { LinkedStore } from '../src/server/linked/store.js';
 import { LinkedWiden, type NewLinkedAi } from '../src/server/linked/widen.js';
+import { MemoryStore } from '../src/server/memory/store.js';
 import { MAX_LINKED } from '../src/shared/linked.js';
 
 let db: DbClient;
@@ -75,6 +76,16 @@ describe('an AI that is linked', () => {
     expect(widen.change(id, { name: 'Kitchen' })).toBeNull();
     expect(widen.passed(id, null, true)).toBeNull();
     expect(store.get(id)!.name).toBe('Study');
+  });
+
+  it('takes with it what only it was told, and nothing else', () => {
+    const [memory, one, other] = [new MemoryStore(db), add('Study'), add('Kitchen')];
+    for (const [i, agent] of [null, one.id, one.id, other.id, 'grok' as const].entries()) memory.save(`line-000${i}`, { text: `Sentence ${i}`, agent, basedOn: null });
+    widen.passed(one.id, null, true);
+    store.setOn(one.id, false);
+    expect(memory.countOnlyFor(one.id)).toBe(2);
+    widen.remove(one.id);
+    expect(memory.lines().map(({ agent }) => agent)).toEqual([null, other.id, 'grok']);
   });
 
   it('leaves nothing behind when it never answered', () => {

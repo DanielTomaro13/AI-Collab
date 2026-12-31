@@ -12,6 +12,7 @@ import { back, type Note, type Typed } from '../connections/mac-page-views.js';
 import { oneLine } from '../connections/tools.js';
 import { ServiceError } from '../connections/types.js';
 import { Repository } from '../db/repo.js';
+import { MemoryStore } from '../memory/store.js';
 import { tryOut } from './adapter.js';
 import { roomFor } from './fit.js';
 import { ADDRESS_BUTTONS, KNOWN_AIS_AT, OTHER_ADDRESS, knownAi, type KnownAi } from './known-ais.js';
@@ -804,7 +805,8 @@ export function aiRoutes(app: Hono, desk: Desk, o: AiPageOptions = {}): void {
 
   app.get('/ais/a/:id/remove', (c) => {
     const ai = aiOf(c);
-    return desk.show(c, removeAiSheet(base, ai, permits.read(ai.id)?.key !== undefined));
+    const onlyForIt = new MemoryStore(desk.db).countOnlyFor(ai.id);
+    return desk.show(c, removeAiSheet(base, ai, { hasKey: permits.read(ai.id)?.key !== undefined, onlyForIt }));
   });
   app.post('/ais/a/:id/remove', (c) => {
     const { id, name } = aiOf(c);
