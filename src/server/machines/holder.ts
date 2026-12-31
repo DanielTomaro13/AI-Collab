@@ -104,6 +104,9 @@ const within = <T>(ms: number, what: Promise<T>): Promise<T | undefined> => {
   return Promise.race([what, sleep(ms, undefined, { ref: false, signal: limit.signal }).catch(() => undefined)]).finally(() => limit.abort());
 };
 
+/** Those that are there may go on, so not all of it is taken. */
+const TOO_LITTLE_LEFT = `Your workspaces take up nearly all of the ${MACHINE_LIMITS.allBytes / GB} GB they may. Delete one that you do not need any more.`;
+
 /** A disk never promises more than there is room for on the Mac and in what all of them may take. */
 export function sizeFor(most: MachineSize, freeBytes: number, othersBytes: number): MachineSize {
   const { allBytes, leastFreeBytes } = MACHINE_LIMITS;
@@ -111,7 +114,7 @@ export function sizeFor(most: MachineSize, freeBytes: number, othersBytes: numbe
   const onMac = Math.floor((freeBytes - leastFreeBytes) / GB);
   const diskGb = Math.min(most.diskGb, forAll, onMac);
   if (diskGb >= 5) return { ...most, diskGb };
-  if (forAll < onMac) throw new MachineEnded('all_full');
+  if (forAll < onMac) throw new MachineEnded('all_full', TOO_LITTLE_LEFT);
   throw new MachineEnded('mac_full', `Your Mac has too little free space for a new workspace. It needs ${(leastFreeBytes / GB) + 5} GB.`);
 }
 

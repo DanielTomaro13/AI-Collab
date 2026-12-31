@@ -128,6 +128,7 @@ export function endOf(words: string | null | undefined): MachineEnd | null {
   const known = (Object.keys(MACHINE_END_WORDS) as MachineEnd[]).find((why) => words.startsWith(MACHINE_END_WORDS[why].split('.')[0]!));
   if (known) return known;
   if (words.startsWith('Your Mac has ')) return 'mac_full';
+  if (words.startsWith('Your workspaces take up ')) return 'all_full';
   return words.includes(MACHINES_COMMAND) || /stays closed|update first|reach the internet|in no network/.test(words) ? 'closed' : null;
 }
 

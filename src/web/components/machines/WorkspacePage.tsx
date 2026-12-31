@@ -140,7 +140,11 @@ export function WorkspacePage({ id, overview, online, isShown, act, onOpenFiles,
           </span>
         )}
         {state === 'awake' && <span className="option-card-desc">Nothing works there. It falls asleep by itself after 5 minutes.</span>}
-        {state === 'asleep' && <span className="option-card-desc">It wakes up with the next question. Last used {formatMoment(usedAt, now)}.</span>}
+        {state === 'asleep' && (
+          <span className="option-card-desc">
+            {whyStaysClosed(overview?.setup) ? 'It stays closed for now.' : 'It wakes up with the next question.'} Last used {formatMoment(usedAt, now)}.
+          </span>
+        )}
         {state === 'off' && (
           <span className="option-card-desc">
             {areOn ? 'It is switched off in its conversation. Everything in it stays.' : 'All workspaces are switched off. Everything in it stays.'}
@@ -192,7 +196,7 @@ export function WorkspacePage({ id, overview, online, isShown, act, onOpenFiles,
           </li>
           {overview?.setup?.place !== 'pretend' && (
             <li>
-              <Fold title={wall && isClosedOff(wall) ? 'Closed off' : 'The way out'} line={describeCheck(wall, now).replace(/^Closed off · c/, 'C')}>
+              <Fold title={wall && isClosedOff(wall) ? 'Closed off' : 'What it can reach'} line={describeCheck(wall, now).replace(/^Closed off · c/, 'C')}>
                 <Wall
                   overview={overview}
                   isBusy={busy === 'check'}

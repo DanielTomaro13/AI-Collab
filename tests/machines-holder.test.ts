@@ -443,5 +443,5 @@ it('gives a disk only what there is room for', () => {
   expect(sizeFor(SIZE, 17.5 * GB, 0).diskGb).toBe(12);
   expect(sizeFor(SIZE, 100 * GB, 33 * GB).diskGb).toBe(7);
   expect(() => sizeFor(SIZE, 9 * GB, 0)).toThrow('Your Mac has too little free space for a new workspace. It needs 10 GB.');
-  expect(() => sizeFor(SIZE, 100 * GB, 36 * GB)).toThrow('Your workspaces take up all of the 40 GB they may.');
+  expect(() => sizeFor(SIZE, 100 * GB, 36 * GB)).toThrow('Your workspaces take up nearly all of the 40 GB they may.');
 });

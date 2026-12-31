@@ -99,7 +99,7 @@ test('goes on with a VPN only after a clear yes', async ({ page }) => {
   await page.goto(at('/wall'));
   await page.getByRole('button', { name: 'Check again' }).click();
   await heading(page, 'Workspaces stay closed');
-  await expect(page.locator('.marks .bad')).toContainText('It can reach your home network');
+  await expect(page.locator('.marks .bad')).toContainText('The workspace can reach your home network');
   await expect(page.getByRole('button', { name: 'Go on anyway' })).toHaveCount(0);
   await fits(page);
 });

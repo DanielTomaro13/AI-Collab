@@ -43,8 +43,18 @@ export function WorkspaceList({ overview, providers, online, act, onOpen, onToas
         </p>
       )}
       {setup.isOn && closed && (
-        <div className="notice-box" role="status">
-          <WithCode text={closed} />
+        <div className="notice-box machine-lines">
+          <span role="status">
+            <WithCode text={closed} />
+          </span>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!online || busy !== null || machines.some(({ state }) => state === 'working' || state === 'waking')}
+            onClick={() => void run('check', machinesApi.check)}
+          >
+            {busy === 'check' ? 'Checking…' : 'Check again'}
+          </button>
         </div>
       )}
       {tooOld.map((id) => (

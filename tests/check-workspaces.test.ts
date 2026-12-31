@@ -71,8 +71,8 @@ describe('the doctor', () => {
     await setUp();
     writeWall(g.db, { ...GOOD, lines: [...GOOD.lines, { to: 'home_network', found: 'open', tried: '192.168.1.1' }] });
     const [first] = await look();
-    expect(first).toMatchObject({ status: 'warn', summary: 'stay closed', detail: expect.stringContaining('It can reach your home network, so it stays closed.') });
-    expect(first!.detail).toBe(`It can reach your home network, so it stays closed.\n${HOW}`);
+    expect(first).toMatchObject({ status: 'warn', summary: 'stay closed', detail: expect.stringContaining('The workspace can reach your home network, so it stays closed.') });
+    expect(first!.detail).toBe(`The workspace can reach your home network, so it stays closed.\n${HOW}`);
   });
 
   it('says when their program is missing, not allowed any more, or does not answer', async () => {

@@ -85,7 +85,7 @@ describe('the app and the real place', () => {
   it('starts nothing with a hole in the wall, and says which', async () => {
     const { machines, vm, id, wallNow } = await joined();
     vm.goesWrong({});
-    await expect(machines.wake(id)).rejects.toThrow(/It can reach your Mac|does not reach the internet|finds no name server/);
+    await expect(machines.wake(id)).rejects.toThrow(/The workspace can reach your Mac|does not reach the internet|finds no name server/);
     expect(isClosedOff(wallNow())).toBe(false);
     expect(wallNow()!.lines.length).toBeGreaterThan(0);
     expect((await vm.place.list()).filter(({ isOn }) => isOn)).toEqual([]);
