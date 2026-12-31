@@ -79,7 +79,7 @@ import { NO_CHANGES } from '../changes/none.js';
 import { plainName } from '../connections/results.js';
 import { NO_CONNECTIONS, type Connections, type TurnGateway } from '../connections/types.js';
 import { assertNoMachine, assertNothingElseUsed } from '../machines/apart.js';
-import { MachineEnded } from '../machines/ended.js';
+import { MachineEnded, takenOut } from '../machines/ended.js';
 import { MACHINE_PROMPT_HASH, PROJECT_PROMPT_HASH } from '../machines/texts.js';
 import { NO_MACHINES, type MachineTurnOpen, type Machines } from '../machines/types.js';
 import type { ChangeService, ChangeTurn, FollowUp } from '../changes/types.js';
@@ -6760,7 +6760,7 @@ export class OrchestrationEngine {
       opts.handle?.messageAbortControllers.delete(opts.message.id);
     }
     if (watch.taken === 'machine_away' || machineEnded) {
-      ({ code: errorCode, message: errorMessage } = machineEnded ?? new MachineEnded('taken'));
+      ({ code: errorCode, message: errorMessage } = machineEnded ?? this.whyTaken(opts.runId));
       succeeded = false;
       retryable = true;
     } else if (watch.taken) {
@@ -7116,6 +7116,12 @@ export class OrchestrationEngine {
     if (!here || !isKeptOut) return null;
     const unread = `and you have not let ${agentName(agent)} read files.`;
     return here.state === 'out' ? `“${here.name}” was in it, ${unread} Start fresh lets it in.` : `“${here.name}” is in it, ${unread}`;
+  }
+
+  /** Of a workspace that an agent may not go on in. A folder that is off the list on the Mac takes its copy along. */
+  private whyTaken(runId: string): MachineEnded {
+    const project = accessOf(this.repo.getRun(runId))?.machine?.project;
+    return project && !this.repo.getProject(project.id) ? takenOut(project.name) : new MachineEnded('taken');
   }
 
   private withoutMachineWords = (agent: ProviderId, why: string): string => `${agentName(agent)} answers without the workspace. ${why}`;

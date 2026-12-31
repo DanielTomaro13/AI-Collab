@@ -371,6 +371,15 @@ describe('the next answer', () => {
     expect(setCount()).toBe(0);
   });
 
+  it('takes a file off the card that does not fit any more and is as it was before in the workspace', async () => {
+    await bringAll({ 'price.js': 'tax=2\n', 'new.js': 'n\n' });
+    writeFiles(shop.path, { 'price.js': 'tax=3\n' });
+    await bringAll({ 'price.js': 'tax=2\n', 'new.js': 'n\n' });
+    expect(rows()['price.js']).toMatchObject({ state: 'clash' });
+    expect(await bring([], { same: ['price.js'] })).toMatchObject({ changed: ['price.js'] });
+    expect(Object.keys(rows())).toEqual(['new.js']);
+  });
+
   it('takes a file off the card that the owner has changed in the same way', async () => {
     await bringAll({ 'price.js': 'tax=2\n', 'new.js': 'n\n' });
     writeFiles(shop.path, { 'price.js': 'tax=2\n' });

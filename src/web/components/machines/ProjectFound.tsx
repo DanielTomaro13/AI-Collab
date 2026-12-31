@@ -203,8 +203,9 @@ function TooMany({ files, groups, busy, off, onChoose }: NonNullable<ProjectLook
               <code>
                 <bdi dir="ltr">{plainLine(folder)}</bdi>
               </code>
-            )}{' '}
-            {count.toLocaleString('en-US')}
+            )}
+            {/* There were so many names that nobody counted those in here. */}
+            {count > 0 && ` ${count.toLocaleString('en-US')}`}
           </span>
         </label>
       ))}

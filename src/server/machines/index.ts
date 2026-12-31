@@ -126,8 +126,14 @@ export function createMachines(deps: MachinesDeps): Machines {
   const stepChanged = (threadId: string | null, step: MachineStep): void => {
     if (threadId) publish({ threadId, type: 'machine_step.updated', payload: { step } });
   };
+  /** What the screens of a conversation know of its project. */
+  const lastTold = new Map<string, string>();
   const tell = (threadId: string): void => {
-    if (!db.isClosed) publish({ threadId, type: 'machine.updated', payload: newsOf(threadId) });
+    if (db.isClosed) return;
+    const news = newsOf(threadId);
+    if (news.project) lastTold.set(threadId, JSON.stringify(news.project));
+    else lastTold.delete(threadId);
+    publish({ threadId, type: 'machine.updated', payload: news });
   };
 
   /** Null: no conversation can have one. */
@@ -439,6 +445,10 @@ export function createMachines(deps: MachinesDeps): Machines {
     lookNow,
     of: (threadId) => project.of(threadId),
     mayWorkThere: (threadId, agent) => project.mayWorkThere(threadId, agent),
+    tellIfNew(threadId) {
+      const now = project.of(threadId);
+      if (now && JSON.stringify(now) !== lastTold.get(threadId)) tell(threadId);
+    },
   };
 
   return {

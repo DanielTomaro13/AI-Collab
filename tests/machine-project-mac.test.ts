@@ -31,7 +31,7 @@ describe('what has changed on the Mac since', () => {
     expect(t.project.of(t.threadId)?.wish).toEqual({ bring: true, over: [] });
     const { begun } = await t.begin();
     expect(begun?.here).toEqual({ name: 'shop', files: 4, notes: ['Brought in from your Mac: `src/price.ts`, `src/tax.ts`. Deleted: `old.ts`.'] });
-    expect(begun?.told).toMatchObject({ onMac: NOTHING, broughtIn: { inBase: ['src/price.ts', 'src/tax.ts'], others: 1 } });
+    expect(begun?.told).toMatchObject({ onMac: NOTHING, broughtIn: { inBase: ['old.ts', 'src/price.ts', 'src/tax.ts'], others: 0 } });
     expect(read(t.inside())).toEqual({ 'README.md': 'Shop\n', 'src/cart.ts': 'one\n', 'src/price.ts': 'dear\n', 'src/tax.ts': 'new\n' });
     expect(t.doing.at(-1)).toBe('Bringing in 3 files');
     expect(t.project.of(t.threadId)).not.toHaveProperty('wish');

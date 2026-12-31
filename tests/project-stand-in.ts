@@ -83,6 +83,7 @@ export async function bootWithProjects(opts: Parameters<typeof bootMachines>[0] 
       return { project, name: nameOf(project), state: row.state, suggests, isUnseen: false, keptBytes: 0 };
     },
     mayWorkThere: (threadId, agent) => doors.of(threadId) === null || repo.getAccessLimit(agent).files,
+    tellIfNew: () => {},
   };
   // What `index.ts` does once there are projects: it goes in before the answer, and what came back is known when it ends.
   const openTurn = machines.openTurn.bind(machines);

@@ -387,6 +387,11 @@ describe('below the newest answer', () => {
     expect(buttons()).toEqual(['Look for changes now']);
   });
 
+  it('says no number where nobody counted', async () => {
+    await found(stateOf(), { look: look({ tooMany: { files: 100_000, groups: [{ folder: 'src', files: 1_200 }, { folder: 'zoo', files: 0 }] } }) });
+    expect([...place.querySelectorAll('.choice-list .option-card-title')].map((one) => one.textContent)).toEqual(['src 1,200', 'zoo']);
+  });
+
   it('shows again what was not taken, and a part of too much', async () => {
     const project = stateOf();
     await found(project, { look: look({ notTaken: 2, tooMany: { files: 412, groups: [{ folder: 'src', files: 120 }, { folder: 'tests', files: 84 }, { folder: 'all', files: 208 }, { folder: '', files: 4 }] } }) });

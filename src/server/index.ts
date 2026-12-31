@@ -268,8 +268,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       publish: (event) => {
         bus.publish(event);
         // What was decided about a change is also how it stands with the project in the workspace.
-        const { threadId } = event;
-        if (threadId && machines?.project.of(threadId)) bus.publish({ threadId, type: 'machine.updated', payload: { ...machines.newsOf(threadId) } });
+        if (event.threadId) machines?.project.tellIfNew(event.threadId);
       },
       isDeleting: (threadId) => engineOf?.isDeleting(threadId) ?? false,
     });

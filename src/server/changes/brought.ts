@@ -9,7 +9,7 @@ import { authorsOf, isTooMuch, nothingPlaced, placedResult, rowFor, saveRows } f
 import { textProblem } from './rules.js';
 import type { ChangeStore, StoredFile, StoredSet } from './store.js';
 import type { BroughtFile, ChangeResult } from './types.js';
-import { isInCopy, passing, renewed } from './versions.js';
+import { passing, renewed } from './versions.js';
 
 const READ_AT_ONCE = 16;
 
@@ -128,7 +128,8 @@ export function putOnCard(
       const known = rows.get(path);
       // This one is not in the workspace, so it waits on the card whatever is there.
       if (!known || known.insideDigest === null) continue;
-      if (isInCopy(known)) {
+      // It was, and somebody took it back there. Only what the owner has left out can still be wanted later.
+      if (!known.leftOut) {
         save(path, null);
         changed.push(path);
       } else save(path, { ...known, baseDigest: null, insideDigest: null });

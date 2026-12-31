@@ -186,6 +186,13 @@ export class ProjectRows {
     return new Map(rows.map((row) => [row.path, toFile(row)]));
   }
 
+  /** Every file that is in the base or was in it, such as one that was deleted since. */
+  everInBase(threadId: string): Set<string> {
+    return new Set(this.db.all<{ path: string }>(
+      'SELECT DISTINCT path FROM machine_project_files WHERE thread_id = ? AND why IS NULL', threadId,
+    ).map(({ path }) => path));
+  }
+
   countBase(threadId: string): { files: number; bytes: number } {
     return this.db.get<{ files: number; bytes: number }>(
       'SELECT COUNT(*) AS files, COALESCE(SUM(bytes), 0) AS bytes FROM machine_project_files WHERE thread_id = ? AND to_nr IS NULL AND why IS NULL', threadId,

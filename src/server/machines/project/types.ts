@@ -36,6 +36,8 @@ export interface ProjectDoors {
   of(threadId: string): ProjectHere | null;
   /** False: a project is in there, or was, and this AI may not read files. */
   mayWorkThere(threadId: string, agent: ProviderId): boolean;
+  /** For whoever changed something that counts for it as well. The screens hear of it only when it is not as they were told. */
+  tellIfNew(threadId: string): void;
 }
 
 /**
@@ -43,7 +45,7 @@ export interface ProjectDoors {
  * the owner decides on the card is written there by `changes/store.ts`, together with its own rows, and the first step of an
  * answer by `machines/store.ts`.
  */
-export interface Project extends Omit<ProjectDoors, 'lookNow'> {
+export interface Project extends Omit<ProjectDoors, 'lookNow' | 'tellIfNew'> {
   /**
    * Before an answer: looks at what earlier ones left, and puts in or brings in what the owner has tapped. Rejects with a
    * `MachineEnded('project')` when the project has to be there and is not, and with the reason of `signal`. Null: it is not in there.
@@ -125,7 +127,7 @@ export interface ProjectMark {
 // What an AI is told, and what it tried
 // ---------------------------------------------------------------------------
 
-/** Paths from the base by name, all others only by number: what an AI has called a file is nothing to repeat to the next one. */
+/** Paths that are or were in the base by name, all others only by number: what an AI has called a file is nothing to repeat to the next one. */
 export interface NamedFiles {
   inBase: string[];
   others: number;

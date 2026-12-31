@@ -14,4 +14,5 @@ export const NO_PROJECTS: ProjectDoors = {
   lookNow: none,
   of: () => null,
   mayWorkThere: () => true,
+  tellIfNew: () => {},
 };

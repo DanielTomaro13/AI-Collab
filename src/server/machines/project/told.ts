@@ -21,9 +21,10 @@ export function toldOf(
 ): ToldProject {
   const { threadId } = row;
   const base = rows.base(threadId);
+  const known = rows.everInBase(threadId);
   const named = (paths: Iterable<string>): NamedFiles => {
     const all = [...new Set(paths)].sort();
-    const inBase = all.filter((one) => base.get(one)?.why === null);
+    const inBase = all.filter((one) => known.has(one));
     return { inBase, others: all.length - inBase.length };
   };
   const sets = changes.list(threadId);
