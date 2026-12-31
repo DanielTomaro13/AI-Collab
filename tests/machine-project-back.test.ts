@@ -1,0 +1,406 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { WalkEntry } from '../src/server/machines/project/types.js';
+import { Refused } from '../src/server/machines/line.js';
+import { CHANGE_LIMITS } from '../src/shared/changes.js';
+import { MACHINE_LIMITS } from '../src/shared/machines.js';
+import { read, shopGround, write, type Files, type ShopGround } from './project-ground.js';
+
+const SHOP: Files = { 'src/cart.ts': 'one\n', 'src/price.ts': 'cheap\n', 'old.ts': 'old\n', 'README.md': 'Shop\n' };
+const KEY = ['sk', 'ant', 'api03', 'Zq8'.repeat(30)].join('-');
+const digest = (text: string): string => createHash('sha256').update(text).digest('hex');
+const some = (n: number, name = (i: number): string => `f${i}.ts`): Files => Object.fromEntries(Array.from({ length: n }, (_, i) => [name(i), `${i}\n`]));
+const stays = (t: ShopGround) => Object.fromEntries((t.project.of(t.threadId)?.look?.stays ?? []).map(({ path: name, why }) => [name, why]));
+
+/** The workspace gives another list of its files than the true one. */
+const list = (t: ShopGround, change: (entries: WalkEntry[]) => WalkEntry[]): void => {
+  t.lies.walk = (line) => async (...asked) => {
+    const walk = await line.walk(...asked);
+    return { ...walk, entries: change(walk.entries) };
+  };
+};
+
+describe('what an answer has changed', () => {
+  it('comes onto the card, with who made it', async () => {
+    const t = shopGround(SHOP);
+    const result = await t.answer((folder) => {
+      write(folder, { 'src/cart.ts': 'two\n', 'src/new.ts': 'new\n' });
+      fs.rmSync(path.join(folder, 'old.ts'));
+    }, { agent: 'grok' });
+    expect(result).toMatchObject({ changed: ['old.ts', 'src/cart.ts', 'src/new.ts'], failed: [], problem: null });
+    expect(t.card()!.files.map(({ path: name, kind, by }) => [name, kind, by.map(({ agent }) => agent)])).toEqual([
+      ['old.ts', 'deleted', ['grok']], ['src/cart.ts', 'changed', ['grok']], ['src/new.ts', 'new', ['grok']],
+    ]);
+    expect(t.project.of(t.threadId)).toMatchObject({ isUnseen: false });
+    expect(t.project.of(t.threadId)).not.toHaveProperty('look');
+    expect(read(t.mac)).toEqual(SHOP);
+  });
+
+  it('is not looked for when the answer did nothing there', async () => {
+    const t = shopGround(SHOP);
+    const { answer } = await t.begin();
+    t.lies.walk = () => async () => Promise.reject(new Error('Nobody asked for this.'));
+    expect(await t.end(answer, false)).toBeNull();
+  });
+
+  it('goes from the card when it is as before again', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n', 'new.ts': 'new\n' }));
+    await t.answer((folder) => {
+      write(folder, { 'src/cart.ts': 'one\n' });
+      fs.rmSync(path.join(folder, 'new.ts'));
+    });
+    expect(t.names()).toEqual([]);
+  });
+
+  it('is found after a stopped answer by the next one, before it begins', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }), { agent: 'grok', isStopped: true });
+    expect(t.project.of(t.threadId)).toMatchObject({ isUnseen: true });
+    const { begun } = await t.begin('claude');
+    expect(t.names()).toEqual(['src/cart.ts']);
+    expect(t.file('src/cart.ts')!.by.map(({ agent }) => agent)).toEqual(['grok']);
+    expect(begun?.told.waiting).toEqual({ inBase: ['src/cart.ts'], others: 0 });
+  });
+
+  it('has the names of all who can have made it, when nobody has looked in between', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }), { agent: 'grok', isStopped: true });
+    // The look before the next answer does not work.
+    t.lies.walk = () => async () => Promise.reject(new Refused('failed'));
+    const { answer } = await t.begin('claude');
+    const { machineId } = await t.machine();
+    t.store.startStep({ ...answer, machineId, tool: 'workspace_run', why: '', command: 'x' }, t.clock.now());
+    write(t.inside(), { 'src/price.ts': 'dear\n' });
+    t.lies = {};
+    await t.end(answer);
+    expect(t.card()!.files.map(({ path: name, by }) => [name, by.map(({ agent }) => agent).sort()])).toEqual([
+      ['src/cart.ts', ['claude', 'grok']], ['src/price.ts', ['claude', 'grok']],
+    ]);
+  });
+
+  it('begins although the look before it failed, and keeps in mind that nobody has looked', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }), { isStopped: true });
+    t.lies.walk = () => async () => Promise.reject(new Refused('failed'));
+    expect((await t.begin()).begun).not.toBeNull();
+    expect(t.project.of(t.threadId)).toMatchObject({ isUnseen: true });
+    t.lies = {};
+    expect(await t.find()).toEqual({ isNew: true });
+    expect(t.names()).toEqual(['src/cart.ts']);
+    expect(await t.find()).toEqual({ isNew: false });
+  });
+
+  it('stays there with its reason when it cannot come back', async () => {
+    const t = shopGround({ ...SHOP, 'data.txt': 'x' });
+    const result = await t.answer((folder) => {
+      write(folder, {
+        '.github/workflows/ci.yml': 'on: push\n', '.env': 'A=1\n', 'logo.png': 'a picture', 'data.bin': Buffer.from([0, 1, 2]),
+        'src/config.ts': `const key = '${KEY}';\n`, 'large.txt': 'x'.repeat(CHANGE_LIMITS.fileBytes + 1), 'README.MD.txt': 'fine\n', 'SRC/cart.ts': 'other\n',
+        'node_modules/x/index.js': 'x', 'names.md': `Look into ${folder}/src\n`,
+      });
+      fs.rmSync(path.join(folder, 'data.txt'));
+      fs.symlinkSync('/etc/passwd', path.join(folder, 'data.txt'));
+      fs.symlinkSync('/etc', path.join(folder, 'elsewhere'));
+    });
+    expect(result?.changed).toEqual(['README.MD.txt']);
+    expect(stays(t)).toEqual({
+      '.github/workflows/ci.yml': 'protected', '.env': 'secret_name', 'logo.png': 'not_text', 'data.bin': 'not_text', 'src/config.ts': 'secret_text',
+      'large.txt': 'too_big', 'SRC/cart.ts': 'same_name', 'data.txt': 'link', elsewhere: 'link', 'names.md': 'names_copy',
+    });
+    // Nothing of it is fetched a second time as long as it is the same.
+    const fetched: string[] = [];
+    t.lies.pieces = (line) => (name, o) => {
+      fetched.push(path.basename(name));
+      return line.pieces(name, o);
+    };
+    await t.answer((folder) => write(folder, { 'README.MD.txt': 'finer\n' }));
+    expect(fetched.filter((name) => name !== 'ai-collab-ignored').sort()).toEqual(['README.MD.txt']);
+    expect(stays(t)).toMatchObject({ 'src/config.ts': 'secret_text', 'data.bin': 'not_text', 'names.md': 'names_copy' });
+  });
+
+  it('counts new files that Git ignores there, and does not suggest them', async () => {
+    const t = shopGround({ ...SHOP, '.gitignore': '*.log\ntmp/\n', 'kept.log': 'one\n' });
+    await t.answer((folder) => write(folder, { 'a.log': 'x', 'tmp/a.txt': 'x', 'tmp/below/b.txt': 'x', 'new.ts': 'new\n', 'kept.log': 'two\n' }));
+    expect(t.names()).toEqual(['kept.log', 'new.ts']);
+    expect(t.project.of(t.threadId)?.look).toMatchObject({ ignored: 3, stays: [] });
+  });
+
+  it('is one file when it is only written another way', async () => {
+    const t = shopGround({ ...SHOP, 'Menü.md': 'one\n' });
+    await t.answer((folder) => {
+      fs.rmSync(path.join(folder, 'Menü.md'));
+      write(folder, { ['Menü.md'.normalize('NFD')]: 'two\n' });
+    });
+    expect(t.card()!.files.map(({ path: name, kind }) => [name, kind])).toEqual([['Menü.md', 'changed']]);
+  });
+
+  it('is not suggested when most of the project is gone there', async () => {
+    const t = shopGround({ ...SHOP, ...some(30) });
+    await t.answer((folder) => {
+      for (let i = 0; i < 30; i += 1) fs.rmSync(path.join(folder, `f${i}.ts`));
+    });
+    expect(t.names()).toEqual([]);
+    expect(t.project.of(t.threadId)?.look).toMatchObject({ isMostGone: true });
+    await t.project.change(t.threadId, { putAgain: true });
+    expect((await t.begin()).begun?.here.files).toBe(34);
+    expect(t.project.of(t.threadId)).not.toHaveProperty('look');
+  });
+
+  it.each(['moved away', 'a link'])('is not suggested when the folder of the project is %s', async (how) => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => {
+      fs.renameSync(folder, `${folder}-moved`);
+      if (how === 'a link') fs.symlinkSync(`${folder}-moved`, folder);
+    });
+    expect(t.names()).toEqual([]);
+    expect(t.project.of(t.threadId)?.look).toMatchObject({ isMostGone: true });
+  });
+});
+
+describe('who may suggest', () => {
+  it('holds back what was made while suggesting was off, until that is switched on', async () => {
+    const t = shopGround(SHOP, { suggests: false });
+    const { answer, begun } = await t.begin();
+    expect(begun?.told.suggests).toBe(false);
+    await t.end(answer, false);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n', 'new.ts': 'new\n' }));
+    expect(t.names()).toEqual([]);
+    expect(t.project.of(t.threadId)).toMatchObject({ isUnseen: false, look: { held: [{ agent: 'claude', files: 2, why: 'off' }] } });
+    await t.project.change(t.threadId, { suggests: true });
+    expect(t.project.of(t.threadId)).toMatchObject({ isUnseen: true });
+    expect(await t.find()).toEqual({ isNew: true });
+    expect(t.names()).toEqual(['new.ts', 'src/cart.ts']);
+    expect(t.project.of(t.threadId)).toMatchObject({ isUnseen: false });
+  });
+
+  it('holds back what an AI has made that may not suggest, also when another one goes on with it', async () => {
+    const t = shopGround(SHOP);
+    t.allow('grok', { changes: false });
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }), { agent: 'grok' });
+    expect(t.project.of(t.threadId)?.look?.held).toEqual([{ agent: 'grok', files: 1, why: 'agent' }]);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'three\n', 'src/price.ts': 'dear\n' }), { agent: 'claude' });
+    expect(t.names()).toEqual(['src/price.ts']);
+    expect(t.project.of(t.threadId)?.look?.held).toEqual([{ agent: 'grok', files: 1, why: 'agent' }]);
+    t.allow('grok', { changes: true });
+    expect(t.project.of(t.threadId)).toMatchObject({ isUnseen: true });
+    await t.find();
+    expect(t.file('src/cart.ts')!.by.map(({ agent }) => agent).sort()).toEqual(['claude', 'grok']);
+  });
+
+  it('holds back everything as long as the folder is closed for changes', async () => {
+    const t = shopGround(SHOP);
+    await t.begin();
+    t.repo.setProjectChanges(t.shop.id, false);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+    expect(t.names()).toEqual([]);
+    expect(t.project.of(t.threadId)?.look?.held).toEqual([{ agent: 'claude', files: 1, why: 'closed' }]);
+  });
+
+  it('asks again right before anything is saved', async () => {
+    const t = shopGround(SHOP);
+    t.lies.pieces = (line) => (name, o) => {
+      t.allow('claude', { changes: false });
+      return line.pieces(name, o);
+    };
+    const result = await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+    expect(result).toMatchObject({ changed: [], problem: 'not_allowed' });
+    expect(t.names()).toEqual([]);
+    expect(t.project.of(t.threadId)?.look?.held).toEqual([{ agent: 'claude', files: 1, why: 'agent' }]);
+  });
+});
+
+it('puts nothing onto the card, and keeps nothing, when it is taken out while somebody looks', async () => {
+  const t = shopGround(SHOP);
+  t.lies.walk = (line) => async (...asked) => {
+    if (t.project.of(t.threadId)?.state === 'in') await t.project.takeOut(t.threadId);
+    return line.walk(...asked);
+  };
+  await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+  expect(t.names()).toEqual([]);
+  expect(t.project.of(t.threadId)).toMatchObject({ state: 'out', isUnseen: false });
+  expect(fs.readdirSync(t.basesDir)).toEqual([]);
+});
+
+describe('a workspace that lies', () => {
+  it('gets nothing onto the card for files that it invents', async () => {
+    const t = shopGround(SHOP);
+    await t.begin();
+    list(t, (entries) => [...entries, { path: 'zz.ts', kind: 'file', bytes: 5, mayRun: false, digest: digest('zz'), changedAt: 1 }]);
+    const result = await t.answer(() => {});
+    expect(result).toMatchObject({ changed: [] });
+    expect(t.names()).toEqual([]);
+    expect(t.project.of(t.threadId)).toMatchObject({ isUnseen: true });
+  });
+
+  it('gets no deletion for files that it only does not name', async () => {
+    const t = shopGround(SHOP);
+    await t.begin();
+    list(t, (entries) => entries.filter(({ path: name }) => name !== 'old.ts'));
+    await t.answer(() => {});
+    expect(t.names()).toEqual([]);
+    list(t, () => []);
+    await t.answer(() => {});
+    expect(t.names()).toEqual([]);
+  });
+
+  it('gets no change for a digest that is not true', async () => {
+    const t = shopGround(SHOP);
+    await t.begin();
+    list(t, (entries) => entries.map((entry) => (entry.path === 'src/cart.ts' ? { ...entry, digest: digest('other') } : entry)));
+    await t.answer(() => {});
+    expect(t.names()).toEqual([]);
+  });
+
+  it('gets the text onto the card that was fetched, with the digest of that', async () => {
+    const t = shopGround(SHOP);
+    await t.begin();
+    list(t, (entries) => entries.map((entry) => (entry.path === 'src/cart.ts' ? { ...entry, digest: digest('said') } : entry)));
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'fetched\n' }));
+    expect(t.names()).toEqual(['src/cart.ts']);
+    const versions = t.rows.versions(t.threadId).map((version) => version.digest);
+    expect(versions).toEqual([digest('fetched\n')]);
+  });
+
+  it('gets no suggestion for a version that the owner did not want, whatever it calls it', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+    t.changes.discard(t.card()!.id);
+    list(t, (entries) => entries.map((entry) => (entry.path === 'src/cart.ts' ? { ...entry, digest: digest('three') } : entry)));
+    await t.answer(() => {});
+    expect(t.names()).toEqual([]);
+  });
+
+  it('hides only its own work when it says that nothing has changed', async () => {
+    const t = shopGround(SHOP);
+    await t.begin();
+    const before = new Map<string, WalkEntry>();
+    list(t, (entries) => entries.map((entry) => (before.set(entry.path, entry), entry)));
+    await t.answer(() => {});
+    list(t, (entries) => entries.map((entry) => before.get(entry.path) ?? entry));
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+    expect(t.names()).toEqual([]);
+    t.lies = {};
+    await t.answer(() => {});
+    expect(t.names()).toEqual(['src/cart.ts']);
+  });
+});
+
+describe('what the owner did not take', () => {
+  it('does not come by itself, and comes again after a tap', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n', 'new.ts': 'new\n' }), { agent: 'grok' });
+    t.changes.discard(t.card()!.id);
+    await t.answer(() => {});
+    expect(t.names()).toEqual([]);
+    expect(t.project.of(t.threadId)?.look).toMatchObject({ notTaken: 2 });
+    expect((await t.begin()).begun?.told.notTaken).toEqual({ inBase: ['src/cart.ts'], others: 1 });
+    await t.project.change(t.threadId, { again: true });
+    expect(await t.find()).toEqual({ isNew: true });
+    expect(t.names()).toEqual(['new.ts', 'src/cart.ts']);
+    expect(t.file('new.ts')!.by.map(({ agent }) => agent)).toEqual(['grok']);
+  });
+
+  it('comes again after it was applied and undone, only after a tap', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+    const set = await t.apply();
+    expect(read(t.mac)['src/cart.ts']).toBe('two\n');
+    // Both sides have it now.
+    expect((await t.begin()).begun).toMatchObject({ here: { notes: [] }, told: { applied: { inBase: ['src/cart.ts'], others: 0 }, onMac: { others: 0, inBase: [] } } });
+    expect(await t.answer(() => {})).toMatchObject({ changed: [] });
+    await t.changes.undo(set.id);
+    expect(read(t.mac)['src/cart.ts']).toBe('one\n');
+    await t.answer(() => {});
+    expect(t.names()).toEqual([]);
+    expect(t.project.of(t.threadId)?.look).toMatchObject({ notTaken: 1 });
+    await t.project.change(t.threadId, { again: true });
+    await t.find();
+    expect(t.names()).toEqual(['src/cart.ts']);
+  });
+
+  it('comes by itself when it is another version', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+    t.changes.discard(t.card()!.id);
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'three\n' }));
+    expect(t.names()).toEqual(['src/cart.ts']);
+    expect(t.project.of(t.threadId)).not.toHaveProperty('look');
+  });
+});
+
+describe('more than one look can hold', () => {
+  it('lets the owner choose a part, and goes on with the rest', async () => {
+    const t = shopGround(SHOP);
+    const result = await t.answer((folder) => write(folder, {
+      ...some(200, (i) => `src/f${i}.ts`), ...some(99, (i) => `tests/f${i}.ts`), 'a.ts': 'a\n', 'b.ts': 'b\n',
+    }), { agent: 'grok' });
+    expect(result).toMatchObject({ changed: [] });
+    expect(t.names()).toEqual([]);
+    const here = t.project.of(t.threadId);
+    expect(here?.look?.tooMany).toEqual({ files: 301, groups: [{ folder: 'src', files: 200 }, { folder: 'tests', files: 99 }, { folder: '', files: 2 }] });
+    expect(here?.isUnseen).toBe(false);
+
+    await t.project.change(t.threadId, { part: ['tests', ''] });
+    expect(await t.find()).toEqual({ isNew: true });
+    expect(t.names()).toHaveLength(101);
+    expect(t.project.of(t.threadId)?.look?.tooMany).toEqual({ files: 301, groups: [{ folder: 'src', files: 200 }] });
+    await t.apply();
+    await t.answer(() => {}, { agent: 'claude' });
+    expect(t.names()).toHaveLength(200);
+    expect(t.project.of(t.threadId)).not.toHaveProperty('look');
+    // They were looked at before the second answer began.
+    expect(t.file('src/f1.ts')!.by.map(({ agent }) => agent)).toEqual(['grok']);
+  }, 60_000);
+
+  it('takes 300 at once', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((folder) => write(folder, some(300, (i) => `src/f${i}.ts`)));
+    expect(t.names()).toHaveLength(300);
+  }, 60_000);
+
+  it('goes by the size of the texts as well', async () => {
+    const t = shopGround(SHOP);
+    const large = 'x'.repeat(1_900_000);
+    await t.answer((folder) => write(folder, { 'src/a.txt': large, 'src/b.txt': large, 'docs/c.txt': large }));
+    expect(t.names()).toEqual([]);
+    expect(t.project.of(t.threadId)?.look?.tooMany).toEqual({ files: 3, groups: [{ folder: 'src', files: 2 }, { folder: 'docs', files: 1 }] });
+  });
+
+  it('looks into the chosen folder when there are more names than it looks at', async () => {
+    const t = shopGround({ ...SHOP, 'zoo/a.ts': 'a\n', 'zoo/b.ts': 'b\n' });
+    await t.begin();
+    const flood = (i: number): WalkEntry => ({ path: `data/${String(i).padStart(7, '0')}`, kind: 'file', bytes: 1, mayRun: false, digest: digest('x'), changedAt: 1 });
+    t.lies.walk = (line) => async (base, o) => {
+      const at = o.after === undefined ? 0 : Number(o.after.slice(5)) + 1;
+      if (!base.endsWith('/shop')) return line.walk(base, o);
+      return { entries: Array.from({ length: MACHINE_LIMITS.listed }, (_, i) => flood(at + i)), isAll: false, now: t.clock.now() };
+    };
+    await t.answer((folder) => {
+      write(folder, { 'zoo/a.ts': 'changed\n', 'data/0000000': 'x' });
+      fs.rmSync(path.join(folder, 'zoo/b.ts'));
+      // Not looked at, so nobody may say that it is gone.
+      fs.rmSync(path.join(folder, 'old.ts'));
+    });
+    expect(t.names()).toEqual([]);
+    const { tooMany } = t.project.of(t.threadId)!.look!;
+    expect(tooMany!.files).toBe(MACHINE_LIMITS.walkedNames);
+    expect(tooMany!.groups).toContainEqual({ folder: 'zoo', files: 0 });
+    await t.project.change(t.threadId, { part: ['zoo'] });
+    await t.find();
+    expect(t.names()).toEqual(['zoo/a.ts', 'zoo/b.ts']);
+  }, 60_000);
+});
+
+it('lets Git in the workspace do what it wants, and looks only at files', async () => {
+  const t = shopGround(SHOP);
+  await t.answer((folder) => {
+    write(folder, { 'src/cart.ts': 'two\n' });
+    execFileSync('git', ['-C', folder, '-c', 'user.name=x', '-c', 'user.email=x@localhost', 'commit', '-qam', 'Done']);
+    fs.rmSync(path.join(folder, '.git'), { recursive: true });
+  });
+  expect(t.names()).toEqual(['src/cart.ts']);
+});
