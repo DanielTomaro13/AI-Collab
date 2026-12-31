@@ -411,9 +411,10 @@ export function workspaceRoutes(app: Hono, desk: Desk, o: WorkspacePageOptions):
   });
 
   app.get(`${HOME}/delete`, async (c) => {
-    ws.setup();
+    const isLeftover = own.hasLeftover();
+    if (!isLeftover) ws.setup();
     return desk.show(c, deleteAllSheet(base, {
-      count: (await own.list()).length, bytes: await bytesOnDisk(own.place.folder.dir), isShared: own.isShared(),
+      count: isLeftover ? null : (await own.list()).length, bytes: await bytesOnDisk(own.place.folder.dir), isShared: own.isShared(),
     }));
   });
   app.post(`${HOME}/delete`, (c) =>

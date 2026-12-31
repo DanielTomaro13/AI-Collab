@@ -18,7 +18,7 @@ export async function showMacPage(db: DbClient, start?: MacPageDeps['start']): P
   process.stdout.write('Do not pass it on. Keep this window open while you use the page. To end it, press Ctrl+C.\n');
   let tidies: NodeJS.Timeout | undefined;
   const close = (): void => {
-    tidies ??= setTimeout(() => process.stdout.write('\nIt takes away what it has begun. This can take half a minute.\n'), 1_500);
+    tidies ??= setTimeout(() => process.stdout.write('\nIt takes away what it has begun. This can take half a minute.\n'), 2_500);
     void page.close();
   };
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, close);

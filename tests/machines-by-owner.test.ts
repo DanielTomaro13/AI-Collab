@@ -5,8 +5,9 @@ import type { AdapterRegistry } from '../src/server/adapters/registry.js';
 import { DbClient } from '../src/server/db/client.js';
 import { aisHere, updateWords } from '../src/server/machines/ais-here.js';
 import { OwnMachines } from '../src/server/machines/by-owner.js';
-import { isElsewhere, lowerSetup, readSetup, writeSetup } from '../src/server/machines/setup.js';
-import type { WallCheck } from '../src/shared/machines.js';
+import type { VmPlace } from '../src/server/machines/places/vm.js';
+import { isElsewhere, lowerSetup, readSetup, writeSetup, writeWall } from '../src/server/machines/setup.js';
+import { isClosedOff, type WallCheck } from '../src/shared/machines.js';
 import { ground, later } from './machines-holding.js';
 import { SIZE } from './machines-made-up.js';
 import { npm, vmHere } from './vm-harness.js';
@@ -70,6 +71,34 @@ describe('the end of everything', () => {
     expect(readSetup(other, { ...config, paths: { ...config.paths, dbPath: otherPath } })).toMatchObject({ tag: theirs.tag });
   }, 20_000);
 
+  it('takes what is left from before an older backup, but never what another AI-Collab has set up', async () => {
+    const { vm, g, config, own, setUp } = await world();
+    await vm.place.prepare();
+    setUp();
+    // As after going back to a backup that knew nothing of workspaces.
+    g.db.run('DELETE FROM machine_setup');
+    expect(own.hasLeftover()).toBe(true);
+    const otherPath = path.join(g.root, 'other.db');
+    const other = new DbClient(otherPath);
+    later(() => other.close());
+    writeSetup(other, { ...config, paths: { ...config.paths, dbPath: otherPath } }, { place: 'vm', agents: ['claude'], size: SIZE, wall: GOOD }, 1);
+    expect(own.hasLeftover()).toBe(false);
+    await own.removeAll();
+    // Nor a folder that somebody named by mistake.
+    const theirs = path.join(g.root, 'Documents');
+    fs.mkdirSync(theirs);
+    fs.writeFileSync(path.join(theirs, 'letter.txt'), 'x');
+    const wrong = new OwnMachines(g.db, { ...config, paths: { ...config.paths, machinesDir: theirs } }, vmHere({}, { machinesDir: theirs }).place);
+    expect(wrong.hasLeftover()).toBe(false);
+    await wrong.removeAll();
+    expect(fs.readdirSync(theirs)).toEqual(['letter.txt']);
+    expect(vm.place.isReady()).toBe(true);
+    other.close();
+    fs.rmSync(otherPath);
+    await own.removeAll();
+    expect(fs.existsSync(vm.dir)).toBe(false);
+  }, 20_000);
+
   it('works too when the program does not answer any more', async () => {
     const { vm, g, config, own, used, setUp } = await world();
     await vm.place.prepare();
@@ -79,6 +108,54 @@ describe('the end of everything', () => {
     await own.removeAll();
     expect(fs.existsSync(vm.dir)).toBe(false);
     expect(readSetup(g.db, config)).toBeNull();
+  }, 20_000);
+});
+
+describe('making it', () => {
+  it('leaves nothing when it is stopped while it looks at the wall, and keeps what was there before', async () => {
+    const { vm, g, config, setUp } = await world();
+    let stopper = new AbortController();
+    const place: VmPlace = {
+      ...vm.place,
+      checkWall: async (_before, signal) => {
+        stopper.abort();
+        signal!.throwIfAborted();
+        return GOOD;
+      },
+    };
+    const own = new OwnMachines(g.db, config, place);
+    const next = { agents: ['claude' as const], size: SIZE };
+    await expect(own.make(next, () => {}, stopper.signal)).rejects.toThrow(/abort/i);
+    expect(fs.existsSync(vm.dir)).toBe(false);
+    expect(own.setup()).toBeNull();
+
+    await vm.place.prepare();
+    setUp();
+    stopper = new AbortController();
+    await expect(own.make(null, () => {}, stopper.signal)).rejects.toThrow(/abort/i);
+    expect(vm.place.isReady()).toBe(true);
+    expect(own.setup()!.wall).toEqual(GOOD);
+  }, 20_000);
+});
+
+describe('a yes of the owner', () => {
+  const VPN: WallCheck = { ...GOOD, lines: [...GOOD.lines, { to: 'vpn', found: 'open', sign: 'work' }] };
+
+  it('counts only where nothing else is open, and a workspace that is on goes off when it is taken back', async () => {
+    const { vm, g, own, used, setUp } = await world();
+    await vm.place.prepare();
+    setUp();
+    writeWall(g.db, { ...VPN, lines: [...VPN.lines, { to: 'home_network', found: 'open' }] });
+    own.goOn();
+    expect(own.setup()!.wall!.yesTo ?? []).toEqual([]);
+    writeWall(g.db, VPN);
+    own.goOn();
+    expect(isClosedOff(own.setup()!.wall)).toBe(true);
+    const { ref } = await used('Mine');
+    await vm.place.wake(ref);
+    await own.takeYesBack();
+    expect(isClosedOff(own.setup()!.wall)).toBe(false);
+    expect(await vm.place.list()).toEqual([{ ref, isOn: false }]);
   }, 20_000);
 });
 

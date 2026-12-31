@@ -70,7 +70,7 @@ ${isPossible ? html`<div class="btns wide">${act(`${base}/workspaces/make`, `Mak
   <a class="btn" href="${base}/workspaces/choose">Choose who, and how big</a></div>${update ? html`<p class="small">${update}</p>` : ''}`
     : missing?.canChange === false ? '' : html`<div class="btns wide">${checkAgain(base, 'main')}</div>`}
 ${isPossible ? whatToKnow() : ''}
-${leftover !== null ? html`<div class="card"><p>Something was loaded before and is not used. It takes ${inGb(leftover)}.</p><div class="btns">${act(`${base}/workspaces/delete`, 'Delete it')}</div></div>` : ''}
+${leftover !== null ? html`<div class="card"><p>Something from before is still here, and nothing uses it. It takes ${inGb(leftover)}.</p><div class="btns"><a class="btn danger-ink" href="${base}/workspaces/delete">Delete it</a></div></div>` : ''}
 ${more(base)}`,
   };
 }
@@ -341,8 +341,9 @@ ${isOn || isUsedThere ? html`<div class="btns">${act(`${at}/off`, 'Switch it off
   };
 }
 
-export function deleteAllSheet(base: string, { count, bytes, isShared }: { count: number; bytes: number; isShared: boolean }): Sheet {
-  const all = count === 0 ? 'No conversation has a workspace yet.' : `${count === 1 ? 'The workspace of one conversation goes' : `The workspaces of ${count} conversations go`}, with everything in ${count === 1 ? 'it' : 'them'}.`;
+/** `count`: null when nothing is set up, and something from before is still there. */
+export function deleteAllSheet(base: string, { count, bytes, isShared }: { count: number | null; bytes: number; isShared: boolean }): Sheet {
+  const all = count === null ? 'What is still here from before goes, with every workspace in it.' : count === 0 ? 'No conversation has a workspace yet.' : `${count === 1 ? 'The workspace of one conversation goes' : `The workspaces of ${count} conversations go`}, with everything in ${count === 1 ? 'it' : 'them'}.`;
   return {
     title: 'Delete everything?',
     body: html`${backToStart(base)}

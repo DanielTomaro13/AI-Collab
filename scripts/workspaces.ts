@@ -89,10 +89,11 @@ async function off(own: OwnMachines, wanted: string): Promise<string> {
 
 async function remove(own: OwnMachines, wanted: string, isSure: boolean): Promise<string> {
   if (wanted === 'all') {
-    if (!own.hasLeftover()) assertSetUp(own);
+    const isLeftover = own.hasLeftover();
+    if (!isLeftover) assertSetUp(own);
     const count = (await own.list()).length;
-    const goes = `${count === 0 ? 'No conversation has a workspace. ' : `The ${count === 1 ? 'workspace of one conversation goes' : `workspaces of ${count} conversations go`}, with everything in ${count === 1 ? 'it' : 'them'}. `}`
-      + (own.isShared() ? 'The program and Linux stay, because another AI-Collab on this Mac uses them.' : 'The program and Linux go too.');
+    const goes = `${isLeftover ? 'What is still here from before goes, with every workspace in it. ' : count === 0 ? 'No conversation has a workspace. ' : `The ${count === 1 ? 'workspace of one conversation goes' : `workspaces of ${count} conversations go`}, with everything in ${count === 1 ? 'it' : 'them'}. `}`
+      + (own.isShared() ? 'The program and Linux stay, because another AI-Collab on this Mac uses them.' : `The program and Linux go too. Together that is ${inGb(await bytesOnDisk(own.place.folder.dir))}.`);
     if (!isSure) throw new Error(`${goes} This cannot be undone. To do it: ${MACHINES_COMMAND} -- delete all --yes`);
     await own.removeAll();
     return 'Everything was deleted.\n';

@@ -400,6 +400,20 @@ describe('what is set up', () => {
     expect(setup()).toBeNull();
   });
 
+  it('offers to delete what is left of a try that failed', async () => {
+    const v = await open();
+    await vm.place.prepare();
+    fs.writeFileSync(path.join(vm.dir, 'large'), Buffer.alloc(2_000_000, 1));
+    await page();
+    expect(v.text).toContain('Something from before is still here, and nothing uses it.');
+    await v.press('Delete it');
+    expect(v.text).toContain('What is still here from before goes, with every workspace in it.');
+    await v.press('Delete everything');
+    expect(v.note).toBe('Everything was deleted.');
+    expect(fs.existsSync(vm.dir)).toBe(false);
+    expect(v.text).not.toContain('from before');
+  });
+
   it('says after a restore on another Mac that they have to be made again', async () => {
     const v = await openSetUp();
     mac!.db.run("UPDATE machine_setup SET home = '/another/folder'");

@@ -100,6 +100,7 @@ export function folderProblem(folder: VmFolder): string | null {
 
 /** Says that this folder is ours and may be deleted. */
 const OURS = 'AI-Collab workspaces.txt';
+export const isOurs = ({ dir }: VmFolder): boolean => fs.existsSync(path.join(dir, OURS));
 
 /** Makes what is missing of it. The caller has asked `folderProblem` before. */
 export function makeFolder(folder: VmFolder): void {
@@ -112,7 +113,7 @@ export function makeFolder(folder: VmFolder): void {
 
 /** Deletes everything about the workspaces, and nothing where the folder is not ours. Whoever calls it has deleted the machines. */
 export async function removeFolder(folder: VmFolder): Promise<void> {
-  if (!fs.existsSync(path.join(folder.dir, OURS))) return;
+  if (!isOurs(folder)) return;
   // Without this nobody can delete what is in it. The mark goes last, so that a second try can go on.
   if (fs.existsSync(folder.empty)) fs.chmodSync(folder.empty, 0o700);
   for (const name of await fs.promises.readdir(folder.dir)) {

@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isClosedOff, needsYes, WALL_WAYS, type MachineSize, type WallCheck } from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
@@ -8,7 +7,7 @@ import { PlaceTrouble, type MakeStep } from './places/types.js';
 import type { VmPlace } from './places/vm.js';
 import { forgetSetup, isElsewhere, isShared, lowerSetup, readSetup, writeSetup, writeWall, type SetupRecord } from './setup.js';
 import { MachineStore, type MachineRecord } from './store.js';
-import { isSetUp } from './vm-folder.js';
+import { isOurs, isSetUp } from './vm-folder.js';
 
 /**
  * What the owner does with workspaces on the Mac itself, on the page and in the Terminal. This runs in a process of its own
@@ -168,13 +167,14 @@ export class OwnMachines {
   /** Another AI-Collab on this Mac uses the same folder, so the program and what belongs to that one stay. */
   isShared = (): boolean => isShared(this.config);
 
-  /** What was loaded for workspaces that nobody has set up. */
-  hasLeftover = (): boolean => this.setup() === null && fs.existsSync(this.place.folder.dir) && !isSetUp(this.place.folder);
+  /** Something is in the folder, and nobody has set anything up: from a try that failed, or from before an older backup. */
+  hasLeftover = (): boolean => this.setup() === null && isOurs(this.place.folder) && !this.isShared();
 
   /** All workspaces with everything in them, the program and Linux. Afterwards nothing is set up here. */
   async removeAll(): Promise<void> {
     const { place, db } = this;
     const setup = this.setup();
+    if (!setup && !this.hasLeftover()) return;
     if (setup && this.isShared()) {
       await this.off();
       for (const { ref } of await place.list()) if (ref.includes(setup.tag)) await place.remove(ref);

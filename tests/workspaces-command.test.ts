@@ -91,7 +91,7 @@ describe('npm run workspaces', { timeout: 60_000 }, () => {
     expect(await vm.place.list()).toHaveLength(2);
     expect((await command('delete', one.id, '--yes')).text).toBe('The workspace of "Price list" was deleted.\n');
     expect(await vm.place.list()).toHaveLength(1);
-    expect((await command('delete', 'all')).text).toContain('The workspace of one conversation goes, with everything in it. The program and Linux go too. This cannot be undone.');
+    expect((await command('delete', 'all')).text).toContain('The workspace of one conversation goes, with everything in it. The program and Linux go too. Together that is less than 0.1 GB. This cannot be undone.');
     expect(fs.existsSync(vm.dir)).toBe(true);
     expect(await command('delete', 'all', '--yes')).toEqual({ ok: true, text: 'Everything was deleted.\n' });
     expect(fs.existsSync(vm.dir)).toBe(false);
