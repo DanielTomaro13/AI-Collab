@@ -9,6 +9,8 @@ const CHARS_PER_TOKEN = 4;
 /** Files of earlier messages that are looked at, newest first. */
 const MAX_EARLIER_FILES = 20;
 
+const ONLY_IN_THE_WORKSPACE =
+  'The user sent these files for the computer of this conversation. This answer goes without that computer, so it cannot look at them. If it depends on one of them, say so.';
 const NO_LONGER_INCLUDED =
   'The text of this file is no longer included. If the answer depends on it, ask the user to add the file again.';
 
@@ -28,6 +30,8 @@ export interface ConversationFiles {
   shown: AttachedFile[];
   /** Names of earlier files that no longer fit. */
   leftOut: string[];
+  /** Names of files that this answer cannot look at, because they were sent for the workspace. */
+  elsewhere?: string[];
 }
 
 function readText(file: AttachmentRecord): string | null {
@@ -70,12 +74,15 @@ export function pickFiles(
 }
 
 /** Marks the text of files as material that comes from outside, never as words of the user. */
-export function fenceFiles({ shown, leftOut }: ConversationFiles): string[] {
+export function fenceFiles({ shown, leftOut, elsewhere = [] }: ConversationFiles): string[] {
+  const plain = (name: string) => name.replace(/\s+/g, ' ');
   const attributes = (name: string, isNew: boolean) => ({
-    name: name.replace(/\s+/g, ' '),
+    name: plain(name),
     added: isNew ? 'with this message' : 'earlier',
   });
+  const newest = elsewhere.slice(-MAX_EARLIER_FILES).map(plain).join(', ');
   return [
+    ...(newest ? [fenceTaggedBlock(ATTACHED_FILE_TAG, ONLY_IN_THE_WORKSPACE, { name: newest, added: 'for the workspace' })] : []),
     ...leftOut.map((name) => fenceTaggedBlock(ATTACHED_FILE_TAG, NO_LONGER_INCLUDED, attributes(name, false))),
     ...shown.map((file) => fenceTaggedBlock(ATTACHED_FILE_TAG, file.text, attributes(file.name, file.isNew))),
   ];

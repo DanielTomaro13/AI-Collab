@@ -269,7 +269,7 @@ const StartRunSchema = z
   .refine(
     (v) =>
       ((v.content ?? v.prompt ?? '').trim().length > 0) ||
-      Boolean(v.attachments && v.attachments.length > 0),
+      Boolean(v.attachments?.length || v.givenFiles?.length),
     { message: 'Prompt content or at least one attachment is required.' },
   );
 
@@ -957,7 +957,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerWorkloadRoutes(app, authed, { repo, adapters });
   const savedTeams = registerSavedTeamRoutes(app, authed, { repo, config, adapters });
   registerSearchRoutes(app, authed, { db: repo.db });
-  registerAgainRoutes(app, authed, { config, repo, engine });
+  registerAgainRoutes(app, authed, { config, repo, engine, machines });
   registerWaitingRoutes(app, authed, waiting);
   const parts = {
     config,
@@ -975,7 +975,10 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerWorkflowRoutes(app, authed, parts);
   const connections = registerConnectionRoutes(app, authed, parts);
   registerScheduleRoutes(app, authed, parts, connections);
-  registerMemoryRoutes(app, authed, parts);
+  registerMemoryRoutes(app, authed, {
+    ...parts,
+    toldOfWorkspace: (threadId, agent) => (engine.machineHere(threadId)?.agents.includes(agent) ? machines.told(threadId) : ''),
+  });
   registerMachineRoutes(app, authed, parts);
   registerChangeRoutes(app, authed, { changes, repo });
 
@@ -1244,7 +1247,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     return c.json({ ok: true, thread });
   });
 
-  registerExportRoutes(app, authed, { repo });
+  registerExportRoutes(app, authed, { repo, machines });
 
   // ---------------------------------------------------------------------------
   // 8. Thread-Scoped SSE Event Stream (Last-Event-ID Replay + Heartbeat)

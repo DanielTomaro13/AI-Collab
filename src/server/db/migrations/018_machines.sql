@@ -57,7 +57,11 @@ CREATE TABLE machine_answers (
   agent_id TEXT NOT NULL,
   started_at INTEGER NOT NULL,
   ended_at INTEGER,
-  sent_bytes INTEGER
+  -- A MachineEnd, when the machine ended before the answer did.
+  ended_by TEXT,
+  sent_bytes INTEGER,
+  -- Finished files that were too many, so they have no row below.
+  more_made INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX machine_answers_thread ON machine_answers(thread_id);
 
@@ -71,6 +75,14 @@ CREATE TABLE given_files (
   given_at INTEGER NOT NULL
 );
 CREATE INDEX given_files_thread ON given_files(thread_id, given_at);
+
+-- What the app has put into from-you of the machine that is there now. Into the next one all of it goes again.
+CREATE TABLE machine_files (
+  machine_id TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+  source_id TEXT NOT NULL,                  -- of given_files or attachments
+  name TEXT NOT NULL,                       -- what it is called there
+  PRIMARY KEY (machine_id, source_id)
+);
 
 -- Finished files of an answer.
 CREATE TABLE made_files (
@@ -87,6 +99,16 @@ CREATE TABLE made_files (
 );
 CREATE INDEX made_files_message ON made_files(message_id, made_at);
 CREATE INDEX made_files_thread ON made_files(thread_id);
+
+-- What lay in results when the app last fetched from there. By this it knows what is new.
+CREATE TABLE machine_results (
+  machine_id TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  bytes INTEGER NOT NULL,
+  changed_at INTEGER NOT NULL,              -- by the clock of the machine
+  digest TEXT,                              -- NULL: it was not fetched
+  PRIMARY KEY (machine_id, name)
+);
 
 -- ThreadMachine: {"isOn":true,"knowsYou":false}. NULL in every conversation so far.
 ALTER TABLE threads ADD COLUMN machine_json TEXT;

@@ -20,7 +20,13 @@ const NEW_CONVERSATION = { useUserProfile: true, profileId: null, briefMd: '', d
  * room can get less of its notes, and then its answer says so.
  */
 export function whatGoesAlong(
-  { repo, adapters, memory }: { repo: Repository; adapters: Pick<AdapterRegistryLike, 'roomOf'>; memory: Memory },
+  { repo, adapters, memory, workspace }: {
+    repo: Repository;
+    adapters: Pick<AdapterRegistryLike, 'roomOf'>;
+    memory: Memory;
+    /** What this AI is told about its workspace in the conversation. Empty: it has none there. */
+    workspace: string;
+  },
   { agent, thread }: { agent: ProviderId; thread: ThreadRecord | null },
 ): GoesAlong {
   const here = thread ?? NEW_CONVERSATION;
@@ -42,6 +48,7 @@ export function whatGoesAlong(
   };
 
   const parts = [
+    { title: 'The workspace', text: workspace },
     { title: 'Remembered', text: standing.text },
     { title: `Its job in the team “${team?.name}”`, text: job },
     {
@@ -50,5 +57,9 @@ export function whatGoesAlong(
     },
     ...notes.map(({ what, text, fence }) => ({ title: titles[what], text: fence(text) })),
   ];
-  return { parts: parts.filter(({ text }) => text !== ''), leftOut: standing.leftOut };
+  return {
+    parts: parts.filter(({ text }) => text !== ''),
+    leftOut: standing.leftOut,
+    ...(here.machine?.isOn && !here.machine.knowsYou ? { staysOut: true as const } : {}),
+  };
 }

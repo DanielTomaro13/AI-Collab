@@ -11,10 +11,13 @@ on:
       - "src/server/sandbox/**"
       - "src/server/connections/**"
       - "!src/server/connections/mac-page*"
+      - "src/server/machines/**"
+      - "src/shared/machines.ts"
       - "tests/real-*.ts"
       - "tests/stand-in-*.ts"
       - "tests/connected-engine.ts"
       - "tests/connections-harness.ts"
+      - "tests/machines-engine.ts"
       - "tests/e2e/connected.ts"
       - "tests/e2e/whole-way.spec.ts"
   workflow_dispatch:
@@ -94,3 +97,50 @@ jobs:
           AI_COLLAB_REAL_AGY_SANDBOX=strict \
           PLAYWRIGHT_CHANNEL=chrome \
           npx playwright test whole-way --project="iPhone 15"
+
+  # A job of its own, because of its long waits. The workspace is a pretend one here, a folder on this computer:
+  # it is about the programs, which have to take the five tools, their sizes, many calls and a long wait.
+  workspace:
+    name: The same four in a workspace
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js 25.x
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "25.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install the CLIs
+        run: |
+          npm install --global @anthropic-ai/claude-code @xai-official/grok@1 @openai/codex
+          brew install --cask antigravity-cli grok-build
+
+      - name: Run Claude, Grok 1 and Codex in a workspace
+        run: |
+          grok="$(npm prefix --global)/bin/grok"
+          "$grok" --version | grep '^grok 1\.'
+          for program in claude codex; do command -v "$program"; done
+          AI_COLLAB_REAL_CLAUDE="$(command -v claude)" \
+          AI_COLLAB_REAL_GROK="$grok" \
+          AI_COLLAB_REAL_CODEX="$(command -v codex)" \
+          npx vitest run tests/real-machine.test.ts
+
+      - name: Run Grok 2 in a workspace
+        if: ${{ !cancelled() }}
+        run: |
+          grok="$(brew --prefix)/bin/grok"
+          "$grok" --version | grep '^grok 2\.'
+          AI_COLLAB_REAL_GROK="$grok" npx vitest run tests/real-machine.test.ts
+
+      - name: Run Antigravity in a workspace, inside the Mac sandbox
+        if: ${{ !cancelled() }}
+        run: |
+          command -v agy
+          AI_COLLAB_REAL_AGY="$(command -v agy)" AI_COLLAB_REAL_AGY_SANDBOX=strict npx vitest run tests/real-machine.test.ts

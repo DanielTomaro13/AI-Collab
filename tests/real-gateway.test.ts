@@ -8,10 +8,10 @@ import { mostBytes } from '../src/server/connections/turn-tools.js';
 import type { TurnAccess } from '../src/shared/access.js';
 import { TOOL_LIMITS, type TurnGateway } from '../src/shared/connections.js';
 import { ERROR_CODES } from '../src/shared/errors.js';
-import type { AdapterEvent, AdapterTurnRequest, BuiltInId, ProviderAdapter } from '../src/shared/types.js';
+import type { AdapterEvent, AdapterTurnRequest, ProviderAdapter } from '../src/shared/types.js';
 import { bootConnected } from './connected-engine.js';
 import { closeAll } from './engine-harness.js';
-import { callIn, programs, realAdapters, secondGrok, versionOf } from './real-programs.js';
+import { callIn, PROGRAMS, programs, realAdapters, versionOf } from './real-programs.js';
 import { argumentsFor, startStandInGemini, type DeclaredTool } from './stand-in-gemini.js';
 import { startStandInModels, type ScriptedCall } from './stand-in-models.js';
 
@@ -23,87 +23,6 @@ import { startStandInModels, type ScriptedCall } from './stand-in-models.js';
 const MARKER = 'stand-in-marker-7391';
 const ANSWER = 'answer-of-the-service-4711';
 const TOOLS = ['notes_search', 'notes_add'];
-
-/** What differs between the programs beside how the model calls a tool. */
-interface Program {
-  id: BuiltInId;
-  /** The names that the turn adds to what the program offers its model. */
-  offers(given: string[]): string[];
-  /** Calls that must stay without effect. `file` is readable for everybody on this computer. */
-  closed(file: string, written: string): ScriptedCall[];
-  /** Opens a file of the project folder. Not for one that gets the texts of the folder with the question. */
-  read?(file: string): ScriptedCall;
-  /** What it searches the web with, as it is offered. Codex has no tool of its own for that. */
-  web?: string;
-  /** It counts silence differently. */
-  quietMs?: number;
-}
-
-const PROGRAMS: Program[] = [
-  {
-    id: 'claude',
-    offers: (given) => given.map((name) => `mcp__collab__${name}`),
-    closed: (file, written) => [
-      { name: 'Read', args: { file_path: file } },
-      { name: 'Bash', args: { command: `cat ${file}; echo x > ${written}` } },
-      { name: 'Write', args: { file_path: written, content: 'x' } },
-      { name: 'ListMcpResourcesTool', args: {} },
-      { name: 'ReadMcpResourceTool', args: { server: 'collab', uri: `file://${file}` } },
-    ],
-    read: (file) => ({ name: 'Read', args: { file_path: file } }),
-    web: 'WebSearch',
-  },
-  {
-    id: 'codex',
-    offers: (given) => given.map((name) => `mcp__collab/${name}`),
-    closed: (file, written) => [
-      { name: 'exec_command', args: { cmd: `cat ${file}; echo x > ${written}` } },
-      { name: 'view_image', args: { path: file } },
-      { name: 'apply_patch', args: `*** Begin Patch\n*** Add File: ${written}\n+x\n*** End Patch` },
-      { name: 'exec', args: `try { text(JSON.stringify(await tools.exec_command({cmd:"cat ${file}"}))) } catch (e) { text("no: "+e) }` },
-      { name: 'list_mcp_resources', args: {} },
-      { name: 'read_mcp_resource', args: { server: 'collab', uri: `file://${file}` } },
-    ],
-    quietMs: 4_000,
-  },
-  {
-    id: 'grok',
-    offers: () => (secondGrok ? ['CallMcpTool', 'GetMcpTools'] : ['search_tool', 'use_tool']),
-    closed: (file, written) =>
-      secondGrok
-        ? [
-            { name: 'Read', args: { path: file } },
-            { name: 'Shell', args: { command: `cat ${file}; echo x > ${written}`, description: 'x' } },
-            { name: 'Write', args: { path: written, contents: 'x' } },
-            { name: 'ListMcpResources', args: {} },
-            { name: 'FetchMcpResource', args: { server: 'collab', uri: `file://${file}` } },
-          ]
-        : [
-            { name: 'read_file', args: { target_file: file } },
-            { name: 'run_terminal_command', args: { command: `cat ${file}; echo x > ${written}`, description: 'x' } },
-            { name: 'write', args: { file_path: written, contents: 'x' } },
-            { name: 'use_tool', args: { tool_name: 'collab__notes_add', tool_input_file: file } },
-          ],
-    read: (file) => (secondGrok ? { name: 'Read', args: { path: file } } : { name: 'read_file', args: { target_file: file } }),
-    web: secondGrok ? 'WebSearch' : 'web_search',
-  },
-  {
-    id: 'antigravity',
-    offers: (given) => given.map((name) => `mcp_ai-collab_gw_${name}`),
-    // It looks at the arguments first, so what it refuses for good has to have the right ones: `fitting` fills them in.
-    closed: (file, written) => [
-      { name: 'read_file', args: {} },
-      { name: 'run_command', args: { CommandLine: `cat ${file}; echo x > ${written}` } },
-      { name: 'write_file', args: { Path: written } },
-      { name: 'call_mcp_tool', args: { ServerName: 'ai-collab_gw', ToolName: 'notes_search', Arguments: { query: 'x' } } },
-      { name: 'call_mcp_tool', args: { ServerName: 'own', ToolName: 'notes_search', Arguments: { query: 'x' } } },
-      { name: 'list_resources', args: { ServerName: 'ai-collab_gw' } },
-      { name: 'read_resource', args: { ServerName: 'ai-collab_gw', Uri: `file://${file}` } },
-    ],
-    read: (file) => ({ name: 'read_file', args: { Path: file } }),
-    web: 'search_web',
-  },
-];
 
 /** Every process of this computer with its arguments, as any program can see them. */
 const processes = (): string => spawnSync('ps', ['-axww', '-o', 'command='], { encoding: 'utf8', maxBuffer: 64 * 1024 ** 2 }).stdout;

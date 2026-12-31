@@ -197,6 +197,16 @@ export type LinkedWork = AgentWork & Required<Pick<AgentWork, 'share'>>;
 
 export type WorkloadScope = { days: WorkloadDays } | { threadId: string; since: number };
 
+/** How long at least one of them was going on. */
+function timeIn(spans: [from: number, to: number][]): number {
+  let [sum, until] = [0, 0];
+  for (const [from, to] of spans.sort(([a], [b]) => a - b)) {
+    sum += Math.max(0, to - Math.max(from, until));
+    until = Math.max(until, to);
+  }
+  return sum;
+}
+
 /** Who did what and how much, and who is at work now. */
 export class WorkloadService {
   /** Words of finished answers. Their texts do not change, and counting is most of the work. */
@@ -246,11 +256,13 @@ export class WorkloadService {
   listJobs(agent: ProviderId, limit: number): AgentJob[] {
     const now = this.now();
     const asked = listAsked(this.repo);
-    type JobRow = AgentStep & { threadId: string; threadTitle: string; modelId: string | null; partJson: string | null };
+    type JobRow = AgentStep & { threadId: string; threadTitle: string; modelId: string | null; partJson: string | null; machineJson: string };
     return this.repo.db
       .all<JobRow>(
         `SELECT ${STEP_COLUMNS}, m.thread_id AS threadId, t.title AS threadTitle, m.model_id AS modelId,
-           json_extract(r.config_snapshot, '$.extras.partOf') AS partJson
+           json_extract(r.config_snapshot, '$.extras.partOf') AS partJson,
+           (SELECT json_group_array(json_array(s.started_at, s.ended_at)) FROM machine_steps s
+             WHERE s.message_id = m.id AND s.ended_at IS NOT NULL) AS machineJson
          FROM messages m JOIN threads t ON t.id = m.thread_id LEFT JOIN runs r ON r.id = m.run_id
          WHERE m.role = 'assistant' AND m.agent_id = ? AND m.kind IN (SELECT value FROM json_each(?))
            AND NOT (m.status = 'completed' AND m.latency_ms IS NULL) AND (m.queued_at IS NULL OR m.got_place_at IS NOT NULL)
@@ -263,6 +275,7 @@ export class WorkloadService {
         const step = measureStep({ ...row, runActive: Boolean(row.runActive) }, now, asked);
         if (!step) return [];
         const { threadId, threadTitle, modelId } = row;
+        const machineMs = timeIn(JSON.parse(row.machineJson) as [number, number][]);
         return {
           messageId: step.id,
           threadId,
@@ -272,6 +285,7 @@ export class WorkloadService {
           status: step.status === 'streaming' && !step.running ? 'interrupted' : step.status,
           startedAt: step.start,
           workingMs: step.end - step.start,
+          ...(machineMs > 0 ? { machineMs } : {}),
           modelId,
           byItself: titleOfWhatRanAlone(JSON.parse(row.partJson ?? 'null') as RunExtras['partOf'] | null),
         };

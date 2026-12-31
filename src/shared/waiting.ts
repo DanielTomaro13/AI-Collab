@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MessageSkillsSchema } from './library.js';
+import { MACHINE_LIMITS } from './machines.js';
 import { parseMentions, type LinkedMention } from './mentions.js';
 import type { ThreadTeam } from './saved-teams.js';
 import {
@@ -23,6 +24,8 @@ export const MessageForLaterSchema = z.object({
   councilConfig: CouncilConfigSchema.partial().optional(),
   relayConfig: z.array(RelayStepConfigSchema).max(6).optional(),
   attachments: MessageAttachmentsSchema.optional(),
+  /** Files for the workspace, by the ids they got when they were given. */
+  givenFiles: z.array(z.string().min(1).max(64)).max(MACHINE_LIMITS.filesInMessage).optional(),
   skills: MessageSkillsSchema.optional(),
 });
 export type MessageForLater = z.infer<typeof MessageForLaterSchema> & {
@@ -40,7 +43,7 @@ export const QueueMessageSchema = MessageForLaterSchema.extend({
   /** Whose limits have to reset first. */
   agents: z.array(ProviderIdSchema).max(4).default([]),
 })
-  .refine((v) => v.content.trim().length > 0 || (v.attachments?.length ?? 0) > 0, {
+  .refine((v) => v.content.trim().length > 0 || Boolean(v.attachments?.length || v.givenFiles?.length), {
     message: 'Write a message first.',
   })
   .refine((v) => v.waitsFor === 'answer' || v.agents.length > 0, {

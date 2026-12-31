@@ -12,13 +12,16 @@ import type { DbClient } from '../db/client.js';
 import type { Logger } from '../logger.js';
 import { assertNothingElseUsed, needsMac } from './apart.js';
 import { MachineEnded, WithoutMachine } from './ended.js';
-import { dropGiven, dropOldGiven, keepGiven, sendGiven } from './given.js';
-import { Holder, type Hold, type HolderDeps } from './holder.js';
+import { dropGiven, dropOldGiven, giveAgain, keepGiven, sendGiven } from './given.js';
+import { Holder, type Hold, type HolderDeps, type Woken } from './holder.js';
+import { putIn } from './into.js';
 import { madeDirOf, offersDelete, tidyMachines, tidyMade } from './keeper.js';
 import { LineEnded, Refused, type MachineLine } from './line.js';
+import { fetchMade } from './made.js';
 import { placeFor } from './places/index.js';
 import { PlaceTrouble, type Place } from './places/types.js';
 import { isElsewhere, lowerSetup, readSetup, shownSetup, writeWall, type SetupRecord } from './setup.js';
+import { stateOf } from './state.js';
 import { MachineStore, shownMade, type MachineRecord } from './store.js';
 import { machineParagraph } from './texts.js';
 import { MachineTurn, type TurnDeps } from './turn.js';
@@ -46,6 +49,8 @@ export interface MachinesDeps {
 const STEPS_SHOWN = 100;
 /** A look at what runs now is for a screen that asks again soon. */
 const LINES_MS = 2_000;
+/** So many of the newest commands the next AI is told of. */
+const COMMANDS_TOLD = 5;
 
 const refuse = (message: string, problem?: MachineCode, status = 409): AppError =>
   new AppError({ code: status === 404 ? ERROR_CODES.NOT_FOUND : ERROR_CODES.VALIDATION_ERROR, message, status, problem });
@@ -64,7 +69,7 @@ function whileWanted<T>(what: Promise<T>, signal: AbortSignal): Promise<T> {
 /** A computer of its own for the agents of each conversation, where the owner has set that up on the Mac. */
 export function createMachines(deps: MachinesDeps): Machines {
   const { db, config, clock, logger, publish } = deps;
-  const { machinesDir, madeDir } = config.paths;
+  const { machinesDir, madeDir, attachmentsDir } = config.paths;
   const store = new MachineStore(db);
   const gateway = new GatewayServer();
   /** What a run holds. The step that tells it to go on with another answer gets the same one. */
@@ -175,6 +180,23 @@ export function createMachines(deps: MachinesDeps): Machines {
     }
   }
 
+  /** What the owner has sent goes in, and the AI is told what is there. */
+  async function furnish(
+    { line, found }: Woken, hold: Hold, { threadId, runId, signal }: { threadId: string; runId: string; signal: AbortSignal },
+  ): Promise<{ state: string; notices: string[] }> {
+    const { machineId } = hold;
+    const put = await putIn({ store, attachmentsDir, madeDir }, { machineId, threadId, line, signal, begins: () => hold.doing('Putting in what you sent') });
+    const question = store.questionOf(runId);
+    const { madeAt } = recordOf(machineId);
+    const state = await stateOf(line, {
+      isEmptyAgain: found === 'lost', put, signal,
+      sentNow: store.sentIn(threadId).filter(({ messageId }) => messageId === question),
+      // Those of an earlier one say nothing about this one.
+      steps: store.lastCommands(machineId, madeAt, COMMANDS_TOLD),
+    });
+    return { state, notices: put.leftOut.map(({ file, why }) => `“${file.name}” did not go into the workspace. ${why}`) };
+  }
+
   async function openTurn(o: Parameters<Machines['openTurn']>[0]): Promise<MachineTurnOpen | null> {
     const { threadId, runId, messageId, agent, signal } = o;
     const now = here();
@@ -193,6 +215,16 @@ export function createMachines(deps: MachinesDeps): Machines {
     const { machineId, signal: ended } = hold;
     const over = AbortSignal.any([ended, signal]);
     const woken = await whileWanted(hold.wake(), over);
+    let furnished: Awaited<ReturnType<typeof furnish>>;
+    try {
+      furnished = await furnish(woken, hold, { threadId, runId, signal: over });
+    } catch (error) {
+      if (over.aborted) throw over.reason;
+      if (!(error instanceof LineEnded)) throw error;
+      const away = new MachineEnded('away');
+      await now.holder.stop(machineId, away);
+      throw away;
+    }
     const of = { threadId, runId, messageId, agent };
     store.answerBegins({ ...of, machineId }, clock.now());
     const turn = new MachineTurn(
@@ -209,8 +241,12 @@ export function createMachines(deps: MachinesDeps): Machines {
       way.close();
       try {
         await turn.close(isStopped);
+        const more = isStopped || woken.line.ended ? 0 : await fetchMade(
+          { store, madeDir, now: () => clock.now(), failed: (error) => logger.warn('workspace_result_not_fetched', { runId, error: String(error) }) },
+          { machineId, ...of }, woken.line,
+        );
         await stopping;
-        store.answerEnds(messageId, clock.now());
+        store.answerEnds(messageId, { by: ended.aborted ? (ended.reason as MachineEnded).why : null, more }, clock.now());
       } catch (error) {
         logger.warn('workspace_answer_not_closed', { runId, error: String(error) });
       }
@@ -226,7 +262,8 @@ export function createMachines(deps: MachinesDeps): Machines {
       await close({ isStopped: true });
       throw over.reason as Error;
     }
-    return { gateway: way, paragraph: machineParagraph({ folders: woken.folders }), signal: ended, close };
+    const { state, notices } = furnished;
+    return { gateway: way, paragraph: machineParagraph({ folders: woken.folders, state }), notices, signal: ended, close };
   }
 
   async function endRun(runId: string, { isStopped = false }: { isStopped?: boolean } = {}): Promise<void> {
@@ -248,6 +285,13 @@ export function createMachines(deps: MachinesDeps): Machines {
     agentsFor(threadId) {
       const now = setup();
       return now?.isOn && store.switchOf(threadId)?.isOn && here() ? now.agents : [];
+    },
+    told(threadId) {
+      const known = here();
+      if (!known) return '';
+      const ref = store.ofThread(threadId)?.ref;
+      // A pretend one has its folder only once it is there. In a real one it is always the same.
+      return machineParagraph({ folders: ref || known.place.kind === 'vm' ? known.place.folders(ref ?? '') : { work: '/work' } });
     },
     openTurn,
     endRun,
@@ -379,12 +423,19 @@ export function createMachines(deps: MachinesDeps): Machines {
       if (!store.switchOf(threadId)?.isOn) throw refuse('Switch the workspace on first. Then it can take any file.');
       return keepGiven({ store, madeDir, now: () => clock.now() }, threadId, name, pieces);
     },
+    giveAgain: (threadId, messageId) => giveAgain({ store, madeDir, now: () => clock.now() }, threadId, messageId),
     takeBack: (threadId, id) => dropGiven({ store, madeDir }, { threadId, id }),
     givenIn: (threadId) => store.givenIn(threadId),
     answerOf(messageId) {
       const answer = store.answer(messageId);
-      return answer && { steps: store.stepsOf(messageId), made: store.madeIn(messageId).map(shownMade), sentBytes: answer.sentBytes };
+      if (!answer) return null;
+      const { sentBytes, endedBy, moreMade } = answer;
+      return {
+        steps: store.stepsOf(messageId), made: store.madeIn(messageId).map(shownMade), sentBytes,
+        ...(endedBy ? { endedBy } : {}), ...(moreMade > 0 ? { moreMade } : {}),
+      };
     },
+    countMade: (runId) => store.countMade(runId),
     made(id) {
       const file = store.oneMade(id);
       return file && { file: shownMade(file), path: file.stored === null ? null : path.join(madeDirOf(madeDir, file.threadId), file.stored) };

@@ -129,6 +129,14 @@ const TOOL_INSTRUCTIONS = [
   'Give the complete answer in your final message and send no other messages to the user.',
 ].join(' ');
 
+/** The same for a turn with a workspace, where all of that can be done, only not on the user's computer. */
+const WORKSPACE_INSTRUCTIONS = [
+  "You are answering in a chat app. You cannot run commands or read, write or list files on the user's computer, so never say that you did or will.",
+  `The tools in mcp__${GATEWAY_NAME} work on a computer of your own, which belongs to this conversation. There you run commands and read, write and change files. Say that something works only after you ran it there.`,
+  'A JavaScript tool, if you have one, reaches no files, programs or network: use it only for calculations.',
+  'Give the complete answer in your final message and send no other messages to the user.',
+].join(' ');
+
 /** No environment means no folder and no programs: patches and commands are refused by the CLI. */
 export const CODEX_ENVIRONMENTS_TOML = `# Written by AI-Collab: ChatGPT gets no access to this computer.
 include_local = false
@@ -263,6 +271,8 @@ export function buildCodexCliArgs(opts: {
   web?: boolean;
   images?: readonly string[];
   gateway?: Pick<TurnGateway, 'port'>;
+  /** The tools of the gateway are those of a workspace, and not of connections. */
+  hasWorkspace?: boolean;
 }): string[] {
   return [
     'exec',
@@ -282,7 +292,7 @@ export function buildCodexCliArgs(opts: {
     opts.quality === 'deep' ? 'high' : 'low',
     ...(opts.model !== undefined ? ['--model', opts.model] : []),
     ...(opts.images ?? []).flatMap((file) => ['--image', file]),
-    ...(opts.gateway ? gatewayArgs(opts.gateway) : []),
+    ...(opts.gateway ? gatewayArgs(opts.gateway, opts.hasWorkspace ? WORKSPACE_INSTRUCTIONS : TOOL_INSTRUCTIONS) : []),
   ];
 }
 
@@ -290,7 +300,7 @@ export function buildCodexCliArgs(opts: {
  * Connects the gateway for this one turn. Only the name of the variable with the key is an argument, because other
  * programs can see arguments. Without `direct_only_tool_namespaces` the tools could only be called from scripts.
  */
-function gatewayArgs(gateway: Pick<TurnGateway, 'port'>): string[] {
+function gatewayArgs(gateway: Pick<TurnGateway, 'port'>, instructions: string): string[] {
   const server = [
     `url=${JSON.stringify(gatewayUrl(gateway))}`,
     `bearer_token_env_var="${GATEWAY_KEY_ENV}"`,
@@ -303,7 +313,7 @@ function gatewayArgs(gateway: Pick<TurnGateway, 'port'>): string[] {
   return [
     `mcp_servers.${GATEWAY_NAME}={${server}}`,
     `features.code_mode.direct_only_tool_namespaces=["mcp__${GATEWAY_NAME}"]`,
-    `developer_instructions=${JSON.stringify(TOOL_INSTRUCTIONS)}`,
+    `developer_instructions=${JSON.stringify(instructions)}`,
   ].flatMap((setting) => ['-c', setting]);
 }
 
@@ -359,7 +369,7 @@ function withoutLogLines(stderr: string): string {
 }
 
 /** Maps what the CLI says went wrong to the app's codes, in plain words. */
-export function classifyCodexError(raw: string): ErrorEvent {
+export function classifyCodexError(raw: string, { hasWorkspace = false } = {}): ErrorEvent {
   const error = (code: string, message: string, retryable: boolean, resetsAtMs?: number): ErrorEvent => ({
     type: 'error',
     code,
@@ -372,7 +382,7 @@ export function classifyCodexError(raw: string): ErrorEvent {
   if (/required MCP servers failed to initialize/i.test(raw)) {
     return error(
       ERROR_CODES.CLI_EXIT_NONZERO,
-      'ChatGPT could not reach your connections, so it did not answer. Tap Retry.',
+      `ChatGPT could not reach ${hasWorkspace ? 'the workspace' : 'your connections'}, so it did not answer. Tap Retry.`,
       true,
     );
   }
@@ -829,6 +839,7 @@ export class CodexCliAdapter implements ProviderAdapter {
     },
   ): AsyncGenerator<AdapterEvent, boolean, void> {
     const { resolvedBinary, sandboxDir, codexHome, model, startedAt } = attempt;
+    const hasWorkspace = req.access?.machine === true;
     let wrapped;
     try {
       wrapped = await wrapWithSeatbelt({
@@ -840,6 +851,7 @@ export class CodexCliAdapter implements ProviderAdapter {
           web: req.access?.web,
           images: attempt.images,
           gateway: req.gateway,
+          hasWorkspace,
         }),
         provider: 'codex',
         sandboxDir,
@@ -946,7 +958,7 @@ export class CodexCliAdapter implements ProviderAdapter {
         const raw = reader.failure ?? withoutLogLines(ev.stderr);
         // After a call to a service the answer is not begun anew.
         if (!reader.text && !req.gateway?.used() && UNKNOWN_MODEL_RE.test(raw)) return true;
-        const failure = classifyCodexError(raw);
+        const failure = classifyCodexError(raw, { hasWorkspace });
         this.logger?.warn('codex_cli_failed', {
           exitCode: ev.code,
           errorCode: failure.code,

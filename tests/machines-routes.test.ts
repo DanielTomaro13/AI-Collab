@@ -248,7 +248,8 @@ describe('a finished file', () => {
     const of = { machineId: id, threadId: thread, runId: asked.id, messageId: answer!.id, digest: null };
     const here = t.store.addMade({ ...of, name: 'Preisliste „neu“.pdf', bytes: 3, stored: 'f1' }, 1);
     const large = t.store.addMade({ ...of, name: 'film.mp4', bytes: 340_000_000, stored: null }, 2);
-    expect((await at<object>(t, `/api/messages/${answer!.id}/steps`)).body).toMatchObject({
+    const { body } = await at<{ made: { id: string }[] }>(t, `/api/messages/${answer!.id}/steps`);
+    expect({ made: body.made.slice(0, 2) }).toMatchObject({
       made: [{ id: here.id, name: 'Preisliste „neu“.pdf', isHere: true }, { id: large.id, isHere: false }],
     });
     const res = await raw(t, `/api/made/${here.id}`);

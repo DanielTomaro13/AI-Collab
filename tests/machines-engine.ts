@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MachineStore } from '../src/server/machines/store.js';
-import type { MachineNews, MachineStep } from '../src/shared/machines.js';
-import type { ProviderId, ThreadRecord } from '../src/shared/types.js';
+import type { MachineNews, MachineStep, MadeFile } from '../src/shared/machines.js';
+import type { AttachmentRecord, ThreadRecord } from '../src/shared/types.js';
 import { bootEngine } from './engine-harness.js';
 
-/** The real server with mock agents, and with pretend workspaces that are set up. */
+/** The real server with mock agents or those in `agents`, and with pretend workspaces that are set up. */
 
 /** In a question it makes a stand-in run this command. */
 export const run = (command: string, why = 'Trying it out', wait?: number): string =>
@@ -13,7 +13,7 @@ export const run = (command: string, why = 'Trying it out', wait?: number): stri
 
 export type MachineEngine = Awaited<ReturnType<typeof bootMachines>>;
 
-export async function bootMachines({ env, ...opts }: Parameters<typeof bootEngine>[0] & { agents?: never; allowed?: ProviderId[] } = {}) {
+export async function bootMachines({ env, ...opts }: Parameters<typeof bootEngine>[0] = {}) {
   const t = await bootEngine({ ...opts, env: { ...env, AI_COLLAB_PRETEND_WORKSPACES: 'true' } });
   const { repo, config } = t.server;
   const store = new MachineStore(repo.db);
@@ -47,6 +47,26 @@ export async function bootMachines({ env, ...opts }: Parameters<typeof bootEngin
     },
     notices: (runId: string): string[] => t.events(runId, 'run.notice').map(({ payload }) => (payload as { message: string }).message),
     accessOf: (runId: string) => repo.getRun(runId)!.configSnapshot.access as import('../src/shared/access.js').RunAccessSnapshot,
+    /** A file from the message box, on its way into the workspace. */
+    async give(threadId: string, name: string, body: BodyInit): Promise<string> {
+      const res = await fetch(`${t.server.baseUrl}/api/threads/${threadId}/machine/files`, {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(name) }, body,
+      });
+      const { file, error } = (await res.json()) as { file?: { id: string }; error?: object };
+      if (!file) throw new Error(JSON.stringify(error));
+      return file.id;
+    },
+    /** One that was attached to a message, as the app stores it. */
+    attached(filename: string, mimeType: string, text: string): AttachmentRecord {
+      const id = crypto.randomUUID();
+      const dir = config.paths.attachmentsDir;
+      fs.mkdirSync(dir, { recursive: true });
+      const storagePath = path.join(dir, `${id}${path.extname(filename)}`);
+      fs.writeFileSync(storagePath, text);
+      return { id, messageId: '', filename, mimeType, sizeBytes: Buffer.byteLength(text), storagePath, createdAt: 1 };
+    },
+    /** What an answer has brought. */
+    made: (runId: string): MadeFile[] => t.messages(runId, 'reply').flatMap(({ id }) => t.server.machines.answerOf(id)?.made ?? []),
     /** Takes away from an agent, or from all. */
     lower: (o: object) => t.api('/api/machines', 'PATCH', o),
   };

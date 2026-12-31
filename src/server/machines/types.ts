@@ -12,6 +12,8 @@ export interface MachineTurnOpen {
   gateway: TurnGateway;
   /** Stands in the instructions, behind the facts of the turn. */
   paragraph: string;
+  /** What the owner should know before the answer comes, such as a file that did not go in. */
+  notices: string[];
   /** Aborted with a `MachineEnded` when the workspace is gone before the answer is written. */
   signal: AbortSignal;
   /** What it started ends, and what is finished is fetched. After a stop the workspace goes off at once instead. Never rejects. */
@@ -29,6 +31,8 @@ export interface Machines {
 
   /** Who may work in the workspace of this conversation now. Nobody: it is not set up, or it is off, or off here. */
   agentsFor(threadId: string): ProviderId[];
+  /** What an AI is told about the workspace of a conversation, before anybody knows what will be there. */
+  told(threadId: string): string;
   /**
    * The workspace of the conversation for one answer, awake. The run that asks first has it until `endRun`, and others wait.
    * Null: the owner chose not to wait for it. Rejects with a `MachineEnded`, or with the reason of `signal`.
@@ -69,10 +73,14 @@ export interface Machines {
   give(threadId: string, name: string, pieces: AsyncIterable<Uint8Array>): Promise<GivenFile>;
   /** Not after all. One that was sent stays. */
   takeBack(threadId: string, id: string): Promise<void>;
+  /** The files of a message once more, for the same question. Its ids are new. */
+  giveAgain(threadId: string, messageId: string): Promise<string[]>;
   /** Of all messages of a conversation. */
   givenIn(threadId: string): GivenFile[];
   /** Null: this answer had no workspace. */
   answerOf(messageId: string): MachineAnswer | null;
+  /** So many finished files the answers of a run have brought. */
+  countMade(runId: string): number;
   /** `path`: of the copy on the Mac. Null: there is none. */
   made(id: string): { file: MadeFile; path: string | null } | null;
 
@@ -95,6 +103,7 @@ const never = (): never => {
 /** Where nothing was set up. It changes nothing for anybody. */
 export const NO_MACHINES: Machines = {
   agentsFor: () => [],
+  told: () => '',
   openTurn: async () => null,
   endRun: async () => {},
   sendGiven: never,
@@ -115,8 +124,10 @@ export const NO_MACHINES: Machines = {
   download: async () => never(),
   give: async () => never(),
   takeBack: async () => {},
+  giveAgain: async () => [],
   givenIn: () => [],
   answerOf: () => null,
+  countMade: () => 0,
   made: () => null,
   recover: () => {},
   tidy: () => {},

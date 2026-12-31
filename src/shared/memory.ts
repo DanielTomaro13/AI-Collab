@@ -80,6 +80,8 @@ export interface GoesAlong {
   parts: { title: string; text: string }[];
   /** Lines that do not fit into the room of a linked AI. */
   leftOut: number;
+  /** The conversation has a workspace, and the owner has not let in what is known about them. */
+  staysOut?: true;
 }
 
 /** Chosen by the device, so that a request it repeats does not make a second line. */

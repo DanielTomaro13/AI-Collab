@@ -1,6 +1,7 @@
 import type { Env, Hono, MiddlewareHandler } from 'hono';
 import { exportFileName } from '../../shared/file-name.js';
 import type { Repository } from '../db/repo.js';
+import type { Machines } from '../machines/types.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
 import { formatConversation } from '../export.js';
 
@@ -8,7 +9,7 @@ import { formatConversation } from '../export.js';
 export function registerExportRoutes<E extends Env>(
   app: Hono<E>,
   authed: MiddlewareHandler,
-  { repo }: { repo: Repository },
+  { repo, machines }: { repo: Repository; machines: Pick<Machines, 'givenIn' | 'answerOf'> },
 ): void {
   app.get('/api/threads/:id/export', authed, (c) => {
     const id = c.req.param('id')!;
@@ -25,6 +26,8 @@ export function registerExportRoutes<E extends Env>(
         workItems: repo.listWorkItemsByThread(id),
         attachments: repo.listAttachmentsByThread(id),
         teamQuestions: repo.listTeamQuestions(id),
+        givenFiles: machines.givenIn(id),
+        workspaceOf: (messageId) => machines.answerOf(messageId),
       },
       c.req.query('timeZone'),
     );

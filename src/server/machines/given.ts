@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
@@ -49,6 +50,19 @@ export async function keepGiven(
     await fsp.rm(to, { force: true });
     throw error;
   }
+}
+
+/** The files of a message for another one with the same question, because each message keeps its own. */
+export async function giveAgain({ store, madeDir, now }: { store: MachineStore; madeDir: string; now(): number }, threadId: string, messageId: string): Promise<string[]> {
+  const ids: string[] = [];
+  for (const file of store.givenIn(threadId).filter((one) => one.messageId === messageId)) {
+    const id = MachineStore.newGivenId();
+    const to = givenPath(madeDir, { id, threadId });
+    // Without a whole copy it is missed when it should go in, and the owner hears it there.
+    await fsp.copyFile(givenPath(madeDir, { id: file.id, threadId }), to, fs.constants.COPYFILE_EXCL).catch(() => fsp.rm(to, { force: true }));
+    ids.push(store.addGiven({ id, threadId, name: file.name, bytes: file.bytes }, now()).id);
+  }
+  return ids;
 }
 
 export async function dropGiven({ store, madeDir }: { store: MachineStore; madeDir: string }, which: Parameters<MachineStore['dropGiven']>[0]): Promise<void> {

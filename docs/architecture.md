@@ -502,6 +502,7 @@ The app is in `src/web/`: `App.tsx` holds the state, `components/` the screens, 
   - Claude and Grok (`tests/real-clis.test.ts`) answer, read a file in the project folder, and get neither a file outside it, a file with passwords, nor a command. Both versions of Grok are also asked to read, list, and search around folders with unusual names, and must leave no text of a turn on the disk.
   - ChatGPT answers and reads no file.
   - With connections (`tests/real-gateway.test.ts`) all four see exactly the tools of the turn, call them, wait for a slow one, and get nothing else.
+  - In a workspace (`tests/real-machine.test.ts`) all four use its five tools, make 200 calls in one answer, wait 4 minutes for a command, and end with everything they started when the owner stops the answer. The workspace is a pretend one there, a folder on that Mac.
   - Antigravity (`tests/real-agy.test.ts`) answers, is refused every tool in a chat, reads only in the project folder, searches the web only when that is on, and keeps its limits when it is started in Auto mode. This runs with and without the sandbox.
 
 **Not covered:** real accounts, also at the services that can be connected and at the companies that can be linked, a linked AI on a Mac, what real models do with the prompts, a real iPhone or Android phone, and the delivery of notifications through Apple or Google. `npm run doctor -- --check-access` tests the limits on your own Mac with your own accounts.

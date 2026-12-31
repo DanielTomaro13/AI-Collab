@@ -5,6 +5,7 @@ import type { HookRegistry, ObserverEmitResult } from '../src/server/hooks/regis
 import { lowerSetup } from '../src/server/machines/setup.js';
 import { MACHINE_PROMPT_HASH } from '../src/server/machines/texts.js';
 import { MemoryStore } from '../src/server/memory/store.js';
+import { MACHINE_TOOLS } from '../src/shared/machines.js';
 import type { ProviderId } from '../src/shared/types.js';
 import { closeAll, type Call } from './engine-harness.js';
 import { bootMachines, run, type MachineEngine } from './machines-engine.js';
@@ -29,7 +30,7 @@ describe('one AI with a workspace', () => {
 
     expect(fs.readFileSync(t.at(thread, 'list.txt'), 'utf8')).toBe('one\n');
     const [call] = t.of('direct');
-    expect(toolsOf(call!)).toEqual(['workspace_run']);
+    expect(toolsOf(call!)).toEqual([...MACHINE_TOOLS]);
     expect(call!.system).toContain(TOLD);
     expect(call!.system).toContain(`Your folder is ${t.at(thread)}.`);
     expect(call!.system).not.toContain('connected services');
