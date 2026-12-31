@@ -754,7 +754,9 @@ const FeedView = memo(function FeedView({
     }
     const question = el.querySelector('.turn-block:last-of-type');
     // What could be remembered comes below the answer without moving it while somebody reads.
-    const below = question?.querySelector<HTMLElement>(':scope > .suggestion')?.offsetHeight ?? 0;
+    const line = question?.querySelector(':scope > .suggestion');
+    const above = line?.previousElementSibling;
+    const below = line && above ? line.getBoundingClientRect().bottom - above.getBoundingClientRect().bottom : 0;
     let target = el.scrollHeight - el.clientHeight - below;
     if (question && !toTheEndRef.current && !needsOwner) {
       const top = question.getBoundingClientRect().top - el.getBoundingClientRect().top;
