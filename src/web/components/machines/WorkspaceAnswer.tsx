@@ -7,7 +7,7 @@ import {
   describeSteps, describeWait, endOf, fileNameOf, formatMinutes, formatSize, goOnText, isWorthTrying, plainLine, stepEnd, stepTitle, tryItText, waysToOpen,
   whoCouldTry, whyStaysClosed,
 } from '../../lib/machines.js';
-import { hasChanged, isLost, sayTakenOut } from '../../lib/projects.js';
+import { hasChanged, isLost, mayWorkThere, sayTakenOut } from '../../lib/projects.js';
 import { openMade } from '../../lib/open-made.js';
 import { saveFile, saveFromAddress } from '../../lib/save-file.js';
 import { WorkspaceHere, type WorkspaceHereState } from '../../lib/use-workspaces.js';
@@ -158,7 +158,8 @@ export function WorkspaceDone({ message }: { message: MessageRecord }) {
   const isNewest = here.tryAfter === message.id;
   // With the workspace still on, it was the project that was taken away.
   const isOut = endedBy === 'taken' && answer.project !== undefined && here.switched?.isOn === true && here.news?.project?.state !== 'in';
-  const other = message.agentId && isNewest && here.switched?.isOn && isWorthTrying(message, steps, made) ? whoCouldTry({ ...here, agentId: message.agentId }) : null;
+  const ready = here.ready.filter((one) => mayWorkThere(one, here.news?.project, here.access));
+  const other = message.agentId && isNewest && here.switched?.isOn && isWorthTrying(message, steps, made) ? whoCouldTry({ ...here, ready, agentId: message.agentId }) : null;
   return (
     <>
       <ProjectNotes notes={notes} />

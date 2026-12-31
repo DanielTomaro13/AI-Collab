@@ -7,6 +7,7 @@ import type { ChangedFile, ChangeSet, FileReason, Tried } from '../src/shared/ch
 import {
   projectMissingWords, type MachineAnswer, type ProjectHere, type ProjectLook, type ProjectMissing, type ProjectOffer,
 } from '../src/shared/machines.js';
+import type { ProviderHealth, ProviderId } from '../src/shared/types.js';
 import { formatMoment } from '../src/shared/wording.js';
 import { ChangesSheet } from '../src/web/components/ChangesSheet.js';
 import { ProjectChoice } from '../src/web/components/machines/ProjectChoice.js';
@@ -23,8 +24,8 @@ import {
 import { projectState, type ProjectState } from '../src/web/lib/use-project.js';
 import { NO_WORKSPACE_HERE, WorkspaceHere, type WorkspaceHereState } from '../src/web/lib/use-workspaces.js';
 import * as yes from '../src/web/lib/yes.js';
-import { fakeMessage, fakeRun } from './e2e/fakes.js';
-import { fakeStep } from './e2e/fakes-machines.js';
+import { fakeMessage, fakeRun, fakeThread } from './e2e/fakes.js';
+import { FakeMachines, fakeStep } from './e2e/fakes-machines.js';
 
 /** A project in a workspace, on the screen: the words, what a tap sends, and what never happens without one. */
 
@@ -438,6 +439,20 @@ describe('at an answer', () => {
   it('the notes stay, whatever else it did', async () => {
     await done({ project: { name: 'shop', files: 412, notes: ['In: 412 files of “shop”. Left out: `node_modules`.', 'Brought in from your Mac: `src/price.ts`.'] } });
     expect([...place.querySelectorAll('.project-notes p')].map((one) => one.textContent)).toEqual(['In: 412 files of “shop”. Left out: node_modules.', 'Brought in from your Mac: src/price.ts.']);
+  });
+
+  it('somebody else can try it, but nobody who has to answer without the workspace', async () => {
+    const ready: ProviderId[] = ['claude', 'antigravity', 'grok'];
+    const providers = ready.map((provider) => ({ provider, enabled: true, ready: true, transport: 'cli-oneshot', capabilities: { machine: 'yes' } }) as unknown as ProviderHealth);
+    const { overview } = new FakeMachines({ thread: fakeThread() });
+    const state = { overview, providers, ready, tryAfter: 'm', switched: { isOn: true, knowsYou: false } };
+    const project = { machine: null, wait: null, project: here() };
+    await done({ steps: [fakeStep()] }, { ...state, access: accessOf(['antigravity']) });
+    expect(buttons()).toEqual(['Let Antigravity try it']);
+    await done({ steps: [fakeStep()] }, { ...state, news: project, access: accessOf(['antigravity']) });
+    expect(buttons()).toEqual(['Let Grok try it']);
+    await done({ steps: [fakeStep()] }, { ...state, news: project, access: accessOf(['antigravity', 'grok']) });
+    expect(buttons()).toEqual([]);
   });
 
   it('says that the project was taken out, and not the workspace', async () => {
