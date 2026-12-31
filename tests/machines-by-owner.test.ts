@@ -177,6 +177,9 @@ describe('a yes of the owner', () => {
     await expect(broken.check()).rejects.toThrow('Nobody could check it.');
     expect(await vm.place.list()).toEqual([{ ref, isOn: false }]);
     expect(isClosedOff(own.setup()!.wall)).toBe(false);
+    // Whoever cannot check it may not be able to switch it off either. Then the first of the two is told.
+    broken.place.list = async () => Promise.reject(new Error('It does not answer.'));
+    await expect(broken.check()).rejects.toThrow('Nobody could check it.');
   }, 20_000);
 });
 

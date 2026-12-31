@@ -48,21 +48,33 @@ const refusal = (work: Promise<unknown>): Promise<string> =>
 /** What one of the programs of this test does, whatever shell there is. */
 const node = (code: string): string => `'${process.execPath}' -e '${code}'`;
 
-describe('programs that have nothing to do with the helper', () => {
-  /** Runs it with these requests until it ends. It cannot end anybody here, and what it wanted to end is written down. */
-  async function endedBy(requests: object[]): Promise<{ said: unknown[]; ended: string[] }> {
+/** The number of a program that stands in a folder until the end of the test. */
+async function standsIn(folder: string, start: (command: string) => string[] = (command) => ['/bin/sh', '-c', command]): Promise<number> {
+  const at = tempDir();
+  const [command, ...args] = start(`cd '${folder}' && exec ${goesOn(path.join(at, 'one'))}`);
+  spawn(command!, args, { cwd: '/', stdio: 'ignore' });
+  return (await numbersIn(at, ['one'])).one!;
+}
+
+describe('programs that have nothing to do with the helper', { timeout: 60_000 }, () => {
+  /**
+   * Runs it with these requests until it ends. It cannot end anybody here, and what it wanted to end is written down. `from`:
+   * whoever starts it stands in this folder, and has started something else before.
+   */
+  async function endedBy(requests: object[], { env = {}, from }: { env?: Record<string, string>; from?: string } = {}): Promise<{ said: unknown[]; ended: string[] }> {
     const written = path.join(tempDir(), 'ended.txt');
     fs.writeFileSync(written, '');
     const only = `import fs from "node:fs"; process.kill = (pid, signal) => { if (signal !== 0) fs.appendFileSync(${JSON.stringify(written)}, pid + "\\n"); return true; };`;
-    const helper = spawn(process.execPath, ['--import', `data:text/javascript;base64,${Buffer.from(only).toString('base64')}`, ...helperArgs()], {
-      env: { ...process.env, AI_COLLAB_GROUPS: 'no' }, stdio: ['pipe', 'pipe', 'inherit'],
-    });
+    const start = [process.execPath, '--import', `data:text/javascript;base64,${Buffer.from(only).toString('base64')}`, ...helperArgs()];
+    const [command, ...args] = from ? ['/bin/sh', '-c', '(cd / && exec sleep 600) > /dev/null 2>&1 & (cd / && exec "$@"); kill $!', 'sh', ...start] : start;
+    const helper = spawn(command!, args, { cwd: from, env: { ...process.env, ...env, AI_COLLAB_GROUPS: 'no' }, stdio: ['pipe', 'pipe', 'inherit'] });
     const said: Buffer[] = [];
     helper.stdout.on('data', (part: Buffer) => said.push(part));
     helper.stdin.end(requests.map((request) => `${JSON.stringify(request)}\n`).join(''));
     await once(helper, 'close');
     const lines = (text: string): string[] => text.split('\n').filter(Boolean);
-    return { said: lines(Buffer.concat(said).toString()).map((line) => JSON.parse(line) as unknown), ended: lines(fs.readFileSync(written, 'utf8')) };
+    const ended = [...new Set(lines(fs.readFileSync(written, 'utf8')))];
+    return { said: lines(Buffer.concat(said).toString()).map((line) => JSON.parse(line) as unknown), ended };
   }
   const hello = (folder: string) => ({ id: 1, do: 'hello', folder, outputs: path.join(tempDir(), 'outputs'), limits: { ...MACHINE_LIMITS, quietMs: 60_000 } });
 
@@ -82,6 +94,39 @@ describe('programs that have nothing to do with the helper', () => {
       expect(await endedBy([hello(folder)]), folder).toEqual({ said: [{ id: 1, no: 'not_allowed' }], ended: [] });
     }
     expect(await endedBy([hello(path.join(tempDir(), 'work'))])).toEqual({ said: [{ id: 1, ok: expect.objectContaining({ way: 'marks' }) }], ended: [] });
+    // The way to the home folder can be a link.
+    const link = path.join(tempDir(), 'home');
+    fs.symlinkSync(tempDir(), link);
+    expect(await endedBy([hello(fs.realpathSync(link))], { env: { HOME: link } })).toEqual({ said: [{ id: 1, no: 'not_allowed' }], ended: [] });
+  });
+
+  const isWell = { said: [{ id: 1, ok: expect.objectContaining({ way: 'marks' }) }], ended: [] };
+
+  it('go on when they stand in the folder in a Terminal, because no command has one', async () => {
+    const folder = path.join(tempDir(), 'work');
+    fs.mkdirSync(folder);
+    // `script` gives it one. It takes nothing but a terminal or a pipe for its own input.
+    const inTerminal = `: | script ${onLinux ? '-qec "$1" /dev/null' : '-q /dev/null /bin/sh -c "$1"'}`;
+    const one = await standsIn(folder, (command) => ['/bin/sh', '-c', inTerminal, 'sh', command]);
+    expect(await endedBy([hello(folder)])).toEqual(isWell);
+    expect(isAlive(one)).toBe(true);
+    // Whoever has none there can have hidden from an earlier helper.
+    const other = await standsIn(folder);
+    expect((await endedBy([hello(folder)])).ended).toEqual([String(other)]);
+  });
+
+  it('go on when they stand behind a link that lies in the place of the folder', async () => {
+    const theirs = tempDir();
+    await standsIn(theirs);
+    const folder = path.join(tempDir(), 'work');
+    fs.symlinkSync(theirs, folder);
+    expect(await endedBy([hello(folder)])).toEqual(isWell);
+  });
+
+  it('go on when whoever started the app stands in the folder', async () => {
+    const folder = path.join(tempDir(), 'work');
+    fs.mkdirSync(folder);
+    expect(await endedBy([hello(folder)], { from: folder })).toEqual(isWell);
   });
 });
 
@@ -246,6 +291,15 @@ for (const way of ['groups', 'marks'] as const) {
 }
 
 describe.runIf(canGroup)('control groups (Linux only)', { timeout: 60_000 }, () => {
+  it('are all that ends with a command, also when it has ended before', async () => {
+    const m = await openMachine();
+    await m.line.run('w_1', 'echo 1');
+    const other = await standsIn(m.folders.work);
+    expect(await m.line.stop('w_1')).toMatchObject({ state: 'ended', left: 0 });
+    expect(await m.line.stopAll()).toBe(0);
+    expect(isAlive(other)).toBe(true);
+  });
+
   it('end also what has left the folder and forgotten everything', async () => {
     const m = await openMachine();
     await m.line.run('w_1', `there="$PWD"; cd /; env -i PATH="$PATH" perl -MPOSIX=setsid -e 'fork and exit; setsid; fork and exit; exec @ARGV' sh -c 'echo $$ > "$0/far.tmp"; mv "$0/far.tmp" "$0/far.pid"; exec sleep 600' "$there" > /dev/null 2>&1`);

@@ -38,6 +38,8 @@ const FIRST_QUIET_MS = 60_000;
 const LOOKS = 18;
 
 let folder = '';
+/** Whether whoever works in it can only be one of ours. */
+let isOurs = false;
 let outputs = '';
 let limits = {};
 /** By their name. The app chooses the names. */
@@ -155,14 +157,15 @@ const numbers = () => fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name
 function lineOf(pid) {
   const stat = quietly(() => fs.readFileSync(`/proc/${pid}/stat`, 'latin1'), '');
   // The name of the program stands in brackets and may hold any character.
-  const [state, parent, group] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-  return !stat || state === 'Z' ? null : { pid: Number(pid), parent: Number(parent), group: Number(group) };
+  const [state, parent, group, , terminal] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return !stat || state === 'Z' ? null : { pid: Number(pid), parent: Number(parent), group: Number(group), hasTerminal: terminal !== '0' };
 }
 
 /**
  * The next best way, for macOS and for a Linux where we may not make groups. A process belongs to a job by the mark in its
  * variables, by its process group, or because one of the job started it. What has shaken all that off but still works in the
- * folder is ended together with the last job. A process that also leaves the folder gets away.
+ * folder is ended together with the last job, unless it has a terminal: no job has one, but the shell of the owner does.
+ * A process that also leaves the folder gets away.
  */
 const marks = {
   of: (id) => `${folder}|${id}`,
@@ -178,11 +181,12 @@ const marks = {
     });
     const found = new Map();
     const run = (command, args) => spawnSync(command, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).stdout ?? '';
-    const columns = ['pid=', 'ppid=', 'pgid=', 'stat=', 'command='].flatMap((column) => ['-o', column]);
+    const columns = ['pid=', 'ppid=', 'pgid=', 'stat=', 'tty=', 'command='].flatMap((column) => ['-o', column]);
     for (const line of run('/bin/ps', ['-axEww', ...columns]).split('\n')) {
-      const [, pid, parent, group, state, rest] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s?(.*)$/.exec(line) ?? [];
+      const [, pid, parent, group, state, terminal, rest] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s?(.*)$/.exec(line) ?? [];
       if (!pid || state.startsWith('Z')) continue;
-      found.set(pid, { pid: Number(pid), parent: Number(parent), group: Number(group), at: '', text: ` ${rest} ` });
+      const hasTerminal = !terminal.startsWith('?');
+      found.set(pid, { pid: Number(pid), parent: Number(parent), group: Number(group), hasTerminal, at: '', text: ` ${rest} ` });
     }
     let last;
     for (const line of run('/usr/sbin/lsof', ['-w', '-a', '-u', String(process.getuid()), '-d', 'cwd', '-Fpn']).split('\n')) {
@@ -209,14 +213,15 @@ const marks = {
     const isLast = !job || [...jobs.values()].every((other) => other === job || !(other.state === 'running' || other.hasRest()));
     const groups = new Set((job ? [job] : [...jobs.values()]).map((one) => one.leader).filter(Boolean));
     const mark = ` ${MARK}=${job ? `${marks.of(job.id)} ` : marks.of('')}`;
-    const isInside = (at) => at === folder || at.startsWith(`${folder}/`);
+    const isInside = ({ at, hasTerminal }) => isOurs && !hasTerminal && (at === folder || at.startsWith(`${folder}/`));
     const found = new Set();
-    for (const { pid, group, at, text } of all) if (groups.has(group) || text.includes(mark) || (isLast && isInside(at))) found.add(pid);
+    const isMeant = (one) => groups.has(one.group) || one.text.includes(mark) || (isLast && isInside(one)) || found.has(one.parent);
+    // Whoever has started this helper has started others too, so none of them may be the first to be found.
     for (let before = -1; before !== found.size; ) {
       before = found.size;
-      for (const { pid, parent } of all) if (found.has(parent)) found.add(pid);
+      for (const one of all) if (!own.has(one.pid) && isMeant(one)) found.add(one.pid);
     }
-    return [...found].filter((pid) => !own.has(pid));
+    return [...found];
   },
 
   /** Looks again until nobody is left, because a process may start another one while it is being ended. */
@@ -442,7 +447,9 @@ class Job {
   /** Gives how many are left, which is none unless the system itself holds one. */
   async stop() {
     this.isStopped ||= this.state === 'running';
-    const left = this.group ? await Groups.end(this.group) : await marks.end(this);
+    // Where there are groups, one that has ended with nothing left has none any more.
+    const isMarked = !groups.base || this.leader !== null;
+    const left = this.group ? await Groups.end(this.group) : isMarked ? await marks.end(this) : 0;
     await Promise.race([this.done, sleep(1_000, undefined, { ref: false })]);
     return left;
   }
@@ -560,8 +567,11 @@ const answers = {
     fs.mkdirSync(o.folder, { recursive: true });
     const place = fs.realpathSync(o.folder);
     // Whoever works in this folder is ended with the last job, so it may be none in which others work too.
-    if (place === '/' || `${os.homedir()}/`.startsWith(`${place}/`)) throw new No('not_allowed');
+    const homes = [os.homedir(), quietly(() => fs.realpathSync(os.homedir()), '/')];
+    if (homes.some((home) => `${home}/`.startsWith(`${place}/`)) || place === '/') throw new No('not_allowed');
     folder = place;
+    // Behind a link lies something that others have made.
+    isOurs = !fs.lstatSync(o.folder).isSymbolicLink();
     ({ outputs, limits } = o);
     // Somebody may have put something else in these places. Then only what needs them does not work.
     for (const dir of [path.join(folder, 'from-you'), path.join(folder, 'results'), outputs]) quietly(() => fs.mkdirSync(dir, { recursive: true }));

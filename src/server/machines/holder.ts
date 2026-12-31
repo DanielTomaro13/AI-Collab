@@ -126,6 +126,8 @@ export class Holder {
   private waking: string | null = null;
   /** The program of a line that has not answered yet. */
   private opening: ChildProcess | null = null;
+  /** Ends the wait for the look at the network while one is awake. */
+  private giveUpLook: (() => void) | null = null;
   /** Wakes by the owner, which a stop ends as well. */
   private readonly byOwner = new Map<AbortController, string>();
   /** By reference: they were switched off and are still on. */
@@ -366,12 +368,18 @@ export class Holder {
     return this.deps.place.kind === 'pretend' || isClosedOff(this.deps.setup()?.wall ?? null);
   }
 
-  /** Whether the one that is awake may be used for another question. */
+  /** Whether the one that is awake may be used for another question. In a new network the look takes a while, and a stop does not wait for it. */
   private async mayStay(): Promise<boolean> {
+    const givenUp = new Promise<string>((resolve) => {
+      this.giveUpLook = () => resolve('It was stopped.');
+    });
     try {
-      return !(await this.deps.mayWake?.()) && this.isClosedOff();
+      const words = await Promise.race([this.deps.mayWake?.(), givenUp]);
+      return !words && this.isClosedOff() && this.deps.setup()?.isOn === true;
     } catch {
       return false;
+    } finally {
+      this.giveUpLook = null;
     }
   }
 
@@ -438,7 +446,10 @@ export class Holder {
       if (user !== quietly) user.stop.abort(why);
     }
     // It may never answer, and nothing else is switched off before this one is through.
-    if (this.awake && isMeant(this.awake.id)) this.opening?.kill('SIGKILL');
+    if (this.awake && isMeant(this.awake.id)) {
+      this.opening?.kill('SIGKILL');
+      this.giveUpLook?.();
+    }
     const off = this.inRow(async () => {
       if (this.awake && isMeant(this.awake.id)) await this.off();
     });
