@@ -155,7 +155,9 @@ export function useWorkspaces(opts: {
     if (files.length === 0) return;
     setHereState((now) => {
       const before = now.threadId === threadId ? now : { threadId, news: null, given: NO_FILES };
-      return { ...before, given: [...before.given.filter(({ id }) => !files.some((file) => file.id === id)), ...files] };
+      // The Mac may have said already with which message one of them was sent.
+      const news = files.filter((file) => file.messageId !== null || !before.given.some(({ id }) => id === file.id));
+      return { ...before, given: [...before.given.filter(({ id }) => !news.some((file) => file.id === id)), ...news] };
     });
   }, []);
 

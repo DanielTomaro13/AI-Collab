@@ -2758,6 +2758,8 @@ export function App() {
         return false;
       }
       const given = await giveFiles(threadId, files);
+      // Before the message is left, because the Mac may send it at once and then says so itself.
+      if (activeThreadIdRef.current === threadId) onFilesGiven(threadId, given);
       const message = { ...written, ...(given.length > 0 ? { givenFiles: given.map(({ id }) => id) } : {}) };
       // The same message left again keeps its id, so the Mac never sends it twice.
       const signature = JSON.stringify([threadId, message]);
@@ -2771,10 +2773,7 @@ export function App() {
         writeDraft(threadId, '');
         if (activeThreadIdRef.current === threadId) setDraft('');
       }
-      if (activeThreadIdRef.current === threadId) {
-        setWaiting(left);
-        onFilesGiven(threadId, given);
-      }
+      if (activeThreadIdRef.current === threadId) setWaiting(left);
       if (!draftThreadId) void refreshThreads();
       return true;
     } catch (err) {

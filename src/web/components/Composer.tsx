@@ -68,7 +68,7 @@ export interface PutBack {
 
 /** Why files that were added for the workspace cannot be sent now. */
 const whyNotIn = (workspace: BoxWorkspace): string =>
-  `These files can only go into the workspace. ${workspace === 'off' ? 'Switch it on, or take them out.' : 'To use it, ask one AI or a Relay.'}`;
+  `These files can only go into the workspace. ${workspace === 'off' ? 'Switch it on, or take them out.' : 'To use it, ask one AI that may, or a Relay.'}`;
 
 const bytesOf = (file: ForWorkspace): number => (file instanceof File ? file.size : file.bytes);
 

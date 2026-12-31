@@ -7,7 +7,6 @@ import { FakeConnections, fakeConnection } from './connection-fakes.js';
 import { fakeMade, FakeMachines, fakeStep, SETUP, someMachines, someSteps, WALL } from './fakes-machines.js';
 import { emit, openFake, RUN_ID, THREAD_ID } from './fakes.js';
 import { startOwnServer } from './servers.js';
-import { ALL_READY } from './work-fakes.js';
 import { allowed, askedInWorkspace, misfitsIn, workingInWorkspace } from './workspaces.js';
 
 const PNG = fs.readFileSync('tests/e2e/fixtures/tiny.png');
@@ -427,7 +426,7 @@ test('files of any kind go with a message, and only into the workspace', async (
   // Another way of working cannot take them.
   await setMode(page, /^Work Together/);
   await box(page).fill('What does this cost?');
-  await expect(page.getByText('These files can only go into the workspace. To use it, ask one AI or a Relay.')).toBeVisible();
+  await expect(page.getByText('These files can only go into the workspace. To use it, ask one AI that may, or a Relay.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Send prompt' })).toBeDisabled();
   await setMode(page, /^Auto/);
 
@@ -560,11 +559,16 @@ test('from the switch to the steps with a server that has made-up workspaces', a
     await expect(page.getByRole('list', { name: 'Your files for the workspace' })).toContainText('prices.xlsx');
 
     // A file waits together with its message. Here the Mac sends it at once, because nobody is at a limit there.
-    const providers = (ALL_READY.providers as ProviderHealth[]).map((health) =>
-      health.provider === 'claude' ? { ...health, ready: false, circuitState: 'open_quota', resetsAtMs: Date.now() + 3_600_000 } : health);
-    await page.route('**/api/providers/health**', (route) => route.fulfill({ json: { providers } }));
+    await page.route('**/api/providers/health**', async (route) => {
+      const response = await route.fetch();
+      const { providers, ...rest } = (await response.json()) as { providers: ProviderHealth[] };
+      const atLimit = { ready: false, circuitState: 'open_quota', resetsAtMs: Date.now() + 3_600_000 };
+      await route.fulfill({ response, json: { ...rest, providers: providers.map((one) => (one.provider === 'claude' ? { ...one, ...atLimit } : one)) } });
+    });
     await page.reload();
+    await expect(page.getByRole('button', { name: 'Add files for the workspace' })).toBeVisible();
     await page.locator('input.hidden-file-input').setInputFiles([{ name: 'plan.docx', mimeType: '', buffer: Buffer.from('PK') }]);
+    await expect(page.locator('.attachment-chip')).toContainText('plan.docx');
     await box(page).fill('@claude And what is this?');
     await page.getByRole('button', { name: /^Send when Claude is back/ }).click();
     await expect(page.locator('.user-bubble')).toHaveCount(2);

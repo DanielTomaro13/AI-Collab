@@ -421,6 +421,8 @@ describe('what a page knows', () => {
     act(() => {
       state.setHere('one', { machine: news, givenFiles: [{ id: 'g', messageId: null, name: 'a.zip', bytes: 1 }] });
       state.onGiven('one', [{ id: 'g', messageId: 'p', name: 'a.zip', bytes: 1 }]);
+      // This device hears later that it had brought it.
+      state.onGiven('one', [{ id: 'g', messageId: null, name: 'a.zip', bytes: 1 }]);
       state.onStep(fakeStep({ id: 'step-1', messageId: 'a', state: 'done' }));
     });
     expect([state.news, state.given.map(({ messageId }) => messageId)]).toEqual([news, ['p']]);
