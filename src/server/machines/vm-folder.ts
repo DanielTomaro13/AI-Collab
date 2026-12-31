@@ -112,7 +112,20 @@ export async function removeFolder(folder: VmFolder): Promise<void> {
   for (const name of await fs.promises.readdir(folder.dir)) {
     if (name !== OURS) await fs.promises.rm(path.join(folder.dir, name), { recursive: true, force: true, maxRetries: 3 });
   }
+  for (const name of process.platform === 'linux' ? await fs.promises.readdir('/dev/shm').catch(() => []) : []) {
+    if (name.startsWith(countersOf(folder))) await fs.promises.rm(path.join('/dev/shm', name), { force: true });
+  }
   await fs.promises.rm(folder.dir, { recursive: true, force: true, maxRetries: 3 });
+}
+
+/**
+ * The program keeps its counters in a piece of memory that has a name, and never takes it away. Linux shows it as a file.
+ * On a Mac it goes with the next restart. The name comes from the path of the folder.
+ */
+export function countersOf({ state }: VmFolder): string {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of Buffer.from(state)) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+  return `msb-met-${hash.toString(16).padStart(16, '0')}-`;
 }
 
 /** What everything in a folder takes on the disk. A file full of holes counts only with what is written in it. */

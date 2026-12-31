@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import { LINUX, LINUX_IMAGES, MSB_VERSION, PROGRAMS, systemOf, whatIsMissing, whyNotHere, type Computer } from '../src/server/machines/prepare.js';
 import type { MakeStep } from '../src/server/machines/places/types.js';
-import { folderProblem, vmFolder } from '../src/server/machines/vm-folder.js';
+import { countersOf, folderProblem, vmFolder } from '../src/server/machines/vm-folder.js';
 import { isAlive } from './machines-harness.js';
 import { ARCHIVE, COMPUTER, GB, npm, PACKAGE, packed, shortDir, vmHere, type VmHere } from './vm-harness.js';
 
@@ -43,6 +43,8 @@ describe('prepare', () => {
       const bytes = steps.filter((step) => step.at === at && step.bytes).map((step) => step.bytes!);
       expect(bytes.map(({ done }) => done)).toEqual(bytes.map(({ done }) => done).sort((a, b) => a - b));
       expect(bytes.at(-1)!.done).toBe(bytes.at(-1)!.all);
+      // Often enough to see that it goes on, and not for each piece that comes.
+      expect(bytes.length).toBeLessThan(300);
     }
     // The program says nothing about it, so this comes from the files that grow.
     expect(steps.some(({ at, bytes }) => at === 'linux' && bytes!.done > 0 && bytes!.done < bytes!.all)).toBe(true);
@@ -265,8 +267,11 @@ describe('the folder', () => {
     const ref = await vm.place.make({ id: 'a1', size: { processors: 2, memoryMb: 2_048, diskGb: 20 } });
     await vm.place.wake(ref);
     const { pid } = JSON.parse(fs.readFileSync(path.join(vm.dir, 'm', 'machines.json'), 'utf8'))[ref];
+    const counters = `/dev/shm/${countersOf(vm.place.folder)}v3`;
+    if (process.platform === 'linux') fs.writeFileSync(counters, '');
     await vm.place.removeAll();
     expect(fs.existsSync(vm.dir)).toBe(false);
+    expect(fs.existsSync(counters)).toBe(false);
     expect(isAlive(pid)).toBe(false);
   });
 });

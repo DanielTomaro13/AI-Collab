@@ -57,6 +57,7 @@ export async function loadPackage({ url, bytes, sha512 }: NpmPackage, to: string
     }
     const hash = crypto.createHash('sha512');
     let come = 0;
+    let told = 0;
     await pipeline(
       response,
       async function* look(chunks: AsyncIterable<Buffer>) {
@@ -64,7 +65,8 @@ export async function loadPackage({ url, bytes, sha512 }: NpmPackage, to: string
           come += chunk.length;
           if (come > bytes) throw new WrongFingerprint('it is larger than it should be');
           hash.update(chunk);
-          say?.(come);
+          // Whoever shows it draws it anew each time.
+          if (come - told >= bytes / 200 || come === bytes) say?.((told = come));
           yield chunk;
         }
       },
