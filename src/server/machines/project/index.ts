@@ -11,6 +11,7 @@ import type { ChangeResult } from '../../changes/types.js';
 import type { ProjectRecord } from '../../db/repo.js';
 import { LineEnded } from '../line.js';
 import { afterAnEnd, bringIn } from './bring-in.js';
+import { firstNames } from './compare.js';
 import { deleteFolders, inTime } from './inside.js';
 import { lookAtFolder, type MacChanges } from './look-at-mac.js';
 import { goBackTo, markOf, once } from './moments.js';
@@ -18,11 +19,10 @@ import { OnMac } from './on-mac.js';
 import { baseDirOf, bytesOfPack } from './pack.js';
 import { ProjectRows, type ProjectRow, type StoredLook } from './rows.js';
 import { toldOf } from './told.js';
-import { firstNames } from './compare.js';
 import type { CreateProject, Project } from './types.js';
 import { lookInside, whyHeld, type LookDeps } from './way-back.js';
 import { putIn, type There } from './way-in.js';
-import { bringingIn, broughtInWords, cannotGoIn, missing, mostGoneWords, noProject, notBroughtWords, notLookedAt, olderCopyWords, puttingIn, wentInWords } from './words.js';
+import { bringingIn, broughtInWords, cannotGoIn, missing, mostGoneWords, noProject, notBroughtWords, notLookedAt, notOnMac, offListWords, olderCopyWords, puttingIn, wentInWords } from './words.js';
 
 type Begin = Parameters<Project['begin']>[0];
 
@@ -110,10 +110,11 @@ export const createProject: CreateProject = (deps) => {
     const now = repo.getProject(row.project);
     // Taken off the list on the Mac, which takes it out of here as well.
     const project = now?.path === row.path ? now : null;
-    if (row.state === 'in' && !project) await takeOut(threadId);
+    const isOffList = row.state === 'in' && !project;
+    if (isOffList) await takeOut(threadId);
     row = rows.get(threadId)!;
     await sweep(row, there);
-    if (row.state === 'out') return null;
+    if (row.state === 'out') return isOffList ? { here: { name: row.name, files: 0, notes: [offListWords(row.name)] }, told: null } : null;
     if (row.state === 'wanted' && withoutProject) return null;
     if (!project) throw missing(row.name, 'gone');
     if (row.state === 'in' && row.madeAt !== there.madeAt) {
@@ -191,6 +192,8 @@ export const createProject: CreateProject = (deps) => {
     if (row.state === 'wanted') return { isNew: false };
     const { name } = row;
     if (!isIn(row)) throw missing(name, 'lost');
+    // Nothing can be compared with it then, and that is not the same as nothing new.
+    if (repo.getProject(row.project)?.path !== row.path || projectPathProblem(row.path, config)) throw notOnMac(name);
     const last = row.unseen.at(-1) ?? rows.lastAnswer(machineId);
     if (!last) return { isNew: false };
     const before = shown(threadId);

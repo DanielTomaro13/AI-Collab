@@ -16,6 +16,8 @@ export const missingFor = (name: string, problem: CopyProblem): MachineEnded => 
 export const noProject = (): AppError =>
   new AppError({ code: ERROR_CODES.NOT_FOUND, message: 'There is no project in the workspace.', status: 404 });
 export const cannotGoIn = (message: string): AppError => new AppError({ code: ERROR_CODES.VALIDATION_ERROR, message, status: 400 });
+export const notOnMac = (name: string): AppError =>
+  new AppError({ code: ERROR_CODES.NOT_FOUND, message: `“${name}” was not found on your Mac. It may have been moved, or its disk is not connected.`, status: 409, retryable: true });
 export const notLookedAt = (name: string): AppError =>
   new AppError({ code: ERROR_CODES.INTERNAL_ERROR, message: `What changed in “${name}” could not be looked at. Try again.`, status: 409, retryable: true });
 
@@ -71,6 +73,8 @@ export function broughtInWords(fresh: readonly string[], gone: readonly string[]
 }
 
 export const olderCopyWords = (n: number): string => `The answer works with the older copy. ${countFiles(n)} changed on your Mac since then.`;
+export const offListWords = (name: string): string =>
+  `“${name}” is not on the list on your Mac any more, so its copy was taken out of the workspace.`;
 export const mostGoneWords = (name: string): string => `Most of “${name}” is not on your Mac just now, so nothing was brought in.`;
 export const notBroughtWords = 'What has changed on your Mac could not be brought in. The answer works with the older copy.';
 

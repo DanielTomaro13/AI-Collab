@@ -357,9 +357,12 @@ describe('taken out', () => {
     const t = shopGround(SHOP);
     await t.begin();
     t.repo.deleteProject(t.shop.id);
-    expect((await t.begin()).begun).toBeNull();
+    // The owner reads it once, and no AI is told of it.
+    const words = '“shop” is not on the list on your Mac any more, so its copy was taken out of the workspace.';
+    expect((await t.begin()).begun).toEqual({ here: { name: 'shop', files: 0, notes: [words] }, told: null });
     expect(holds(t.config.paths.machinesDir, 'cart.ts')).toBe(false);
     expect(t.project.of(t.threadId)).toMatchObject({ state: 'out' });
+    expect((await t.begin()).begun).toBeNull();
   });
 
   it('makes room for another one', async () => {

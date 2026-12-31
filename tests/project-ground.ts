@@ -8,9 +8,9 @@ import { MachineLine } from '../src/server/machines/line.js';
 import type { Place } from '../src/server/machines/places/types.js';
 import { createProject } from '../src/server/machines/project/index.js';
 import { ProjectRows } from '../src/server/machines/project/rows.js';
-import type { Project, TriedOf } from '../src/server/machines/project/types.js';
+import type { Project, ToldProject, TriedOf } from '../src/server/machines/project/types.js';
 import type { ChangedFile, ChangeSet } from '../src/shared/changes.js';
-import type { MachineSize } from '../src/shared/machines.js';
+import type { AnswerProject, MachineSize } from '../src/shared/machines.js';
 import type { ProviderId } from '../src/shared/types.js';
 import { ground, later, type Ground } from './machines-holding.js';
 import { SIZE } from './machines-made-up.js';
@@ -19,6 +19,10 @@ import { SIZE } from './machines-made-up.js';
 
 /** A name is a file with this text, and one with `/` at the end a folder. */
 export type Files = Record<string, string | Uint8Array>;
+interface Begun {
+  here: AnswerProject;
+  told: ToldProject;
+}
 
 export function write(folder: string, files: Files): void {
   for (const [name, content] of Object.entries(files)) {
@@ -87,7 +91,7 @@ export interface ShopGround extends Ground {
   sleep(): Promise<void>;
   /** The workspace is gone by itself. The next question gets another one. */
   lose(): Promise<void>;
-  begin(agent?: ProviderId, o?: { withoutProject?: boolean; signal?: AbortSignal }): Promise<{ answer: Answer; begun: Awaited<ReturnType<Project['begin']>> }>;
+  begin(agent?: ProviderId, o?: { withoutProject?: boolean; signal?: AbortSignal }): Promise<{ answer: Answer; begun: Begun | null }>;
   /** The answer begins to do something there. */
   step(answer: Answer): Promise<void>;
   /** One answer: `does` changes what it wants in the folder of the project. Gives what came back. */
@@ -192,7 +196,7 @@ export function shopGround(files: Files, o: ShopOptions = {}): ShopGround {
       const it = await machine();
       const begun = await project.begin({ ...answer, ...it, withoutProject, signal, doing: (words) => void t.doing.push(words) });
       store.answerBegins({ ...answer, machineId: it.machineId, project: begun?.here }, clock.now());
-      return { answer, begun };
+      return { answer, begun: begun as Begun | null };
     },
     async step(answer: Answer) {
       const { machineId } = await machine();

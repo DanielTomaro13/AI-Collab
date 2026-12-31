@@ -51,7 +51,8 @@ export interface Project extends Omit<ProjectDoors, 'choose' | 'lookNow' | 'tell
   /**
    * Before an answer: looks at what earlier ones left, and puts in or brings in what the owner has tapped. Rejects with a
    * `MachineEnded('project')` when the project has to be there and is not, and with the reason of `signal`. Null: it is not in there.
-   * `here` stays at the answer, and its `notes` are told at once as well.
+   * `here` stays at the answer, and its `notes` are told at once as well. `told` null: it has just gone out, and only the owner
+   * hears of it.
    */
   begin(o: Holding & {
     machineId: string;
@@ -61,7 +62,7 @@ export interface Project extends Omit<ProjectDoors, 'choose' | 'lookNow' | 'tell
     signal: AbortSignal;
     /** What the owner reads meanwhile: `Hold.doing`. */
     doing(words: string): void;
-  }): Promise<{ here: AnswerProject; told: ToldProject } | null>;
+  }): Promise<{ here: AnswerProject; told: ToldProject | null } | null>;
   /** After an answer that was not stopped. Null: nothing to look at. Never rejects: then these answers stay unseen. */
   end(o: Holding & { machineId: string; woken: Woken; hadSteps: boolean }): Promise<ChangeResult | null>;
   lookNow(o: { threadId: string; machineId: string; woken: Woken; signal: AbortSignal }): Promise<ProjectFound>;

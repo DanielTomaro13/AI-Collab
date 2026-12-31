@@ -1326,11 +1326,15 @@ export class OrchestrationEngine {
         status: 422,
       });
     }
+    const withoutMachine: AgentMap<string> = {};
     if (mayHaveMachine && thread.machine?.isOn && worksAlone) {
       for (const agent of selectedAgents.filter((id) => !oneOf.includes(id))) {
         // In a Relay the others have it, so only what the owner may not expect is said there.
         const why = mode === 'relay' ? this.whyNotWithProject(thread.id, agent) : this.whyNoMachine(thread.id, agent);
-        if (why) notices.push(this.withoutMachineWords(agent, why));
+        if (!why) continue;
+        const words = this.withoutMachineWords(agent, why);
+        notices.push(words);
+        if (this.hasProject(thread.id)) withoutMachine[agent] = words;
       }
     }
 
@@ -1389,6 +1393,7 @@ export class OrchestrationEngine {
           ...(parsedMentions.rawMentions.length > 0 ? { mentions: parsedMentions.rawMentions } : {}),
           ...(extras ? { extras } : {}),
           ...(access.access?.machine ? {} : this.rememberFacts(opts.threadId, asked, selectedAgents, quality)),
+          ...(entriesOf(withoutMachine).length > 0 ? { withoutMachine } : {}),
         },
         promptBundleVersion: PROMPT_BUNDLE_VERSION,
         status: 'running',
@@ -6391,7 +6396,8 @@ export class OrchestrationEngine {
                 threadId: opts.threadId, runId: opts.runId, messageId: opts.message.id, agent: opts.agentId, signal: msgController.signal,
                 ...(this.isWithoutProject(opts.runId) ? { withoutProject: true } : {}),
               });
-              if (!machine) this.leaveOutMachine(opts.runId);
+              if (machine) this.noteWithoutMachine(opts.runId, opts.agentId, null);
+              else this.leaveOutMachine(opts.runId);
               for (const notice of machine?.notices ?? []) this.publishNotice(opts, notice);
               machine?.signal.addEventListener('abort', () => {
                 if (succeeded || msgController.signal.aborted) return;
@@ -6409,7 +6415,11 @@ export class OrchestrationEngine {
             if (!access?.machine && !overApi && !isToldWithout) {
               isToldWithout = true;
               const why = this.whyNotLetIn(opts.runId, opts.agentId);
-              if (why) this.publishNotice(opts, this.withoutMachineWords(opts.agentId, why));
+              if (why) {
+                const words = this.withoutMachineWords(opts.agentId, why);
+                if (this.hasProject(opts.threadId)) this.noteWithoutMachine(opts.runId, opts.agentId, words);
+                this.publishNotice(opts, words);
+              }
             }
             const changes = opts.mayChange === true && access?.changes === true;
             const sentTexts = access?.text === true;
@@ -7104,6 +7114,7 @@ export class OrchestrationEngine {
 
   private whyNoMachine(threadId: string, agent: ProviderId): string {
     if (!isBuiltIn(agent)) return 'A linked AI cannot use one.';
+    if (this.machines.overview().setup?.isOn === false) return 'Workspaces are switched off.';
     if (!this.machines.agentsFor(threadId).includes(agent)) return 'You have not let it use one.';
     if (this.adapters.costsMoney(agent)) return 'The paid API cannot use one.';
     return this.whyNotWithProject(threadId, agent) ?? 'It has to be updated first.';
@@ -7122,6 +7133,20 @@ export class OrchestrationEngine {
   private whyTaken(runId: string): MachineEnded {
     const project = accessOf(this.repo.getRun(runId))?.machine?.project;
     return project && !this.repo.getProject(project.id) ? takenOut(project.name) : new MachineEnded('taken');
+  }
+
+  /** Whoever answers without the workspace does not know the project in it, so that is said at the answer as well. */
+  private hasProject(threadId: string): boolean {
+    const here = this.machines.project.of(threadId);
+    return Boolean(here && here.state !== 'out');
+  }
+
+  /** Stays at the answer. Null: it has the workspace after all, as it can be when it is asked again. */
+  private noteWithoutMachine(runId: string, agentId: ProviderId, words: string | null): void {
+    const run = this.repo.getRun(runId);
+    const { [agentId]: before, ...others } = (run?.configSnapshot.withoutMachine ?? {}) as AgentMap<string>;
+    if (!run || (before ?? null) === words) return;
+    this.repo.updateRunAgents(runId, run.selectedAgents, { ...run.configSnapshot, withoutMachine: words === null ? others : { ...others, [agentId]: words } });
   }
 
   private withoutMachineWords = (agent: ProviderId, why: string): string => `${agentName(agent)} answers without the workspace. ${why}`;

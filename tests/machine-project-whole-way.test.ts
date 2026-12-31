@@ -283,6 +283,21 @@ describe('while it is used', { timeout: 120_000 }, () => {
     expect((await app.find()).body).toEqual({ isNew: false });
   });
 
+  it('finds nothing new only where it could compare', async () => {
+    const app = await ShopApp.start(SHOP);
+    await app.choose();
+    await app.ask(run('ls'));
+    // The disk is not there for a while.
+    fs.renameSync(app.mac(), `${app.mac()}-away`);
+    await app.ask(run('echo here > shop/here.txt'));
+    expect(app.told().project?.isUnseen).toBe(true);
+    const { status, body } = await app.find();
+    expect([status, JSON.stringify(body)]).toEqual([409, expect.stringContaining('“shop” was not found on your Mac. It may have been moved, or its disk is not connected.')]);
+    fs.renameSync(`${app.mac()}-away`, app.mac());
+    expect((await app.find()).body).toEqual({ isNew: true });
+    expect(await app.waiting()).toEqual(['here.txt']);
+  });
+
   it('it is taken out under an answer, which ends with that', async () => {
     const app = await ShopApp.start(SHOP);
     await app.choose();
@@ -405,6 +420,8 @@ describe('who works with it', { timeout: 120_000 }, () => {
     expect(kept.notices).toEqual(['Grok answers without the workspace. “shop” is in it, and you have not let Grok read files.']);
     expect(kept.detail).toBeNull();
     expect(app.t.areThere()).toEqual([]);
+    // It is still there when somebody reads the answer later.
+    expect(app.t.server.repo.getRun(kept.runId)!.configSnapshot.withoutMachine).toEqual({ grok: kept.notices[0] });
 
     await app.ask(change('src/price.js', 'two'));
     expect(await app.takeOut()).toBe(200);
@@ -416,6 +433,25 @@ describe('who works with it', { timeout: 120_000 }, () => {
     const last = await app.ask(run('ls -A'), 'grok');
     expect(last.notices).toEqual([]);
     expect(last.content).not.toContain('shop');
+  });
+
+  it('is nobody who lost the right to files just before, and it is said at the answer until it is asked again with it', async () => {
+    const app = await ShopApp.start(SHOP);
+    await app.choose();
+    const { id } = await app.t.start(app.threadId, 'relay', {
+      relayConfig: [{ agentId: 'claude', role: 'Writes' }, { agentId: 'grok', role: 'Checks' }], content: run('[ -e shop/here.txt ] || { echo here > shop/here.txt; sleep 2; }'),
+    });
+    const without = () => app.t.server.repo.getRun(id)!.configSnapshot.withoutMachine;
+    await app.t.waitFor(() => app.here()?.inside && fs.existsSync(app.inside('here.txt')), 'the first step');
+    app.allow('grok', { files: false });
+    expect(without()).toBeUndefined();
+    await app.t.finish(id);
+    const words = 'Grok answers without the workspace. “shop” is in it, and you have not let Grok read files.';
+    expect(app.t.notices(id)).toContain(words);
+    expect(without()).toEqual({ grok: words });
+    app.allow('grok', { files: true });
+    await app.t.retry(app.t.messages(id, 'relay_step').at(-1)!.id);
+    expect(without()).toEqual({});
   });
 
   it('loses the workspace in the middle of an answer with the right to files', async () => {
@@ -497,6 +533,20 @@ describe('who works with it', { timeout: 120_000 }, () => {
     expect(again.names()).toEqual(['from-you', 'results']);
     expect(again.told().project).toMatchObject({ state: 'out' });
     expect(fs.readdirSync(again.bases())).toEqual([]);
+  });
+
+  it('is out once the folder is off the list on the Mac, and that is said once', async () => {
+    const app = await ShopApp.start(SHOP);
+    await app.choose();
+    await app.ask(run('ls'));
+    app.t.server.repo.deleteProject(app.projectId);
+    const words = '“shop” is not on the list on your Mac any more, so its copy was taken out of the workspace.';
+    const next = await app.ask(run('ls -A'));
+    expect(next).toMatchObject({ status: 'completed', notices: [words], detail: { project: { notes: [words] } } });
+    // Whoever works there hears nothing of a folder that is not there.
+    expect(next.told).not.toContain("A copy of the person's project is in");
+    expect(app.told().project).toMatchObject({ state: 'out' });
+    expect((await app.ask(run('ls -A'))).notices).toEqual([]);
   });
 
   it('can be in a conversation from its first question on', async () => {
