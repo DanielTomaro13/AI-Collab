@@ -49,9 +49,12 @@ const FOLDERS_AT_ONCE = MACHINE_LIMITS.fillFiles / 2;
 const isWanted = (now: ProjectRow | null, row: ProjectRow): boolean =>
   now?.state === 'wanted' && now.project === row.project && now.path === row.path && now.yesAt === row.yesAt && now.media === row.media;
 
-/** Remembers a folder that is about to be made there, so that it is deleted if nobody says that it is good. */
+/**
+ * Remembers a folder that is about to be made there, so that it is deleted if nobody says that it is good. Not everybody may work
+ * where something of a project is, so this is on the disk before the first file goes in.
+ */
 function remember({ rows }: WayDeps, { threadId, madeAt }: There, row: ProjectRow, leaf: string): void {
-  rows.transaction(() => {
+  rows.durably(() => {
     const now = rows.get(threadId);
     if (!isWanted(now, row)) throw takenOut(row.name);
     // Those of another workspace went with it.

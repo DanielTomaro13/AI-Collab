@@ -148,6 +148,7 @@ export class ProjectRows {
   constructor(private readonly db: DbClient) {}
 
   transaction = <T>(work: () => T): T => this.db.transaction(work);
+  durably = <T>(work: () => T): T => this.db.durably(work);
 
   get(threadId: string): ProjectRow | null {
     const row = this.db.get<Row>('SELECT * FROM machine_projects WHERE thread_id = ?', threadId);

@@ -398,11 +398,12 @@ export class MachineStates extends StateRows {
   /**
    * Writes down that the workspace is as it was in `to`, all of it at once. `from`: what its place called it until now, `ref`: what
    * it calls it from now on. `now`: the state in which it was until now. False: it is not the one any more, and nothing changed.
+   * The old machine is deleted right after, so this has to be there after a power cut, with the row of `now` that was written before.
    */
   went(machineId: string, { from, ref, to, now }: { from: string | null; ref: string | null; to: string; now: string }): boolean {
     const { project, clock } = this.deps;
     const at = clock.now();
-    return this.db.transaction(() => {
+    return this.db.durably(() => {
       const before = this.now(machineId);
       const target = to === EMPTY ? null : this.get(to);
       if (!before || before.ref !== from || (to !== EMPTY && target === null)) return false;
