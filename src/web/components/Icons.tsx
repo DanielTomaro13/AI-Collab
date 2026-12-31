@@ -211,6 +211,15 @@ export function SaveIcon({ size = 16, className }: IconProps) {
   );
 }
 
+/** Something that is kept for later. */
+export function BookmarkIcon({ size = 16, className }: IconProps) {
+  return (
+    <LineIcon size={size} className={className}>
+      <path d="M6 4h12v16l-6-4-6 4z" />
+    </LineIcon>
+  );
+}
+
 /** A box with a lid. With `out`, an arrow leads out of it. */
 export function ArchiveIcon({ size = 15, out = false, className }: IconProps & { out?: boolean }) {
   return (
