@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DbClient } from '../../src/server/db/client.js';
 import { MemoryStore } from '../../src/server/memory/store.js';
 import type { ThreadDetailResponse } from '../../src/web/lib/api.js';
+import { aiRow } from './ais.js';
 import { FakeMemory, someMemory } from './fakes-memory.js';
 import { emit, fakeMessage, fakeRun, fakeThread, openFake, type FakeConversation } from './fakes.js';
 import { openList } from './list.js';
@@ -34,8 +35,8 @@ const said = (memory: { store: MemoryStore }): string[] => memory.store.lines().
 async function openRemembered(page: Page): Promise<Locator> {
   // On a computer it is always open.
   if (await press(page, 'Open conversations').isVisible()) await openList(page);
-  await press(page, 'Your AIs').click();
-  await press(sheet(page), 'Remembered').click();
+  await press(page, /^Your AIs/).click();
+  await aiRow(page, 'Remembered').click();
   await expect(sheet(page).getByRole('heading', { name: 'Remembered' })).toBeVisible();
   return sheet(page);
 }
@@ -336,7 +337,7 @@ test.describe('The page "Remembered"', () => {
       await inside(remembered);
       await press(remembered, 'Not now').click();
       await press(remembered, 'Back').click();
-      await press(remembered, 'Grok').click();
+      await aiRow(page, 'Grok').click();
       await remembered.getByText('What goes along with the next question').click();
       await expect(remembered.locator('.goes-along-text')).toBeVisible();
       await inside(remembered);
