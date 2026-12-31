@@ -145,10 +145,10 @@ export class FakeMachines {
 
   newsOf(threadId: string): MachineNews {
     const machine = this.machines.find((one) => one.threadId === threadId);
-    const { list = [], wentBackAt } = machine?.moments ?? {};
+    const { wentBackAt } = machine?.moments ?? {};
     return {
       machine: machine ? this.shown(machine) : null, wait: this.waits.find((one) => one.threadId === threadId) ?? null,
-      ...(list.length > 0 ? { hasMoments: true as const } : {}), ...(wentBackAt === undefined ? {} : { wentBackAt }),
+      ...(wentBackAt === undefined ? {} : { wentBackAt }),
     };
   }
 
@@ -255,6 +255,7 @@ export class FakeMachines {
   /** Everything from that answer on is taken back. Undone, it is as if nobody had gone back. */
   private goBack(machine: MachineDetail, to: GoBack): WentBack {
     const state = this.stateOf(machine);
+    if (!this.setup?.isOn) return this.needsMac();
     if (state === 'working') refuse(409, 'An answer is being written. Stop it or wait for it.', 'machine_in_use');
     if (state === 'off') refuse(409, 'Switch the workspace on first.');
     if (this.notBack) refuse(409, this.notBack);
