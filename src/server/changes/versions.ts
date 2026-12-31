@@ -24,6 +24,9 @@ export function versionOf(path: string, before: string | null, after: string | n
 export const isInCopy = (file: Pick<StoredFileInfo, 'leftOut' | 'state'>): boolean =>
   !file.leftOut && file.state !== 'clash';
 
+/** Reasons that may be gone a moment later, so they are not written down. */
+export const passing = (why: FileReason): boolean => why === 'unreadable' || why === 'being_saved';
+
 export const asClash = (file: StoredFile, why: FileReason): StoredFile => ({ ...file, state: 'clash', problem: why });
 
 /**

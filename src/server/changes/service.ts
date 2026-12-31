@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -7,7 +8,6 @@ import {
   type ChangeRows,
   type ChangeSet,
   type FileProblem,
-  type FileReason,
   type LookAtChange,
 } from '../../shared/changes.js';
 import { AppError, ERROR_CODES } from '../../shared/errors.js';
@@ -16,6 +16,8 @@ import { forgetAgyFolder } from '../adapters/antigravity-access.js';
 import type { AppConfig } from '../config.js';
 import type { AppendEventInput, ProjectRecord, Repository } from '../db/repo.js';
 import type { Logger } from '../logger.js';
+import { placeProblem } from './beside.js';
+import { judge, putOnCard } from './brought.js';
 import { copiesDirFor } from './copies-dir.js';
 import { copyFolder, removeCopies } from './copy.js';
 import { FolderLocks, foldersOverlap, untilAborted } from './folder-locks.js';
@@ -24,11 +26,23 @@ import { NO_COPY } from './none.js';
 import { inParallel } from './parallel.js';
 import { codeOf, readRealFile } from './read.js';
 import { nameProblem, pathProblem, sameName, textProblem } from './rules.js';
+import { nothingPlaced } from './rows.js';
 import { ProjectCopy, type CopyHost } from './run.js';
 import { ChangeStore, type StoredFile, type StoredFileInfo, type StoredSet } from './store.js';
 import { foldersToMake, hasSpace, SwapFailed, swapFiles, takeBack } from './swap.js';
-import type { AppliedSet, ChangeRun, ChangeService, CopyProblem, CopyResult, RealFile, SwapJob } from './types.js';
-import { asClash, renewed } from './versions.js';
+import type {
+  AppliedSet,
+  ChangeResult,
+  ChangeRun,
+  ChangeService,
+  CopyProblem,
+  CopyResult,
+  RealFile,
+  SwapJob,
+  WaitingFile,
+  WorkspaceChanges,
+} from './types.js';
+import { asClash, isInCopy, passing, renewed } from './versions.js';
 
 const READ_AT_ONCE = 16;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -44,8 +58,6 @@ export interface FileChangesDeps {
 }
 
 const isUnfinished = ({ status }: Pick<StoredSet, 'status'>): boolean => status === 'applying' || status === 'undoing';
-/** Reasons that may be gone a moment later, so they are not written down. */
-const passing = (why: FileReason): boolean => why === 'unreadable' || why === 'being_saved';
 
 function refuse(code: keyof typeof ERROR_CODES, message: string, files?: FileProblem[]): AppError {
   const status = code === 'NOT_FOUND' ? 404 : code === 'INTERNAL_ERROR' ? 500 : 409;
@@ -60,7 +72,7 @@ const gone = (): AppError => refuse('NOT_FOUND', 'These changes are not there an
  * decisions are made while nobody else copies or writes that folder, and what is about to be written
  * is in the database before the first file is touched.
  */
-export class FileChanges implements ChangeService {
+export class FileChanges implements ChangeService, WorkspaceChanges {
   private readonly store: ChangeStore;
   private readonly locks = new FolderLocks();
   private readonly copiesDir: string;
@@ -70,6 +82,10 @@ export class FileChanges implements ChangeService {
   private readonly making = new Map<string, number>();
   /** Copies that are being deleted, by their folder. */
   private readonly leaving = new Map<string, Promise<void>>();
+  /** How many answers work in the workspace of a conversation. */
+  private readonly held = new Map<string, number>();
+  /** The folder for which `whileRead` has the turn, for everything that is called in it. */
+  private readonly reading = new AsyncLocalStorage<{ folder: string; isOver: boolean }>();
 
   constructor(private readonly deps: FileChangesDeps) {
     this.store = new ChangeStore(deps.repo.db);
@@ -102,16 +118,12 @@ export class FileChanges implements ChangeService {
 
   private async makeCopy(threadId: string, runId: string, project: ProjectRecord, signal: AbortSignal): Promise<ChangeRun> {
     const now = this.deps.repo.getProject(project.id);
-    if (!now || now.path !== project.path || projectPathProblem(now.path, this.deps.config) !== null) {
-      return withoutCopy('folder_missing');
-    }
+    const problem = this.usable(threadId, project);
+    if (!now || problem === 'folder_missing') return withoutCopy('folder_missing');
     if (!now.changes) return withoutCopy('folder_closed');
-    if (this.unfinishedIn(now.path).length > 0 || this.store.setsOf(threadId).some(isUnfinished)) return withoutCopy('stuck');
+    if (problem) return withoutCopy(problem);
     const waiting = this.store.openSet(threadId);
-    if (waiting && waiting.folderPath !== now.path) {
-      if (this.store.waiting(waiting.id) > 0) return withoutCopy('failed');
-      this.store.dropSet(waiting.id);
-    }
+    this.openSetFor(threadId, now.path);
 
     this.making.set(threadId, (this.making.get(threadId) ?? 0) + 1);
     const place = path.join(this.copiesDir, project.id, runId);
@@ -139,6 +151,29 @@ export class FileChanges implements ChangeService {
     }
   }
 
+  /** Why nobody may work with a copy of this folder now. `folder_closed` comes last, because it is only about changes. */
+  private usable(threadId: string, project: Pick<ProjectRecord, 'id' | 'path'>): CopyProblem | null {
+    const now = this.deps.repo.getProject(project.id);
+    if (!now || now.path !== project.path || projectPathProblem(now.path, this.deps.config) !== null) return 'folder_missing';
+    if (this.unfinishedIn(now.path).length > 0 || this.store.setsOf(threadId).some(isUnfinished)) return 'stuck';
+    const open = this.store.openSet(threadId);
+    if (open && open.folderPath !== now.path && this.store.waiting(open.id) > 0) return 'failed';
+    return now.changes ? null : 'folder_closed';
+  }
+
+  /** What waits for this folder, once it is `usable`. A set for another folder, of which all was left out, goes. */
+  private openSetFor(threadId: string, folder: string): StoredSet | null {
+    const open = this.store.openSet(threadId);
+    if (!open || open.folderPath === folder) return open;
+    this.deps.repo.db.transaction(() => this.throwAway(open));
+    return null;
+  }
+
+  private throwAway(set: StoredSet): void {
+    this.store.settle(set, 'thrown_away');
+    this.store.dropSet(set.id);
+  }
+
   private async release(copy: ProjectCopy): Promise<void> {
     const open = this.copies.get(copy.threadId);
     open?.delete(copy);
@@ -164,12 +199,93 @@ export class FileChanges implements ChangeService {
   }
 
   private isWorking(threadId: string | null): boolean {
-    return threadId !== null && (this.copies.has(threadId) || (this.making.get(threadId) ?? 0) > 0);
+    if (threadId === null) return false;
+    return this.copies.has(threadId) || (this.making.get(threadId) ?? 0) > 0 || this.held.has(threadId);
   }
 
   /** False for a conversation that is gone or about to be. */
   private isThere(threadId: string): boolean {
     return !this.deps.isDeleting?.(threadId) && this.deps.repo.threadExists(threadId);
+  }
+
+  // --- The project in a workspace --------------------------------------------
+
+  whileRead<T>(o: Parameters<WorkspaceChanges['whileRead']>[0], what: (problem: CopyProblem | null) => Promise<T>): Promise<T> {
+    return this.inTurn(o, () => what(this.usable(o.threadId, o.project)));
+  }
+
+  /** As in `openRun`. What is called in it for the same folder goes on in its turn, because it would wait for itself otherwise. */
+  private async inTurn<T>(
+    { project: { path: folder }, signal }: Pick<Parameters<WorkspaceChanges['whileRead']>[0], 'project' | 'signal'>,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    signal.throwIfAborted();
+    const now = this.reading.getStore();
+    if (now?.folder === folder && !now.isOver) return work();
+    for (const set of this.unfinishedIn(folder)) await untilAborted(this.recover(set.id), signal);
+    const turn = { folder, isOver: false };
+    const alone = () => this.reading.run(turn, work).finally(() => (turn.isOver = true));
+    return this.locks.run(folder, 'read', alone, signal);
+  }
+
+  async waiting({ threadId, project, copied }: Parameters<WorkspaceChanges['waiting']>[0]): Promise<WaitingFile[]> {
+    const before = this.store.openSet(threadId);
+    if (before?.folderPath !== project.path) return [];
+    await this.renew(before, { copied });
+    this.tell(threadId);
+    const set = this.store.openSet(threadId);
+    return (set ? this.store.files(set.id) : [])
+      // One that could not be read just now is not in the copy, so its change does not fit on top of it.
+      .filter((file) => isInCopy(file) && (file.before === null || copied.files.has(file.path)))
+      .map(({ path: name, before: old, after }) => ({ path: name, before: old, after }));
+  }
+
+  areInside(threadId: string, files: Parameters<WorkspaceChanges['areInside']>[1]): void {
+    const set = this.store.openSet(threadId);
+    if (set) this.deps.repo.db.transaction(() => this.store.setInside(set.id, files));
+  }
+
+  async bringBack(o: Parameters<WorkspaceChanges['bringBack']>[0]): Promise<ChangeResult> {
+    const { threadId, project, signal } = o;
+    const problem = (): ChangeResult['problem'] => {
+      const why = this.usable(threadId, project);
+      if (why === 'stuck' || why === 'failed') return 'failed';
+      return why === null && this.isThere(threadId) && o.may() ? null : 'not_allowed';
+    };
+    try {
+      return await this.inTurn(o, async () => {
+        const early = problem();
+        if (early) return nothingPlaced(early);
+        const judged = await judge(o.files, { folder: project.path, inside: o.inside, copiesDir: this.copiesDir, signal });
+        signal.throwIfAborted();
+        const { result, isSaved } = putOnCard({ db: this.deps.repo.db, store: this.store }, judged, {
+          ...o,
+          folder: { path: project.path, name: this.deps.repo.getProject(project.id)!.name },
+          problem,
+          openSet: () => this.openSetFor(threadId, project.path),
+        });
+        if (isSaved) this.tell(threadId);
+        return result;
+      });
+    } catch (err) {
+      signal.throwIfAborted();
+      this.warn('changes_not_brought', err);
+      return nothingPlaced('failed');
+    }
+  }
+
+  hold(threadId: string): () => void {
+    this.held.set(threadId, (this.held.get(threadId) ?? 0) + 1);
+    this.tellWorking(threadId);
+    let isOver = false;
+    return () => {
+      if (isOver) return;
+      isOver = true;
+      const others = this.held.get(threadId)! - 1;
+      if (others > 0) this.held.set(threadId, others);
+      else this.held.delete(threadId);
+      this.tellWorking(threadId);
+    };
   }
 
   // --- What the owner sees ---------------------------------------------------
@@ -197,6 +313,7 @@ export class FileChanges implements ChangeService {
         ...viewOf(file),
         movedWith: moves.find((m) => m.from === file.path)?.to ?? moves.find((m) => m.to === file.path)?.from ?? null,
       })),
+      ...(set.workspace ? { workspace: set.workspace } : {}),
       createdAt: set.createdAt,
       decidedAt: set.decidedAt,
     };
@@ -263,7 +380,7 @@ export class FileChanges implements ChangeService {
     if (set.status !== 'open') throw outdated([], 'These changes do not wait any more.');
     this.deps.repo.db.transaction(() => {
       const files = this.store.files(setId);
-      this.store.dropSet(setId);
+      this.throwAway(set);
       for (const copy of this.copies.get(set.threadId ?? '') ?? []) {
         for (const file of files) copy.show({ ...file, leftOut: true });
       }
@@ -374,9 +491,8 @@ export class FileChanges implements ChangeService {
     for (const { path: name, before, after } of files) {
       const twin = before === null ? added.get(sameName(name)) : undefined;
       if (before === null) added.set(sameName(name), name);
-      const beside = before === null ? await neighbours(set.folderPath, name, lists) : [name];
       const why =
-        pathProblem(name, { files: new Map(beside.map((other) => [other, { mode: 0 }])), notCopied: [] }) ??
+        (await placeProblem(set.folderPath, name, before === null, lists)) ??
         (after === null ? null : textProblem(after, this.copiesDir)) ??
         (twin === undefined ? null : 'same_name');
       if (why) wrong.push({ path: name, why });
@@ -492,9 +608,10 @@ export class FileChanges implements ChangeService {
   private finish({ setId, direction }: SwapJob): void {
     const set = this.need(setId);
     this.store.saveSet({ ...set, status: direction === 'apply' ? 'applied' : 'undone', note: null, decidedAt: Date.now() });
+    this.store.settle(set, direction === 'apply' ? 'applied' : 'undone');
     const rest = direction === 'apply' && set.threadId ? this.store.openSet(set.threadId) : null;
     // Nothing in it waits for the owner any more.
-    if (rest && this.store.waiting(rest.id) === 0) this.store.dropSet(rest.id);
+    if (rest && this.store.waiting(rest.id) === 0) this.throwAway(rest);
   }
 
   /** The files are as they were before. The set follows, together with what had moved to a set of its own. */
@@ -665,14 +782,18 @@ export class FileChanges implements ChangeService {
   }
 
   /** Compares all waiting changes with the folder that was just copied. */
-  private async renew(set: StoredSet | null, { copied }: { copied: CopyResult }): Promise<void> {
+  private async renew(set: StoredSet | null, { copied }: { copied: Pick<CopyResult, 'files' | 'notCopied'> }): Promise<void> {
     if (!set) return;
     const reals = [...(await this.readAll(set.folderPath, this.store.files(set.id)))];
     const lasting = reals.filter(([, real]) => real.found !== 'refused' || !passing(real.why));
     this.saveRenewed(set.id, new Map(lasting.map(([file, real]) => [file.path, real])), copied);
   }
 
-  private saveRenewed(setId: string, reals: ReadonlyMap<string, RealFile>, copied?: CopyResult): void {
+  private saveRenewed(
+    setId: string,
+    reals: ReadonlyMap<string, RealFile>,
+    copied?: Pick<CopyResult, 'files' | 'notCopied'>,
+  ): void {
     this.deps.repo.db.transaction(() => {
       for (const file of this.store.files(setId)) {
         const real = reals.get(file.path);
@@ -732,22 +853,6 @@ function withoutCopy(problem: CopyProblem): ChangeRun {
  */
 function asTheyAre(reals: ReadonlyMap<StoredFile, RealFile>): StoredFile[] {
   return [...reals].map(([file, real]) => (real.found === 'text' ? { ...file, mode: real.mode } : file));
-}
-
-/**
- * What is beside a new file and beside the folders on the way to it, as names from the project folder
- * on. The folders of the way itself are left out.
- */
-async function neighbours(folder: string, file: string, lists: Map<string, Promise<string[]>>): Promise<string[]> {
-  const parts = file.split('/');
-  const beside: string[] = [];
-  for (let depth = 0; depth < parts.length; depth += 1) {
-    const above = parts.slice(0, depth).join('/');
-    const list = lists.get(above) ?? fsp.readdir(path.join(folder, above)).catch(() => []);
-    lists.set(above, list);
-    for (const name of await list) if (name !== parts[depth]) beside.push(above ? `${above}/${name}` : name);
-  }
-  return beside;
 }
 
 function viewOf(file: StoredFileInfo): Omit<ChangedFile, 'movedWith'> {

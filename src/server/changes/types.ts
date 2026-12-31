@@ -315,6 +315,15 @@ export type ShortList = (notCopied: readonly FileProblem[]) => NotCopied;
 export type SameName = (path: string) => string;
 /** rules.ts. Why agents may not change, add or delete this path. */
 export type PathProblem = (path: string, copy: Pick<CopyResult, 'files' | 'notCopied'>) => FileReason | null;
+/** The names of one copy, looked up once. For many new names beside a large copy. */
+export interface KnownNames {
+  /** The same answer as `pathProblem`. */
+  problemOf(path: string): FileReason | null;
+  /** From now on this is a file of the copy as well. */
+  add(path: string): void;
+}
+/** known-names.ts */
+export type KnowNames = (copy: Pick<CopyResult, 'files' | 'notCopied'>) => KnownNames;
 /** rules.ts. Why this text may not be written: a key, the path of a copy, too big, not text. */
 export type TextProblem = (text: string, copiesDir: string) => FileReason | null;
 /** rules.ts */
