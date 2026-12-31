@@ -13,10 +13,24 @@ export interface MakeStep {
   bytes?: { done: number; all: number };
 }
 
-/** Whether machines are possible here, and if not, what is missing. */
+/** Whether machines are possible here, and if not, what is missing. `folder`: `found` is the whole sentence. */
 export type PlaceCheck =
   | { isPossible: true }
-  | { isPossible: false; why: 'chip' | 'system' | 'space' | 'virtualization' | 'program'; needed?: string; found?: string };
+  | { isPossible: false; why: 'chip' | 'system' | 'space' | 'virtualization' | 'program' | 'folder'; needed?: string; found?: string };
+
+/**
+ * `not_set_up`: nothing was ever prepared here, or it was on another computer. `old_program`: this version is no longer
+ * allowed. `old_rules`: the machine was made with other settings, and those of a machine never change.
+ */
+export type PlaceTroubleKind =
+  | 'folder' | 'space' | 'download' | 'program' | 'not_set_up' | 'old_program' | 'old_rules' | 'does_not_start' | 'stays_on' | 'gone';
+
+/** Something at the place itself stands in the way. The message is for the owner, the cause for the log. */
+export class PlaceTrouble extends Error {
+  constructor(readonly why: PlaceTroubleKind, message: string, cause?: unknown) {
+    super(message, { cause });
+  }
+}
 
 /** What is really set, read from outside. The rules of its network stand in their order, because the first that fits decides. */
 export interface MachineSettings {
