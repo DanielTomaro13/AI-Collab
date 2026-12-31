@@ -5,7 +5,9 @@ import { bytesInOneAnswer } from '../connections/results.js';
 import type { JsonObject } from '../connections/types.js';
 import { Refused, type JobLook, type MachineLine } from './line.js';
 import type { MachineFolders } from './places/types.js';
+import type { ToldProject } from './project/types.js';
 import { cut } from './store.js';
+import { staysThereNote } from './told-project.js';
 
 /** The tools of an AI that has a workspace. What is the same for all of them, `turn.ts` does. */
 
@@ -19,6 +21,8 @@ export interface StepAt {
   readonly signal: AbortSignal;
   /** The jobs that this answer has started. An AI may ask about no other. */
   readonly jobs: ReadonlySet<string>;
+  /** The project that is in the workspace. */
+  readonly project?: Pick<ToldProject, 'suggests' | 'staysThere'> | null;
 }
 
 export interface StepResult {
@@ -175,11 +179,12 @@ const workspaceWrite = tool({
   looks: false,
   args: z.object({ path: Path, text: z.string(), why: Why }),
   shown: ({ why, path }) => ({ why, command: path }),
-  async run({ path, text }, { line }) {
+  async run({ path, text }, { line, project }) {
     const bytes = Buffer.byteLength(text);
     if (bytes > MACHINE_LIMITS.writeBytes) return tooLong();
+    const note = staysThereNote(project, path);
     await line.write(path, text);
-    return { text: `Written: ${bytes} bytes.` };
+    return { text: `Written: ${bytes} bytes.${note}` };
   },
 });
 
@@ -196,9 +201,10 @@ const workspaceChange = tool({
   looks: false,
   args: z.object({ path: Path, old: z.string(), new: z.string(), why: Why }),
   shown: ({ why, path }) => ({ why, command: path }),
-  async run({ path, old, new: fresh }, { line }) {
+  async run({ path, old, new: fresh }, { line, project }) {
     if (Buffer.byteLength(old) + Buffer.byteLength(fresh) > MACHINE_LIMITS.writeBytes) return tooLong();
-    return { text: `Changed in line ${await line.change(path, old, fresh)}.` };
+    const note = staysThereNote(project, path);
+    return { text: `Changed in line ${await line.change(path, old, fresh)}.${note}` };
   },
 });
 
