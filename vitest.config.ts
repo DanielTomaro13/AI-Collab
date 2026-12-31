@@ -5,8 +5,9 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     exclude: ['tests/e2e/**'],
     setupFiles: ['tests/page-storage.ts'],
-    testTimeout: 15000,
-    hookTimeout: 15000,
+    // The shared computers of GitHub are slower. What has to be fast is measured by its own test.
+    testTimeout: process.env.CI ? 30000 : 15000,
+    hookTimeout: process.env.CI ? 30000 : 15000,
     pool: 'forks',
     execArgv: ['--disable-warning=ExperimentalWarning'],
   },

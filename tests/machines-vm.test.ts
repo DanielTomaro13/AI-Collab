@@ -375,8 +375,9 @@ describe('when the program goes wrong', () => {
   });
 
   it('deletes one also when folders lie in it so deep that no path reaches the last one', async () => {
+    // 6,000 bytes. A path can have 4,096 on Linux and 1,024 on a Mac.
     const deep = (dir: string): void => {
-      execFileSync(process.execPath, ['-e', `process.chdir(${JSON.stringify(dir)}); for (let i = 0; i < 3000; i += 1) { fs.mkdirSync('down'); process.chdir('down'); } fs.writeFileSync('last', '')`]);
+      execFileSync(process.execPath, ['-e', `process.chdir(${JSON.stringify(dir)}); for (let i = 0; i < 1200; i += 1) { fs.mkdirSync('down'); process.chdir('down'); } fs.writeFileSync('last', '')`]);
     };
     const vm = await withMachine();
     const own = path.dirname(logsOf(vm, vm.ref));
