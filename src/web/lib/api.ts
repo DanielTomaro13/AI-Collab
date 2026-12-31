@@ -29,6 +29,7 @@ import type { AnswerResult, ConnectionCode, TaskYes } from '../../shared/connect
 import type { AccountProblem, ApiErrorEnvelope } from '../../shared/errors.js';
 import type { LibraryChoice } from '../../shared/library.js';
 import type { LibraryCode } from '../../shared/library-words.js';
+import type { MemoryLine } from '../../shared/memory.js';
 import type { SavedTeam, TeamSettings, ThreadTeam } from '../../shared/saved-teams.js';
 import type { SearchAnswer } from '../../shared/search.js';
 import type { UsageOverview } from '../../shared/usage.js';
@@ -55,6 +56,8 @@ export class ApiClientError extends Error {
   readonly needsYes?: TaskYes;
   /** With the code `AI_ASK_FIRST`: whom Auto would ask now for money. */
   readonly companies?: LinkedId[];
+  /** The newest version of a remembered line that another device changed in the meantime. */
+  readonly line?: MemoryLine;
 
   constructor(opts: {
     code: string;
@@ -70,6 +73,7 @@ export class ApiClientError extends Error {
     result?: AnswerResult;
     needsYes?: TaskYes;
     companies?: LinkedId[];
+    line?: MemoryLine;
   }) {
     super(opts.message);
     this.name = 'ApiClientError';
@@ -85,6 +89,7 @@ export class ApiClientError extends Error {
     this.result = opts.result;
     this.needsYes = opts.needsYes;
     this.companies = opts.companies;
+    this.line = opts.line;
   }
 }
 
@@ -181,6 +186,7 @@ export async function apiFetch<T>(
       result: env?.result,
       needsYes: env?.needsYes,
       companies: errObj?.companies,
+      line: errObj?.line,
       activeRunId:
         env?.activeRunId ??
         (errObj && 'activeRunId' in errObj
@@ -1078,6 +1084,7 @@ export class ThreadEventStream {
       'tools.updated',
       'workflow.updated',
       'schedule.updated',
+      'memory.updated',
       'run.paused',
       'run.completed',
       'run.interrupted',

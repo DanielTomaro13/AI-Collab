@@ -250,6 +250,8 @@ export interface CreateMessageInput {
   errorCode?: string | null;
   errorDetail?: string | null;
   starred?: boolean;
+  /** The owner typed it, and no button, shortcut or task sent it. */
+  typed?: boolean;
 }
 
 export interface MessageDeltaUpdate {
@@ -469,6 +471,7 @@ interface MessageRow {
   activity_json: string | null;
   queued_at: number | null;
   got_place_at: number | null;
+  typed: number;
   created_at: number;
   updated_at: number;
 }
@@ -719,6 +722,7 @@ function mapMessage(row: MessageRow): MessageRecord {
     activity: safeJsonParse<ToolActivity[]>(row.activity_json, []),
     queuedAt: row.queued_at,
     gotPlaceAt: row.got_place_at,
+    ...(row.typed === 1 ? { typed: true as const } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -824,7 +828,7 @@ function mapPushSubscription(row: PushSubscriptionRow): PushSubscriptionRecord {
 /** Events that do not make a conversation unread. */
 const NOT_NEWS = `'message.delta', 'message.thinking', 'message.activity', 'message.place', 'message.stage',
   'thread.updated', 'waiting.updated', 'changes.updated', 'tools.updated', 'workflow.updated',
-  'schedule.updated'`;
+  'schedule.updated', 'memory.updated'`;
 
 // =============================================================================
 // Repository Implementation
@@ -1816,6 +1820,7 @@ export class Repository {
         now,
         now,
       );
+      if (input.typed) this.db.run('UPDATE messages SET typed = 1 WHERE id = ?', id);
 
       // Something new in an archived conversation brings it back to the list.
       this.db.run('UPDATE threads SET updated_at = ?, archived = 0 WHERE id = ?', now, input.threadId);
@@ -1849,6 +1854,7 @@ export class Repository {
       activity: [],
       queuedAt: null,
       gotPlaceAt: null,
+      ...(input.typed ? { typed: true as const } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -1857,6 +1863,16 @@ export class Repository {
   getMessage(id: string): MessageRecord | undefined {
     const row = this.db.get<MessageRow>('SELECT * FROM messages WHERE id = ?', id);
     return row ? mapMessage(row) : undefined;
+  }
+
+  /** The questions of a conversation, and which of them the owner typed. */
+  listQuestions(threadId: string): { content: string; typed: boolean }[] {
+    return this.db
+      .all<{ content: string; typed: number }>(
+        `SELECT content, typed FROM messages WHERE thread_id = ? AND role = 'user' AND kind = 'prompt'`,
+        threadId,
+      )
+      .map(({ content, typed }) => ({ content, typed: typed === 1 }));
   }
 
   listMessages(

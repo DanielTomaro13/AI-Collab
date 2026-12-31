@@ -51,7 +51,7 @@ describe('storage for the workload view', () => {
 
     const client = new DbClient(dbPath);
     // Nothing is known about a wait, so the step still counts from the moment it was created.
-    expect(client.get('SELECT * FROM messages')).toEqual({ ...(row as object), queued_at: null, got_place_at: null });
+    expect(client.get('SELECT * FROM messages')).toEqual({ ...(row as object), queued_at: null, got_place_at: null, typed: 0 });
     const { agents } = new WorkloadService(new Repository(client), () => 5000).getOverview({ threadId: 't', since: 0 });
     expect(agents.find((a) => a.agentId === 'claude')).toMatchObject({ steps: 1, workingMs: 900 });
     expect(client.get('SELECT * FROM run_rounds')).toEqual(round);

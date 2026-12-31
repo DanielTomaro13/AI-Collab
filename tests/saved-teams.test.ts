@@ -113,7 +113,8 @@ describe('teams in the database', () => {
 
     const client = new DbClient(dbPath);
     expect(client.get('SELECT * FROM threads')).toEqual({ ...(old.threads as object), team_json: null, library_json: null, connections_json: null });
-    for (const table of ['runs', 'messages', 'projects']) {
+    expect(client.get('SELECT * FROM messages')).toEqual({ ...(old.messages as object), typed: 0 });
+    for (const table of ['runs', 'projects']) {
       expect(client.get(`SELECT * FROM ${table}`)).toEqual(old[table]);
     }
     const repo = new Repository(client);

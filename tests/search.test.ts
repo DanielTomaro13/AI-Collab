@@ -198,7 +198,7 @@ describe('keeping up', () => {
     open();
     const [threads, messages] = before;
     expect(client.all('SELECT * FROM threads')).toMatchObject(threads!);
-    expect(client.all('SELECT * FROM messages')).toEqual(messages);
+    expect(client.all('SELECT * FROM messages')).toEqual(messages!.map((message) => ({ ...message, typed: 0 })));
     expect(search('tent').conversations).toMatchObject([{ title: 'Street party', hits: { length: 2 } }]);
     checkIndex();
   });
