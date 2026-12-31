@@ -26,7 +26,7 @@ export function MemoryPage({ providers, onOpenThread }: MemoryPageProps) {
   const { loaded, online } = useContext(MemoryHere);
   return (
     <div className="memory-page">
-      <p className="settings-intro">These lines go along in every conversation, unless you switch that off there.</p>
+      <p className="settings-intro">These lines go along in every conversation, unless “Use what is known about me” is off there. That switch is under “About you”.</p>
       {!loaded ? (
         <NotThere />
       ) : (
