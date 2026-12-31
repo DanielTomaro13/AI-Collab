@@ -32,6 +32,8 @@ import { Repository } from './db/repo.js';
 import { HookRegistry } from './hooks/registry.js';
 import { createSecretGuardHook } from './hooks/secret-guard.js';
 import { createLibrary, type Library } from './library/index.js';
+import { createMemory } from './memory/memory.js';
+import { MemoryStore } from './memory/store.js';
 import { createLogger, type Logger } from './logger.js';
 import { TraceStore } from './observability/trace.js';
 import { OrchestrationEngine } from './orchestrator/engine.js';
@@ -355,6 +357,7 @@ export async function startServer(overrides: StartServerOptions = {}): Promise<R
       hooks,
       changes,
       connections,
+      memory: createMemory(new MemoryStore(db)),
       traceStore,
       logger,
       serverBootId: bootId,

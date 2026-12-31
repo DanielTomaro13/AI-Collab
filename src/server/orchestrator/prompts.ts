@@ -363,6 +363,9 @@ export const INSTRUCTIONS_TAG = 'work_instructions';
 /** Holds what an earlier run has written. */
 export const EARLIER_RESULT_TAG = 'earlier_result';
 
+/** Holds what the owner wants their AIs to know in every conversation. */
+export const STANDING_NOTES_TAG = 'standing_notes';
+
 export const HARNESS_XML_TAGS = [
   'peer_output',
   'prior_step',
@@ -395,6 +398,7 @@ export const HARNESS_XML_TAGS = [
   ATTACHED_FILE_TAG,
   INSTRUCTIONS_TAG,
   EARLIER_RESULT_TAG,
+  STANDING_NOTES_TAG,
 ] as const;
 
 const UNTRUSTED_MODEL_TAGS = new Set<string>([

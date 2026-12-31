@@ -13,6 +13,7 @@ const text = (name: string, tokens: number): string => {
 };
 
 const note = (tag: string, tokens: number): ContextNote => ({
+  what: 'brief',
   text: text(tag, tokens),
   fence: (body) => fenceTaggedBlock(tag, body),
 });

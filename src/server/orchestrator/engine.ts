@@ -24,6 +24,7 @@ import {
   type Missed,
   type RunLinked,
 } from '../../shared/linked.js';
+import { sameWords } from '../../shared/memory.js';
 import { parseMentions } from '../../shared/mentions.js';
 import {
   CouncilConfigSchema,
@@ -94,6 +95,8 @@ import { assertCalled, assertLinked } from '../linked/check.js';
 import { PICTURE_TOKENS, tokensOf } from '../linked/fit.js';
 import { whyNoCompany } from '../linked/money.js';
 import { createLogger, sanitizePublicErrorDetail, type Logger } from '../logger.js';
+import { instructionsFor, whatIsKnown } from '../memory/goes-along.js';
+import { NO_MEMORY, type Memory } from '../memory/memory.js';
 import { TraceStore, type RunTracer } from '../observability/trace.js';
 import {
   COMPACTION_INPUT_MAX_CHARS,
@@ -111,7 +114,7 @@ import {
   type AssembledContext,
 } from './context-budget.js';
 import { extrasToRepeat, readExtras, storedExtras, type RunCeiling, type RunExtras } from './run-extras.js';
-import { composeInstructions, instructionBytes, textsFor } from './turn-instructions.js';
+import { instructionBytes, textsFor } from './turn-instructions.js';
 import { fenceResults, readResults } from './earlier-results.js';
 import type { ThreadEventBus } from './event-bus.js';
 import { pickStartingPoint, scoreRankings, withFinishedWork, withPartsFirst, type AnswerMaterial } from './finished-work.js';
@@ -164,7 +167,6 @@ import {
   pickStandIn,
   routePrompt,
 } from './router.js';
-import { describeJobs } from './saved-team.js';
 import {
   addUsage,
   COPY_TO_COME,
@@ -400,6 +402,8 @@ export interface OrchestrationEngineDeps {
   changes?: ChangeService;
   /** What agents can use of the owner's services. Missing: nothing. */
   connections?: Connections;
+  /** What the owner wants their AIs to know in every conversation. Missing: nothing. */
+  memory?: Memory;
   traceStore?: TraceStore;
   logger?: Logger;
   serverBootId?: string;
@@ -441,6 +445,8 @@ export interface StartRunOptions {
   /** Companies that the screen named before this was sent. Auto asks no other one. */
   shownCompanies?: readonly LinkedId[];
   extras?: RunExtras;
+  /** The owner wrote this in the message box. Missing for everything that a button, a shortcut or a task sends. */
+  typed?: boolean;
 }
 
 export interface StartRunResult {
@@ -955,6 +961,7 @@ export class OrchestrationEngine {
   private readonly hooks: HookRegistry;
   private readonly changes: ChangeService;
   private readonly connections: Connections;
+  readonly memory: Memory;
   private readonly traceStore: TraceStore;
   private readonly logger: Logger;
   private readonly serverBootId: string;
@@ -983,6 +990,7 @@ export class OrchestrationEngine {
     this.hooks = deps.hooks ?? new HookRegistry();
     this.changes = deps.changes ?? NO_CHANGES;
     this.connections = deps.connections ?? NO_CONNECTIONS;
+    this.memory = deps.memory ?? NO_MEMORY;
     this.logger = deps.logger ?? createLogger(deps.config.logLevel);
     this.traceStore =
       deps.traceStore ??
@@ -1279,6 +1287,7 @@ export class OrchestrationEngine {
     // 6. Atomically create user message + run (enforcing Idempotency-Key & single active run lock)
     const runId = crypto.randomUUID();
     const userMsgId = shared?.id ?? crypto.randomUUID();
+    const typed = !shared && this.isTyped(opts, sanitizedPrompt);
     const moderatorAgent =
       mode === 'council' || mode === 'collaborate'
         ? this.resolveInitialModerator(councilConfig, selectedAgents)
@@ -1343,6 +1352,7 @@ export class OrchestrationEngine {
         kind: 'prompt',
         content: sanitizedPrompt,
         status: 'completed',
+        typed,
       });
       for (const attachment of opts.attachments ?? []) {
         this.repo.createAttachment({ ...attachment, messageId: userMessage.id });
@@ -6340,7 +6350,7 @@ export class OrchestrationEngine {
             // A further round only corrects file changes.
             const tools: TurnGateway | null = !followUp && gateway?.facts.services.length ? gateway : null;
             const toolFacts: TurnGateway['facts'] | undefined = tools?.facts;
-            const systemPrompt = prependTurnFacts(this.withInstructions(opts), {
+            const systemPrompt = prependTurnFacts(instructionsFor(this.repo, opts), {
               now: new Date(this.clock.now()),
               zone: extras?.partOf?.task?.zone,
               web: access?.web ?? false,
@@ -7067,6 +7077,16 @@ export class OrchestrationEngine {
     });
   }
 
+  /**
+   * Whether these are words that the owner typed. The text of a button or a task that is put back into the message box and
+   * sent unchanged is still not theirs.
+   */
+  private isTyped({ threadId, typed = false }: StartRunOptions, question: string): boolean {
+    if (!typed) return false;
+    const before = this.repo.listQuestions(threadId).filter(({ content }) => sameWords(content, question));
+    return before.length === 0 || before.some((earlier) => earlier.typed);
+  }
+
   /** What is chosen in the conversation goes into the run, so that whatever comes later uses the same words. */
   private extrasFor({ threadId, extras }: StartRunOptions): RunExtras | undefined {
     const chosen = extras?.texts || extras?.partOf ? [] : chosenTexts(readChosenTexts(this.repo.db, threadId));
@@ -7121,28 +7141,6 @@ export class OrchestrationEngine {
           copyDir,
         });
     return { access, projectName: access?.projectDir || access?.text ? (snapshot?.projectName ?? '') : null };
-  }
-
-  /** Puts what the owner's saved team says about jobs, and what is chosen from the library, before the prompt of the turn. */
-  private withInstructions(turn: {
-    runId: string;
-    agentId: ProviderId;
-    message: MessageRecord;
-    systemPrompt: string;
-    adoptSources?: boolean;
-  }): string {
-    const run = this.repo.getRun(turn.runId);
-    const jobs = describeJobs(run?.configSnapshot.team as ThreadTeam | undefined, {
-      agentId: turn.agentId,
-      kind: turn.message.kind,
-      mode: run?.mode ?? 'parallel',
-      participants: run?.selectedAgents ?? [],
-    });
-    return composeInstructions(jobs, turn.systemPrompt, readExtras(run)?.texts, {
-      kind: turn.message.kind,
-      agent: turn.agentId,
-      lastStep: turn.message.kind === 'relay_step' && turn.adoptSources === true,
-    });
   }
 
   /** In a relay of a saved team others of it do the steps of an agent that is not ready. */
@@ -8390,14 +8388,7 @@ export class OrchestrationEngine {
   }
 
   private contextSources(thread: ThreadRecord, run: RunRecord | undefined) {
-    const userProfile = thread.useUserProfile ? this.repo.getUserDefaultProfile() : undefined;
-    const projectProfile = thread.profileId ? this.repo.getProfile(thread.profileId) : undefined;
-    return {
-      thread,
-      userProfile: userProfile ?? null,
-      projectProfile: projectProfile ?? null,
-      ...this.conversationFor(thread, run),
-    };
+    return { ...whatIsKnown(this.repo, thread), ...this.conversationFor(thread, run) };
   }
 
   /** What a run may know of the conversation. */

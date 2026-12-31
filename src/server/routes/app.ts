@@ -42,6 +42,7 @@ import { changeChoice, textsForMessage } from '../library/choose.js';
 import { NO_LIBRARY, type Library } from '../library/index.js';
 import { assertCalled, assertLinked } from '../linked/check.js';
 import type { Logger } from '../logger.js';
+import { MemoryStore } from '../memory/store.js';
 import type { TraceStore } from '../observability/trace.js';
 import { fileTextLimit } from '../orchestrator/attached-files.js';
 import type { ThreadEventBus } from '../orchestrator/event-bus.js';
@@ -89,6 +90,7 @@ import { registerConnectionRoutes } from './connections.js';
 import { registerExportRoutes } from './export.js';
 import { registerLibraryRoutes } from './library.js';
 import { lookAt, registerLinkedRoutes } from './linked.js';
+import { registerMemoryRoutes } from './memory.js';
 import { registerScheduleRoutes } from './schedules.js';
 import { registerSearchRoutes } from './search.js';
 import { guardJobs, registerSavedTeamRoutes } from './saved-teams.js';
@@ -947,11 +949,22 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerSearchRoutes(app, authed, { db: repo.db });
   registerAgainRoutes(app, authed, { config, repo, engine });
   registerWaitingRoutes(app, authed, waiting);
-  const parts = { config, repo, adapters, library, workflows, schedules, getBoundPort: () => getBoundPort?.(), publish: eventBus.publish.bind(eventBus) };
+  const parts = {
+    config,
+    repo,
+    adapters,
+    library,
+    workflows,
+    schedules,
+    memory: new MemoryStore(repo.db),
+    getBoundPort: () => getBoundPort?.(),
+    publish: eventBus.publish.bind(eventBus),
+  };
   registerLibraryRoutes(app, authed, parts);
   registerWorkflowRoutes(app, authed, parts);
   const connections = registerConnectionRoutes(app, authed, parts);
   registerScheduleRoutes(app, authed, parts, connections);
+  registerMemoryRoutes(app, authed, parts);
   registerChangeRoutes(app, authed, { changes, repo });
 
   // ---------------------------------------------------------------------------
@@ -1379,6 +1392,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
         forkedFromRunId: body.forkedFromRunId,
         shownCompanies: body.shownCompanies,
         ...(texts ? { extras: { texts } } : {}),
+        typed: true,
       })
       .catch((err: unknown) => {
         discardFiles();
