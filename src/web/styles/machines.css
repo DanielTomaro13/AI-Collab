@@ -439,6 +439,12 @@
   line-height: 1.35;
 }
 
+/* Above the message box. With large text something of the conversation has to stay on screen. */
+.dock-inner > .project-on-mac {
+  max-height: 34dvh;
+  overflow-y: auto;
+}
+
 .project-found {
   display: flex;
   flex-direction: column;

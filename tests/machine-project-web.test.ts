@@ -14,7 +14,7 @@ import { ProjectFound } from '../src/web/components/machines/ProjectFound.js';
 import { ProjectOnMac } from '../src/web/components/machines/ProjectOnMac.js';
 import { StoppedBefore, WorkspaceDone, WorkspaceEnded } from '../src/web/components/machines/WorkspaceAnswer.js';
 import { projectApi } from '../src/web/lib/api-machines.js';
-import { inGroups, inOrder } from '../src/web/lib/changes.js';
+import { inGroups, inOrder, isGood, isWaiting } from '../src/web/lib/changes.js';
 import { endOf } from '../src/web/lib/machines.js';
 import {
   findStopped, fitsOneLook, formatBytes, hasChanged, isLost, mayWorkThere, sayBoth, sayCannot, sayHeld, sayNotThere, sayOnMac, sayPictures, sayStaysOut, sayTooMany,
@@ -517,6 +517,8 @@ describe('the changes of a workspace', () => {
     const { close, others, byTools } = inGroups(FILES, true);
     expect([names(close), names(others), names(byTools)]).toEqual([['package.json', 'web/yarn.lock'], ['src/cart.ts'], ['package-lock.json']]);
     expect(names(inOrder(FILES, true))).toEqual(['package.json', 'web/yarn.lock', 'src/cart.ts', 'package-lock.json']);
+    // Nobody has opened it yet, so it waits like every other one, and nothing of it is applied.
+    expect(byTools.map((one) => [isGood(one), isWaiting(one), isGood({ ...one, seen: true })])).toEqual([[false, true, true]]);
     // Nobody runs a tool in a copy, so there such a file was written by an AI like every other one.
     expect(inGroups(FILES, false).byTools).toEqual([]);
   });

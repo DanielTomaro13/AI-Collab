@@ -142,7 +142,7 @@ export function AccessSheet({
           <ProjectChoice
             project={workspace.project}
             access={overview}
-            without={autoPicks || !workspace.overview ? [] : agents.filter(keptOut)}
+            without={autoPicks || !workspace.isAsked || !workspace.overview ? [] : agents.filter(keptOut)}
             isAnswering={workspace.isAnswering}
             online={workspace.online}
             onSetUpYes={workspace.onSetUpYes}

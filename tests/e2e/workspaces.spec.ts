@@ -70,7 +70,7 @@ test('it is switched on, and what goes off with it is said at once', async ({ pa
 
   await expect(access.getByText('What they know about you stays out.')).toBeVisible();
   await expect(access.getByText('What was already said here goes along.')).toBeVisible();
-  await expect(access.getByText('Project folder and connections')).toBeVisible();
+  await expect(access.getByText('Connections', { exact: true })).toBeVisible();
   await expect(access.getByText('Not together with the workspace.')).toBeVisible();
   await expect(access.getByRole('radio')).toHaveCount(0);
   const gets = access.getByRole('region', { name: 'What each agent gets' });
