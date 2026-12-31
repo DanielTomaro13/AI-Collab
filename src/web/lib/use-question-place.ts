@@ -24,7 +24,11 @@ export function useQuestionPlace(
   const waiting = calls.filter(isWaitingCall).map(({ id }) => id);
   const waitingRef = useRef(waiting);
   const before = useRef<string[]>([]);
-  const held = useRef<{ id: string; top: number } | null>(null);
+  /**
+   * The question that stands still, and how far down in the page it was. Only text above it changes that number, no
+   * scrolling does, so a scroll that the browser reports in the middle of new text is not taken for a new place.
+   */
+  const held = useRef<{ id: string; down: number } | null>(null);
   waitingRef.current = waiting;
   /** Empty space at the end, in px: a short conversation has nothing to scroll that could make up for new text. */
   const room = useRef(0);
@@ -47,16 +51,22 @@ export function useQuestionPlace(
     [feedRef],
   );
 
-  /** Remembers where the first question on the screen stands. */
+  /** Remembers the first question on the screen. */
   const holdQuestion = useCallback(() => {
+    const before = held.current;
     held.current = null;
-    const height = feedRef.current?.clientHeight ?? 0;
-    for (const id of waitingRef.current) {
-      const top = topOf(id);
-      if (top === null || top >= height || top + cardOf(id)!.offsetHeight <= 0) continue;
-      held.current = { id, top };
-      return;
+    const feed = feedRef.current;
+    for (const id of feed ? waitingRef.current : []) {
+      const now = topOf(id);
+      if (now === null) continue;
+      const down = before?.id === id ? before.down : feed!.scrollTop + now;
+      const top = down - feed!.scrollTop;
+      if (top >= feed!.clientHeight || top + cardOf(id)!.offsetHeight <= 0) continue;
+      held.current = { id, down };
+      break;
     }
+    // Some browsers make up for new text by themselves. Only one of the two may do it.
+    feed?.toggleAttribute('data-holds', held.current !== null);
   }, [feedRef, topOf]);
 
   /** After the page became longer or shorter. */
@@ -68,14 +78,18 @@ export function useQuestionPlace(
     // Nobody is asked any more: new text takes the empty space, so that this does not move the page either.
     if (room.current > 0 && grown > 0 && waitingRef.current.length === 0) setRoom(Math.max(0, room.current - grown));
     if (!held.current) return;
-    const { id, top } = held.current;
-    const moved = () => (topOf(id) ?? top) - top;
-    if (Math.abs(moved()) < 1) return;
-    feed.scrollTop += moved();
-    const missing = moved();
+    const { id, down } = held.current;
+    const top = topOf(id);
+    if (top === null) return;
+    const now = feed.scrollTop + top;
+    if (Math.abs(now - down) < 1) return;
+    held.current.down = now;
+    const target = feed.scrollTop + now - down;
+    feed.scrollTop = target;
+    const missing = target - feed.scrollTop;
     if (missing >= 1) {
       setRoom(room.current + missing);
-      feed.scrollTop += missing;
+      feed.scrollTop = target;
     }
     lastTopRef.current = feed.scrollTop;
   }, [feedRef, contentRef, lastTopRef, topOf, setRoom]);
