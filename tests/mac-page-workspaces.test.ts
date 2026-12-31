@@ -110,7 +110,7 @@ describe('from “Workspaces” to the first one', () => {
     const v = await openMade();
     expect(v.title).toBe('Your workspaces are ready');
     expect(v.text).toContain('Antigravity, Claude and Grok may use one now.');
-    expect(v.text).toContain('In the app, tap the button above the message box and switch on Workspace.');
+    expect(v.text).toContain('In the app, tap Chat only in the message box and switch on Workspace.');
     expect(v.text).not.toContain('second lock');
     await v.press('Done');
     expect(v.title).toBe('Workspaces');

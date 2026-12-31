@@ -235,7 +235,7 @@ export const readySheet = (base: string, { agents, wall, secondLock, app }: Read
   body: html`<div class="head"><h1>Your workspaces are ready</h1><p>${nameAgents(agents)} may use one now. Each conversation gets its own with the first question that uses it.</p></div>
 ${wallMarks(wall, secondLock)}
 <p class="small">${NO_PROOF}</p>
-<div class="card"><h2>How to use one</h2><p>In the app, tap the button above the message box and switch on <strong>Workspace</strong>.</p>${notRunning(app)}</div>
+<div class="card"><h2>How to use one</h2><p>In the app, tap <strong>Chat only</strong> in the message box and switch on <strong>Workspace</strong>.</p>${notRunning(app)}</div>
 <div class="btns wide"><a class="btn main" href="${base}/workspaces">Done</a></div>`,
 });
 
