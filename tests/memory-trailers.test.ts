@@ -41,6 +41,10 @@ const ODD_FORMS: [name: string, text: string][] = [
   ['with the tag as a key in a block', `${PROSE}\n\n\`\`\`json\n{"ai-collab-remember": ${BODY}}\n\`\`\``],
   ['with other hyphens', `${PROSE}\n\n${BLOCK.replace('ai-collab-remember', 'ai\u2011collab\u2011remember')}`],
   ['with a sign before the tag that nobody sees', `${PROSE}\n\n${BLOCK.replace('ai-', '\u200bai-')}`],
+  ['with the tag in brackets', `${PROSE}\n\n[ai-collab-remember]\n${BODY}`],
+  ['in a fence with no name', `${PROSE}\n\n\`\`\`\nai-collab-remember\n${BODY}\n\`\`\``],
+  ['in a fence that calls it text', `${PROSE}\n\n\`\`\`text\nai-collab-remember\n${BODY}\n\`\`\``],
+  ['as an element in a fence with no name', `${PROSE}\n\n\`\`\`\n<ai-collab-remember>${BODY}</ai-collab-remember>\n\`\`\``],
   ['below a line across the page', `${PROSE}\n\n---\n\n${BLOCK}`],
 ];
 /** Without its tag nobody but the Mac, which knows the question, can tell it from the work itself. */
@@ -104,6 +108,8 @@ describe('the block of an answer', () => {
       `<ai-collab-remember>${BODY}</ai-collab-remember>\n\nis how it would look as an element.`,
       'The tag of it is ai-collab-remember, and in it stands {"words": "hello there"}',
       `{"ai-collab-remember": {"words": "${WORDS}", "count": 5}}`,
+      `The settings:\n\n{"home": {"words": "hello there"}, "tag": "ai-collab-remember"}`,
+      `The settings:\n\n{"ai-collab-remember": {"words": "hello there"}, "other": 5}`,
       'One part.\n\n---',
       '```ai-collab-plan\n{"goal": "An example of a plan"}\n```',
       '```abap\nWRITE 1.\n```',
