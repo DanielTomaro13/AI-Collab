@@ -225,9 +225,18 @@ test('the keyboard goes on where the button was, also where the screen is drawn 
 });
 
 test('it is not possible while an answer is written, and that is said at once', async ({ page }) => {
-  const all = await open(page, {}, askedInWorkspace(), { state: 'working' });
+  const all = await open(page, {}, askedInWorkspace(), { state: 'working', work: { agent: 'claude', since: Date.now() - MINUTE, why: '' } });
   await button(card(page), 'Go back').click();
   await expect(page.getByText('An answer is being written. Stop it or wait for it.')).toBeVisible();
+  await expect(asked(card(page), 'Go back to before this answer?')).toHaveCount(0);
+  expect(backs(all)).toEqual([]);
+});
+
+test('it is not possible while the app looks for changes, and nobody is told of an answer', async ({ page }) => {
+  // Then the Mac names no agent that is at work.
+  const all = await open(page, {}, askedInWorkspace(), { state: 'working' });
+  await button(card(page), 'Go back').click();
+  await expect(page.getByText('The app is looking for changes in this workspace. Try again in a moment.')).toBeVisible();
   await expect(asked(card(page), 'Go back to before this answer?')).toHaveCount(0);
   expect(backs(all)).toEqual([]);
 });
