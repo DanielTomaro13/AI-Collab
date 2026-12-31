@@ -574,6 +574,9 @@ test('from the switch to the steps with a server that has made-up workspaces', a
     await expect(page.locator('.user-bubble')).toHaveCount(2);
     await expect(page.locator('.user-bubble').last().getByRole('list', { name: 'Your files for the workspace' })).toContainText('plan.docx');
     await expect(page.locator('.attachment-chip')).toHaveCount(0);
+    // To its end, so that nothing is at work any more when the server goes.
+    await expect(answer(page)).toContainText('I would ship the lean core first');
+    await expect(page.getByRole('button', { name: 'Stop the answer' })).toHaveCount(0);
   } finally {
     await server.stop();
   }
