@@ -71,12 +71,12 @@ describe('what goes in', () => {
   });
 
   it('takes pictures only with a yes for them, and then no text that looks like one', async () => {
-    const t = shopGround({ ...SHOP, 'logo.png': PNG, 'notes.png': `password: ${MARK}\n`, 'song.mp3': PNG }, { media: true });
+    const t = shopGround({ ...SHOP, 'logo.png': PNG, 'notes.png': `password: ${MARK}\n`, 'notes.bmp': `BM password: ${MARK}\n`, 'song.mp3': PNG }, { media: true });
     const { begun } = await t.begin();
-    expect(begun?.here).toMatchObject({ files: 3, notes: ['In: 3 files of “shop”. Left out: 2 that are not text.'] });
+    expect(begun?.here).toMatchObject({ files: 3, notes: ['In: 3 files of “shop”. Left out: 3 that are not text.'] });
     expect(begun?.told.hasMedia).toBe(true);
     expect(fs.readFileSync(t.inside('logo.png')).equals(PNG)).toBe(true);
-    expect(fs.existsSync(t.inside('notes.png'))).toBe(false);
+    expect(fs.readdirSync(t.inside()).sort()).toEqual(['.git', 'README.md', 'logo.png', 'src']);
     // It is nothing that the app compares, so it is not kept on the Mac a second time.
     expect(holds(t.basesDir, MARK)).toBe(false);
   });

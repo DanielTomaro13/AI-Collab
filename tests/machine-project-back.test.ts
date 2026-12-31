@@ -191,6 +191,16 @@ describe('who may suggest', () => {
     expect(t.file('src/cart.ts')!.by.map(({ agent }) => agent).sort()).toEqual(['claude', 'grok']);
   });
 
+  it('leaves on the card what was there when an AI goes on with it that may not suggest', async () => {
+    const t = shopGround(SHOP);
+    t.allow('grok', { changes: false });
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }), { agent: 'claude' });
+    const { digest } = t.file('src/cart.ts')!;
+    await t.answer((folder) => write(folder, { 'src/cart.ts': 'three\n' }), { agent: 'grok' });
+    expect(t.file('src/cart.ts')).toMatchObject({ digest, by: [{ agent: 'claude' }] });
+    expect(t.project.of(t.threadId)?.look?.held).toEqual([{ agent: 'grok', files: 1, why: 'agent' }]);
+  });
+
   it('holds back everything as long as the folder is closed for changes', async () => {
     const t = shopGround(SHOP);
     await t.begin();
@@ -219,7 +229,7 @@ it('puts nothing onto the card, and keeps nothing, when it is taken out while so
     if (t.project.of(t.threadId)?.state === 'in') await t.project.takeOut(t.threadId);
     return line.walk(...asked);
   };
-  await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n' }));
+  await t.answer((folder) => write(folder, { 'src/cart.ts': 'two\n', 'new.ts': 'new\n' }));
   expect(t.names()).toEqual([]);
   expect(t.project.of(t.threadId)).toMatchObject({ state: 'out', isUnseen: false });
   expect(fs.readdirSync(t.basesDir)).toEqual([]);
@@ -253,6 +263,7 @@ describe('a workspace that lies', () => {
     list(t, (entries) => entries.map((entry) => (entry.path === 'src/cart.ts' ? { ...entry, digest: digest('other') } : entry)));
     await t.answer(() => {});
     expect(t.names()).toEqual([]);
+    expect(t.rows.versions(t.threadId)).toEqual([]);
   });
 
   it('gets the text onto the card that was fetched, with the digest of that', async () => {
