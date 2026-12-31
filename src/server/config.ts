@@ -43,6 +43,8 @@ export interface AppPaths {
   machinesDir: string;
   /** Finished files that the app has copied out of workspaces. */
   madeDir: string;
+  /** Texts of the projects that went into workspaces, to compare with. One folder for each conversation. */
+  basesDir: string;
 }
 
 export interface AppConfig {
@@ -424,6 +426,7 @@ export function loadConfig(
       ? path.join(dataDir, 'pretend-workspaces')
       : expandHomeDir(env.AI_COLLAB_WORKSPACES_DIR, baseDir),
     madeDir: path.join(dataDir, 'made'),
+    basesDir: path.join(dataDir, 'bases'),
   };
 
   const defaultTransport = env.AI_COLLAB_DEFAULT_TRANSPORT;

@@ -84,6 +84,7 @@ interface AnswerRow {
   sentBytes: number | null;
   endedBy: MachineEnd | null;
   moreMade: number;
+  project: AnswerProject | null;
 }
 
 type MachineRow = Omit<MachineRecord, 'size'> & { size: string | null };
@@ -250,10 +251,12 @@ export class MachineStore {
 
   /** Null: this answer had no workspace. */
   answer(messageId: string): AnswerRow | null {
-    return this.db.get<AnswerRow>(
-      `SELECT thread_id AS threadId, sent_bytes AS sentBytes, ended_by AS endedBy, more_made AS moreMade FROM machine_answers WHERE message_id = ?`,
+    const row = this.db.get<Omit<AnswerRow, 'project'> & { project: string | null }>(
+      `SELECT thread_id AS threadId, sent_bytes AS sentBytes, ended_by AS endedBy, more_made AS moreMade, project_json AS project
+       FROM machine_answers WHERE message_id = ?`,
       messageId,
-    ) ?? null;
+    );
+    return row ? { ...row, project: row.project ? (JSON.parse(row.project) as AnswerProject) : null } : null;
   }
 
   // Steps

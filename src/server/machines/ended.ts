@@ -9,6 +9,9 @@ export class MachineEnded extends AppError {
   }
 }
 
+/** The owner took the project out of the workspace in which an answer worked with it. */
+export const takenOut = (name: string): MachineEnded => new MachineEnded('taken', `You took “${name}” out of the workspace.`);
+
 /** The owner chose an answer without the workspace, instead of waiting for it. */
 export class WithoutMachine extends Error {
   constructor() {
