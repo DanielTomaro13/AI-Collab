@@ -73,7 +73,11 @@ describe('the five tools', () => {
     const other = await goesOn(t);
     expect((await use(t, 'workspace_job', { job: other, do: 'stop' })).text).toMatch(/^Stopped after \d+ s\./);
     expect(t.steps()[3]).toMatchObject({ state: 'stopped' });
-    expect(await use(t, 'workspace_job', { job: 'w_of_somebody_else', do: 'look' })).toEqual({ text: 'There is no such job.', isError: true });
+    // The machine still knows what an earlier answer has started, but it is not this one's.
+    await t.woken.line.run('w_earlier', 'echo of an earlier answer', { waitMs: 5_000 });
+    for (const what of ['look', 'wait', 'stop']) {
+      expect(await use(t, 'workspace_job', { job: 'w_earlier', do: what })).toEqual({ text: 'There is no such job.', isError: true });
+    }
   });
 });
 
