@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { madeDirOf } from '../src/server/machines/keeper.js';
 import { describeState, type State } from '../src/server/machines/state.js';
 import { GO_ON, MACHINE_LIMITS, type MachineStep } from '../src/shared/machines.js';
+import type { GoesAlong } from '../src/shared/memory.js';
 import type { ProviderId } from '../src/shared/types.js';
 import { closeAll, type Call } from './engine-harness.js';
 import { bootMachines, run, type MachineEngine } from './machines-engine.js';
@@ -306,6 +307,25 @@ describe('what is left of it elsewhere', () => {
     expect(text).toContain('Files made in the workspace:\n\n- a.txt\n- film.mp4 (only in the workspace)');
     expect(text).toContain('What was done in the workspace:\n\n- Building the list: `` mkdir results;');
     expect(text).toContain('echo `date` `` (done)\n- `exit 3` (did not work)');
+  });
+});
+
+describe('what goes along with the next question', () => {
+  it('shows the words about the workspace, and that what is known about the owner stays out', async () => {
+    const t = await bootMachines();
+    t.server.repo.createProfile({ name: 'About you', kind: 'user_default', contentMd: 'I live in Lisbon.' });
+    const thread = await t.withMachine('Trip', { useUserProfile: true });
+    const shown = async (agent: ProviderId) => (await t.api<GoesAlong>(`/api/memory/goes-along?agent=${agent}&threadId=${thread}`)).body;
+    expect(await shown('claude')).toMatchObject({ staysOut: true, parts: [{ title: 'The workspace', text: expect.stringContaining('Your folder is /work.') }] });
+    await ask(t, thread, run('echo one'));
+    const { parts } = await shown('claude');
+    expect(last(t).system).toContain(parts[0]!.text);
+    await t.lower({ withoutAgents: ['grok'] });
+    expect(await shown('grok')).toEqual({ staysOut: true, parts: [], leftOut: 0 });
+    await t.api(`/api/threads/${thread}/machine`, 'PUT', { knowsYou: true });
+    const open = await shown('claude');
+    expect(open.parts.map(({ title }) => title)).toEqual(['The workspace', 'About you']);
+    expect(open).not.toHaveProperty('staysOut');
   });
 });
 

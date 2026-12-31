@@ -10,7 +10,7 @@ import {
   SuggestsSchema,
   tidyLine,
 } from '../../shared/memory.js';
-import { ProviderIdSchema } from '../../shared/types.js';
+import { ProviderIdSchema, type ProviderId } from '../../shared/types.js';
 import { applySecretGuardToStoredText } from '../hooks/secret-guard.js';
 import { assertLinked } from '../linked/check.js';
 import { withoutUnseen } from '../memory/accept.js';
@@ -41,7 +41,10 @@ const bodyOf = async <T>(c: Context<AppEnv>, schema: z.ZodType<T>): Promise<T> =
 export function registerMemoryRoutes(
   app: Hono<AppEnv>,
   authed: MiddlewareHandler<AppEnv>,
-  { config, repo, adapters, memory, publish }: PartDeps,
+  { config, repo, adapters, memory, publish, toldOfWorkspace }: PartDeps & {
+    /** What an AI is told about its workspace in a conversation. Empty: it has none there. */
+    toldOfWorkspace(threadId: string, agent: ProviderId): string;
+  },
 ): void {
   /** Too long is said by the store. What stands in for a secret can be longer than the secret was. */
   const guard = (typed: string): string => {
@@ -102,7 +105,8 @@ export function registerMemoryRoutes(
     if (thread === undefined) {
       throw new AppError({ code: ERROR_CODES.NOT_FOUND, message: 'This conversation is no longer there.', status: 404 });
     }
-    return c.json(whatGoesAlong({ repo, adapters, memory: createMemory(memory) }, { agent, thread }));
+    const workspace = thread ? toldOfWorkspace(thread.id, agent) : '';
+    return c.json(whatGoesAlong({ repo, adapters, memory: createMemory(memory), workspace }, { agent, thread }));
   });
 
   /** `?timeZone=Europe/Berlin` for the days. */

@@ -975,7 +975,10 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerWorkflowRoutes(app, authed, parts);
   const connections = registerConnectionRoutes(app, authed, parts);
   registerScheduleRoutes(app, authed, parts, connections);
-  registerMemoryRoutes(app, authed, parts);
+  registerMemoryRoutes(app, authed, {
+    ...parts,
+    toldOfWorkspace: (threadId, agent) => (engine.machineHere(threadId)?.agents.includes(agent) ? machines.told(threadId) : ''),
+  });
   registerMachineRoutes(app, authed, parts);
   registerChangeRoutes(app, authed, { changes, repo });
 

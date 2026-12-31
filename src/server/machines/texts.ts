@@ -29,6 +29,6 @@ const MATERIAL =
 export const MACHINE_PROMPT_HASH = createHash('sha256').update(JSON.stringify([WHAT_IT_IS, HOW, WHAT_IS_THERE, MATERIAL])).digest('hex');
 
 /** `state`: what is there now, already fenced as data. */
-export function machineParagraph({ folders, state = '' }: { folders: MachineFolders; state?: string }): string {
+export function machineParagraph({ folders, state = '' }: { folders: Pick<MachineFolders, 'work'>; state?: string }): string {
   return [`${WHAT_IT_IS} Your folder is ${folders.work}. ${HOW} ${WHAT_IS_THERE}`, MATERIAL, state].filter(Boolean).join('\n\n');
 }

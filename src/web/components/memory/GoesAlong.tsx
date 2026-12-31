@@ -75,6 +75,7 @@ function Texts({ agent, threadId }: GoesAlongProps) {
           <pre className="goes-along-text">{text}</pre>
         </section>
       ))}
+      {found.staysOut && <p>What they know about you stays out here.</p>}
       {found.parts.length === 0 && <p>Nothing that you wrote down goes along.</p>}
       {leftOut && <p>{leftOut}</p>}
       <p className="option-card-desc">

@@ -286,6 +286,13 @@ export function createMachines(deps: MachinesDeps): Machines {
       const now = setup();
       return now?.isOn && store.switchOf(threadId)?.isOn && here() ? now.agents : [];
     },
+    told(threadId) {
+      const known = here();
+      if (!known) return '';
+      const ref = store.ofThread(threadId)?.ref;
+      // A pretend one has its folder only once it is there. In a real one it is always the same.
+      return machineParagraph({ folders: ref || known.place.kind === 'vm' ? known.place.folders(ref ?? '') : { work: '/work' } });
+    },
     openTurn,
     endRun,
     sendGiven: (threadId, messageId, ids) => sendGiven(store, threadId, messageId, ids),
