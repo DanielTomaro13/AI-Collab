@@ -1,0 +1,30 @@
+name: Temporary
+on:
+  push:
+    branches: ["claude/**"]
+permissions:
+  contents: read
+jobs:
+  each:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "25.x"
+          cache: "npm"
+      - run: npm ci
+      - name: One after the other
+        run: |
+          id; node -v; ls -la /dev/kvm || true
+          limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          for f in tests/ais-sheet.test.ts tests/ais-web.test.ts tests/changes-together.test.ts tests/check-workspaces.test.ts tests/closed-ranges.test.ts tests/connection-sandbox-macos.test.ts tests/connection-sandbox.test.ts tests/connections-programs.test.ts tests/connections-sign-in.test.ts tests/connections-store.test.ts tests/file-changes-contract.test.ts tests/library-places.test.ts tests/mac-page-look.test.ts tests/mac-page-workspaces.test.ts tests/mac-page.test.ts tests/machine-sandbox-macos.test.ts tests/machine-sandbox.test.ts tests/machines-allowed.test.ts tests/machines-by-owner.test.ts tests/machines-ground.test.ts tests/machines-holder.test.ts tests/machines-joined.test.ts tests/machines-prepare.test.ts tests/machines-routes.test.ts tests/machines-vm.test.ts tests/machines-wall.test.ts tests/machines-web.test.ts tests/memory-accept.test.ts tests/memory-block.test.ts tests/memory-routes.test.ts tests/memory-store.test.ts tests/memory-trailers.test.ts tests/memory-web.test.ts tests/memory-whole-way.test.ts tests/notes-sheet.test.ts tests/order-made.test.ts tests/panel-history.test.ts tests/real-workspace-mac.test.ts tests/real-workspace.test.ts tests/sandbox-access.test.ts tests/schedule-web.test.ts tests/seatbelt-macos.test.ts tests/server-routes.test.ts tests/server-scripts.test.ts tests/typed-questions.test.ts tests/workspace-program.test.ts tests/workspaces-command.test.ts ; do
+            t=$(date +%s)
+            if limit 100 npx vitest run --reporter=verbose "$f" > out.txt 2>&1; then echo "ok   $(($(date +%s)-t)) s $f"; else
+              echo "BAD  $(($(date +%s)-t)) s $f"; grep -aE "✓|×|FAIL|Error" out.txt | tail -12; ps -axo pid,ppid,pcpu,rss,etime,command | grep -aE "vitest|node" | grep -v grep | cut -c1-200 | head -8; pkill -9 -f vitest || true; fi
+          done
