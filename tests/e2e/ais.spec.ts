@@ -215,7 +215,8 @@ test('the list that leads there has its room too, on a small phone with very lar
   await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
   const list = await openList(page);
   const { right } = await list.evaluate((el) => el.getBoundingClientRect());
-  for (const name of ['New conversation', 'Library', /^Your AIs/]) {
+  // Exactly this spelling: conversations of other tests are called "New Conversation".
+  for (const name of [/^New conversation$/, /^Library$/, /^Your AIs/]) {
     const button = (await list.getByRole('button', { name }).boundingBox())!;
     expect(button.x + button.width, String(name)).toBeLessThanOrEqual(right);
   }
