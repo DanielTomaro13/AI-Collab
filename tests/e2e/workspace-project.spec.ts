@@ -77,6 +77,9 @@ for (const size of ['phone', 'desktop'] as const) {
       const asked = at.getByRole('group', { name: 'Put a copy of “shop” in?' });
       await expect(asked).toBeVisible();
       await expect(asked).toContainText('412 files, 8.3 MB. The workspace has the internet, so what is in the copy could leave.');
+      await expect(asked).toContainText('Goes along: 3 files that the Finder hides, such as .github/workflows/test.yml.');
+      await button(asked, 'Show these').click();
+      await expect(asked.getByText('.vscode/settings.json')).toBeVisible();
       await expect(asked).toContainText('Stays out: 3 files that may hold passwords or keys, node_modules, 2 links.');
       await expect(asked).toContainText('The app finds common kinds of keys, not every one.');
       await expect(asked).toContainText('Antigravity answers without the workspace then. You have not let it read files.');

@@ -351,6 +351,8 @@ export interface ProjectOffer {
   media: { files: number; bytes: number };
   /** Stays out either way. */
   leftOut: NotCopied;
+  /** Goes in, although the Finder does not show it, because its name or that of a folder around it begins with a dot. */
+  dotted?: { files: number; some: string[] };
   /** May use the workspace, but may not read files. They answer without the workspace then. */
   without: ProviderId[];
   /** Why it cannot go in. `nothing`: every single file stays out. `gone`: the folder is not where it was. */

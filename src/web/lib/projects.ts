@@ -58,6 +58,12 @@ export function sayStaysOut(leftOut: NotCopied): Words | null {
   return parts.length === 0 ? null : parts.flatMap((part, i) => (i === 0 ? [part] : [', ', part]));
 }
 
+/** `3 files that the Finder hides, such as .github/workflows/test.yml`. They go in with the others. */
+export function sayDotted({ files, some }: NonNullable<ProjectOffer['dotted']>): Words {
+  if (files === 1) return [code(some[0]!), ', which the Finder hides'];
+  return [`${formatCount(files, 'file')} that the Finder hides, such as `, code(some[0]!)];
+}
+
 /** Why the folder cannot go in, before anybody is asked for a yes. */
 export function sayCannot({ name, no, leftOut, media }: ProjectOffer): string | null {
   if (!no) return null;

@@ -30,6 +30,7 @@ export const someOffer = (overrides: Partial<ProjectOffer> = {}): ProjectOffer =
     ],
     counts: { secret_name: 2, secret_text: 1, tool_folder: 1, link: 2 },
   },
+  dotted: { files: 3, some: ['.github/workflows/test.yml', '.gitignore', '.vscode/settings.json'] },
   without: [], challenges: { text: 'dGV4dHMgb25seQ', media: 'd2l0aCBwaWN0dXJlcw' }, ...overrides,
 });
 
