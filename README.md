@@ -563,7 +563,7 @@ A workspace is a computer of their own for your agents, inside your Mac: a small
 ![Three screens on a phone: "What agents can use here" with the workspace switched on, an answer with the two finished files under "Made for you" and the five steps below it, and the list of workspaces with their size and the button "Stop everything"](docs/images/workspaces.png)
 
 > [!NOTE]
-> **New. Tried by us on Linux only.** On a Mac no workspace was started yet; we could only check there that the lock around its program lets it begin. The programs of the four agents were tried with stand-ins. Start with something that is not important, and [tell us](https://github.com/DanielTomaro13/AI-Collab/issues) what does not work.
+> **New. Tried by us on Linux only.** On a Mac no workspace was started yet; we could only check there that the lock around its program lets it begin. The real programs of the four agents were tried with a folder in its place and stand-ins for their models, so no real AI has worked in one yet. Start with something that is not important, and [tell us](https://github.com/DanielTomaro13/AI-Collab/issues) what does not work.
 
 ### Set up workspaces
 

@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What it is:** a computer of their own for your agents, inside your Mac and closed off from it. There they run programs, try out what they made, and hand you finished files. You can give them files of any kind, also Word and Excel.
 - **Off until you set it up:** `npm run workspaces` on the Mac is the only way, and after that every conversation begins without one. Without a workspace nothing changes. On your Mac itself agents still never run a command.
 - **What it needs:** a Mac with an Apple chip, macOS 14, and 10 GB of free space. It costs nothing.
-- **New. Tried by us on Linux only.** No workspace was started on a real Mac yet, and the agents' programs were tried with stand-ins. See [workspaces](README.md#workspaces) and [what each wall holds](SECURITY.md#workspaces).
+- **New. Tried by us on Linux only.** No workspace was started on a real Mac yet, and no real AI has worked in one: the agents' programs were tried with stand-ins for their models. See [workspaces](README.md#workspaces) and [what each wall holds](SECURITY.md#workspaces).
 - **The service** gets 30 seconds to stop instead of 20. `npm run deploy:mac` sets that.
 
 **New as well: Your AIs, and what they remember**
