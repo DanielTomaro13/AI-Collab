@@ -70,7 +70,8 @@ export async function loadPackage({ url, bytes, sha512 }: NpmPackage, to: string
           yield chunk;
         }
       },
-      fs.createWriteStream(to, { mode: 0o600 }),
+      // Opened at once. Otherwise the file could appear after it was deleted below.
+      fs.createWriteStream(to, { fd: fs.openSync(to, 'w', 0o600) }),
       { signal },
     );
     if (come < bytes) throw new Error('it came only in part');

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LINUX, LINUX_IMAGES, MSB_VERSION, PROGRAMS, systemOf, whatIsMissing, whyNotHere, type Computer } from '../src/server/machines/prepare.js';
 import type { MakeStep } from '../src/server/machines/places/types.js';
 import { countersOf, folderProblem, vmFolder } from '../src/server/machines/vm-folder.js';
@@ -119,6 +119,17 @@ describe('prepare', () => {
     expect(everythingIn(path.join(vm.dir, 'tmp'))).toEqual([]);
     expect(tried(vm)).toEqual([]);
     expect(vm.place.prepared()).toBeNull();
+  });
+
+  it('keeps nothing either when the disk is slower than npm', async () => {
+    await npm((_request, response) => response.end(Buffer.alloc(ARCHIVE.length + 1)));
+    const { open } = fs;
+    const slowly = vi.spyOn(fs, 'open').mockImplementation(((...args: Parameters<typeof fs.open>) => void setTimeout(() => open(...args), 100)) as typeof fs.open);
+    const vm = vmHere();
+    await expect(vm.place.prepare()).rejects.toMatchObject({ why: 'download' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    slowly.mockRestore();
+    expect(everythingIn(path.join(vm.dir, 'tmp'))).toEqual([]);
   });
 
   it('does not take a file whose fingerprint is not the one in the code, also when the package is the right one', async () => {
