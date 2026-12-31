@@ -11,6 +11,8 @@ const card = (page: Page): Locator => page.locator('.question-card');
 const waiting = (page: Page): Locator => page.locator('.question-card.waiting');
 const press = (page: Page, name: string): Locator => page.getByRole('button', { name, exact: true });
 const isInSight = (one: Locator) => expect(one).toBeInViewport({ ratio: 1 });
+/** Until a frame is on the screen. The app makes up for new text within the frame that shows it, so before that nobody sees where things stand. */
+const isPainted = (page: Page) => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done))));
 
 async function open(page: Page, fake: FakeConnections, conversation: FakeConversation = connectedConversation()): Promise<void> {
   await fake.serve(page);
@@ -101,6 +103,7 @@ test.describe('the question of an agent', () => {
           await emit(page, 'message.delta', { messageId: 'm-claude', delta: `\n\nParagraph ${i} of a text that others can still write.` });
         }
         await expect(page.getByText(`Paragraph ${to - 1}`)).toBeAttached();
+        await isPainted(page);
       };
       await write(0, 12);
       expect(Math.abs((await press(page, 'No').boundingBox())!.y - before.y)).toBeLessThan(2);
@@ -139,6 +142,7 @@ test.describe('the question of an agent', () => {
         await emit(page, 'message.delta', { messageId: 'm-claude', delta: `\n\nParagraph ${i} of a text that others can still write.` });
       }
       await expect(page.getByText('Paragraph 11')).toBeAttached();
+      await isPainted(page);
       expect(Math.abs((await press(page, 'No').boundingBox())!.y - before.y)).toBeLessThan(2);
 
       // The owner moves the page, and that is where it stays from then on.
@@ -146,6 +150,7 @@ test.describe('the question of an agent', () => {
       await expect.poll(async () => (await press(page, 'No').boundingBox())!.y - before.y).toBeCloseTo(60, 0);
       await emit(page, 'message.delta', { messageId: 'm-claude', delta: '\n\nParagraph 12 of a text that others can still write.' });
       await expect(page.getByText('Paragraph 12')).toBeAttached();
+      await isPainted(page);
       expect(Math.abs((await press(page, 'No').boundingBox())!.y - before.y - 60)).toBeLessThan(2);
     });
   }
