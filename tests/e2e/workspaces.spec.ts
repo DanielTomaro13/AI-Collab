@@ -385,6 +385,19 @@ test('all of them in one list, and what can be done with one', async ({ page }) 
   expect(machines.machines.map(({ id }) => id)).toEqual(['m-2', 'm-3']);
 });
 
+test('a conversation takes its workspace along when it is deleted, and says so', async ({ page }) => {
+  const conversation = askedInWorkspace();
+  await new FakeMachines(conversation).switchOn({}, {}).serve(page);
+  await openFake(page, conversation);
+  await expect(chip(page)).toHaveText('Workspace');
+  await page.getByTitle('Rename, save, archive or delete').click();
+  const remove = page.getByRole('button', { name: /^Delete/ });
+  await expect(remove).toContainText('With its workspace and everything in it');
+  await remove.click();
+  await expect(page.getByText(/^Deleted ".*", with its workspace$/)).toBeVisible();
+  await page.getByRole('button', { name: 'Undo' }).click();
+});
+
 test('everything stops with one tap, and all of them go off with two', async ({ page }) => {
   const conversation = workingInWorkspace();
   const machines = someMachines(conversation);

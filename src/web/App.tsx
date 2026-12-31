@@ -3212,7 +3212,8 @@ export function App() {
     const timer = window.setTimeout(() => deleteNow(thread.id), 5000);
     pendingDeleteTimers.current.set(thread.id, timer);
 
-    pushToast(`Deleted "${thread.title || 'Untitled conversation'}"`, {
+    const andMore = workspaces.overview?.machines.some(({ threadId }) => threadId === thread.id) ? ', with its workspace' : '';
+    pushToast(`Deleted "${thread.title || 'Untitled conversation'}"${andMore}`, {
       durationMs: 5000,
       actionLabel: 'Undo',
       onAction: () => {
