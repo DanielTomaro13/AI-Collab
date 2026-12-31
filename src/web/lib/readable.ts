@@ -89,8 +89,48 @@ export function splitTrailers(text: string, streaming: boolean): { visible: stri
   return { visible: kept.join('\n').replace(/\n{3,}/g, '\n\n').trim(), blocks };
 }
 
+const REMEMBER = `${TAG}remember`;
+/** The tag on a line of its own, or right in front of its object. A sentence about the tag is neither. */
+const REMEMBER_LINE = /^[\s>#*_`]*ai-collab-remember[\s*_`:]*(?:\{|$)/i;
+const REMEMBER_FENCE = /^(?:json\s+)?ai-collab-remember\b/i;
+
+/**
+ * An answer without the block that points at something to remember. All other JSON in an answer is for people. Where text
+ * follows on the block of a finished answer, the answer is about such blocks and stays as it is.
+ */
+function withoutRemember(text: string, streaming: boolean): string {
+  if (!text.toLowerCase().includes(REMEMBER)) return text;
+  const lines = text.replace(/([^\n`])(`{3,}\s*(?:json\s+)?ai-collab-remember)/gi, '$1\n$2').split('\n');
+  let i = 0;
+  while (i < lines.length) {
+    const fence = FENCE.exec(lines[i]!);
+    const next = lines.findIndex((line, at) => at > i && line.trim() !== '');
+    const isBlock = fence
+      ? REMEMBER_FENCE.test(fence[2]!) || REMEMBER_LINE.test(lines[next] ?? '')
+      : REMEMBER_LINE.test(lines[i]!);
+    if (!fence && !isBlock) {
+      i += 1;
+      continue;
+    }
+    const isInFence = !fence && FENCE.test(lines[next] ?? '');
+    const end = fence
+      ? endOfFence(lines, i, fence[1]!)
+      : isInFence
+        ? endOfFence(lines, next, FENCE.exec(lines[next]!)![1]!)
+        : endOfObject(lines, i);
+    if (isBlock) {
+      const [before, behind] = [lines.slice(0, i).join('\n').trimEnd(), lines.slice(end).join('\n').trim()];
+      if (!behind) return before;
+      return streaming ? [before, withoutRemember(behind, true)].filter(Boolean).join('\n\n') : text;
+    }
+    i = end;
+  }
+  return text;
+}
+
 /** What a message says to people, without the JSON some kinds end with. */
 export function visibleText(message: Pick<MessageRecord, 'kind' | 'content' | 'status'>): string {
+  if (message.kind === 'reply') return withoutRemember(message.content, message.status === 'streaming');
   if (!KINDS_WITH_TRAILER.has(message.kind)) return message.content;
   return splitTrailers(message.content, message.status === 'streaming').visible;
 }
