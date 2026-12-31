@@ -91,6 +91,20 @@ All CLI adapters share `runNdjsonProcess()` and `wrapWithSeatbelt()` and **must*
 
 The commands in the table are those of a chat-only turn.
 
+### What each program remembers by itself
+
+What AI-Collab [remembers](architecture.md#what-is-remembered) stands in the system prompt, for the plan's own program and for a paid API alike; an adapter needs no code for it. What a program keeps for itself is something else. The page of each AI under **Your AIs** says it under **Beside this app**.
+
+| | Its own memory | What it reads of the owner's own settings |
+| :--- | :--- | :--- |
+| **Claude** | Claude Code keeps [notes for each folder](https://code.claude.com/docs/en/memory) in `~/.claude/projects/<folder>/memory/` and reads them at the start. AI-Collab starts it in an empty folder of its own and gives it no tool that writes, so there should be none. Nobody has checked this with a real account. `npm run doctor` looks for them (**Memory beside the app**), by their names only | Nothing (`--setting-sources ""`) |
+| **Grok** | Off (`GROK_MEMORY=0`) | Nothing; it has a home folder of its own |
+| **ChatGPT** | Off (`memories = false`, and no history) | Nothing; it has a home folder of its own |
+| **Antigravity** | Not known. It keeps a record of what it was asked, in `~/.gemini/antigravity-cli`, and AI-Collab does not delete it | The rules in `~/.gemini`, hooks included |
+| **Linked AI** | It gets only what the app sends. What a company keeps of it is up to that company | Nothing |
+
+For `<folder>`, Claude Code writes the path of the folder with a `-` for every sign that is not a letter or a digit. When the folder is part of a Git project, it takes the path of that project. `scripts/check-memory.ts` looks for both, for the folder that `AI_COLLAB_SANDBOX_DIR` names.
+
 ### Is somebody signed in?
 
 `login-check.ts` asks the CLI itself, which costs no quota: `claude auth status --json`, `grok models`, and `agy login --status`; the Codex adapter runs `codex login status`. The answer is kept for 10 minutes, unless it is that nobody is signed in. A CLI that says it is signed out is shown as `open_auth` with the command that signs it in, and Auto and teams skip it. A message sent only to it still tries. `agy` is asked only from version 1.5.28 on, the first one whose changelog names the option, because an older one could try to sign in. It ends with 0 when somebody is signed in, and with 1 when not. A 1 with a message about something else does not count. Otherwise its `authStatus` stays `unknown` until a turn fails.
@@ -150,7 +164,7 @@ An agent suggests changes as text in its answer, never with a tool, so an adapte
 - **`projectText` and `changeRules`** of the request hold the texts from the folder and the rules for the blocks. The registry puts them in front of `prompt` and `systemPrompt` for the plan's own CLI (`withProjectText`) and drops them, together with `access`, when a turn moves to the paid API. An adapter never sees them apart.
 - **`planOnly`** marks a turn that must not move to the paid API, such as a further round about changes that did not fit.
 - **The rules** (`src/server/changes/blocks.ts`) are the same for every agent. One with file tools reads the copy; one without gets the texts and may ask for more with `OPEN`.
-- **`changes: true`** says that this CLI may be used for it. Set it only after `tests/real-clis.test.ts` or `tests/real-agy.test.ts` passed on a Mac: the program reads its own copy of the folder and nothing beside it, writes nothing, and passes on a long answer unchanged. As long as it is `false`, the switch in Settings → Access stays grey and the agent only reads.
+- **`changes: true`** says that this CLI may be used for it. Set it only after `tests/real-clis.test.ts` or `tests/real-agy.test.ts` passed on a Mac: the program reads its own copy of the folder and nothing beside it, writes nothing, and passes on a long answer unchanged. As long as it is `false`, the switch on its page under **Your AIs** stays grey and the agent only reads.
 - Those tests use stand-ins for the models. Whether a model writes good changes is only shown by `npm run doctor -- --check-access` with a real account.
 
 How the blocks are placed, looked at, and written is in the [architecture guide](architecture.md#suggested-file-changes).
