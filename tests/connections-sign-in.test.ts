@@ -172,7 +172,7 @@ describe('a connection that is removed while the owner signs in', () => {
       const added = w.widen.add({ slug: 'notes', name: 'Notes', service: null, kind: 'web', target, fromPlugin: null });
       const { url } = await signIns.beginSignIn(added, BACK);
       const back = await answerAt(url);
-      const remove = () => removeConnection(added, { config: { dataDir, sandboxDir: path.join(w.root, 'sandbox') }, db: w.elsewhere.db });
+      const remove = () => removeConnection(added, { config: { dataDir, sandboxDir: path.join(w.root, 'sandbox'), paths: { machinesDir: path.join(w.root, 'vm') } }, db: w.elsewhere.db });
       const finish = () => signIns.finishSignIn(back, (id) => w.store.get(id) !== undefined);
       if (when.startsWith('before')) {
         await remove();

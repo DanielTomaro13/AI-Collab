@@ -265,14 +265,17 @@
   (subpath (param "DENY_SIBLING_2"))
   (subpath (param "DENY_SIBLING_3")))
 
-;; 7. The programs that the app runs for connections, and the keys of the
-;;    connections and of linked AIs, belong to no agent.
+;; 7. The programs that the app runs for connections, the keys of the
+;;    connections and of linked AIs, and the workspaces with the program that
+;;    runs them belong to no agent. Logs in there hold what others did.
 (deny file-read* file-read-data file-read-metadata file-read-xattr
   (subpath (param "PROGRAMS_DIR"))
+  (subpath (param "MACHINES_DIR"))
   (subpath (string-append (param "APP_DATA_DIR") "/connections"))
   (subpath (string-append (param "APP_DATA_DIR") "/linked")))
 (deny file-write*
   (subpath (param "PROGRAMS_DIR"))
+  (subpath (param "MACHINES_DIR"))
   (subpath (string-append (param "APP_DATA_DIR") "/connections"))
   (subpath (string-append (param "APP_DATA_DIR") "/linked")))
 

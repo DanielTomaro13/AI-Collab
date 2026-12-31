@@ -39,6 +39,8 @@ export interface AppPaths {
   vapidPath: string;
   cliTokenPath: string;
   pidLockPath: string;
+  /** The workspaces of the agents, kept by the program that runs them. Its path has to be short, and it may never move. */
+  machinesDir: string;
 }
 
 export interface AppConfig {
@@ -272,6 +274,7 @@ const EnvSchema = z.object({
   // Bounded on both sides: a plan nobody answers must not hold a conversation for ever.
   PLAN_APPROVAL_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(3_600_000).default(300_000),
   TOOL_YES_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(1_800_000).default(600_000),
+  AI_COLLAB_WORKSPACES_DIR: z.string().trim().min(1).default('~/.ai-collab-vm'),
 
   VAPID_SUBJECT: z.string().trim().min(1).default('mailto:owner@example.invalid'),
 
@@ -353,6 +356,7 @@ export function loadConfig(
     'ROUTER_LLM_ENABLED',
     'PLAN_APPROVAL_TIMEOUT_MS',
     'TOOL_YES_TIMEOUT_MS',
+    'AI_COLLAB_WORKSPACES_DIR',
     'VAPID_SUBJECT',
     'LOG_LEVEL',
     'TRACE_INCLUDE_CONTENT',
@@ -407,6 +411,7 @@ export function loadConfig(
     vapidPath: path.join(dataDir, 'vapid.json'),
     cliTokenPath: path.join(dataDir, 'cli-token'),
     pidLockPath: path.join(dataDir, 'server.pid'),
+    machinesDir: expandHomeDir(env.AI_COLLAB_WORKSPACES_DIR, baseDir),
   };
 
   const defaultTransport = env.AI_COLLAB_DEFAULT_TRANSPORT;

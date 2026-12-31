@@ -30,7 +30,7 @@ import type { ChangeService } from './changes/types.js';
 import type { AppConfig } from './config.js';
 import type { ProjectRecord, Repository } from './db/repo.js';
 
-type AccessConfig = Pick<AppConfig, 'dataDir' | 'sandboxDir'>;
+type AccessConfig = Pick<AppConfig, 'dataDir' | 'sandboxDir'> & { paths?: Pick<AppConfig['paths'], 'machinesDir'> };
 type CapabilitySource = { getCapabilities(provider: ProviderId): ProviderCapabilities };
 
 /** With the letter case that is on the disk: a Mac opens `~/library` as `~/Library`. */
@@ -56,6 +56,7 @@ const closedPlaces = (config: AccessConfig, homeDir: string): string[] => [
   config.sandboxDir,
   copiesDirFor(config.sandboxDir),
   programsDirFor(config.sandboxDir),
+  ...(config.paths ? [config.paths.machinesDir] : []),
 ];
 
 /** The rule behind the looks below. `real` and `places` are paths as they are on the disk. */

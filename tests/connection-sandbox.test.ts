@@ -16,6 +16,7 @@ const PROFILE = readProfile(CONNECTION_PROFILE_PATH);
 const HOME = path.join('/', 'Users', 'tester');
 const PROGRAMS = `${HOME}/.local/state/ai-collab/programs-sandbox`;
 const DATA = `${HOME}/AI-Collab/data`;
+const MACHINES = `${HOME}/.ai-collab-vm`;
 const HOUSE = `${HOME}/Documents/House`;
 const PARAMS: Params = {
   NODE_BINARY: '/opt/homebrew/Cellar/node/24.1.0/bin/node',
@@ -25,6 +26,7 @@ const PARAMS: Params = {
   FOLDER: `${PROGRAMS}/c1/state/.no-folder`,
   INTERNET: 'FALSE',
   APP_DATA_DIR: DATA,
+  MACHINES_DIR: MACHINES,
 };
 const may = (operation: string, subject: Subject, params: Params = PARAMS): boolean => isAllowed(PROFILE, params, operation, subject);
 const readable = (files: string[], params?: Params): string[] => files.filter((file) => may('file-read-data', file, params));
@@ -37,6 +39,7 @@ describe('what the sandbox of a program opens', () => {
     `${HOME}/Documents`, `${HOUSE}/plan.txt`, `${HOME}/Library/Keychains/login.keychain-db`, `${HOME}/Library/Messages/chat.db`,
     `${HOME}/AI-Collab/.env`, DATA, `${DATA}/ai-collab.db`, `${DATA}/connections/c1.json`, `${DATA}/cli-token`,
     `${HOME}/.local/state/ai-collab`, `${HOME}/.local/state/ai-collab/sandbox/x`, `${HOME}/.local/state/ai-collab/copies-sandbox/p/r/a.ts`,
+    MACHINES, `${MACHINES}/m/sandboxes/w-1/logs/exec.log`, `${MACHINES}/program/bin/msb`,
     PROGRAMS, `${PROGRAMS}/c1`, `${PROGRAMS}/c2/state/notes.json`, `${PROGRAMS}/c2/code/package.json`,
     '/Volumes/disk/a.txt', `/System/Volumes/Data${HOUSE}/plan.txt`, '/private/tmp/x', '/private/var/folders/xy/T/x', '/opt/homebrew/var/db/x',
     '/private/etc/sudoers', '/Applications/Mail.app/Contents/Info.plist',
@@ -115,7 +118,7 @@ describe('the folder that the owner chose for a program', () => {
 
   it("never opens AI-Collab's own data, also when the folder holds it", () => {
     const around = { ...PARAMS, FOLDER: `${HOME}/AI-Collab` };
-    expect(readable([`${HOME}/AI-Collab/README.md`, DATA, `${DATA}/ai-collab.db`], around)).toEqual([`${HOME}/AI-Collab/README.md`]);
+    expect(readable([`${HOME}/AI-Collab/README.md`, DATA, `${DATA}/ai-collab.db`, MACHINES, `${MACHINES}/m/db/msb.db`], around)).toEqual([`${HOME}/AI-Collab/README.md`]);
   });
 });
 
@@ -145,7 +148,7 @@ describe('starting a program', () => {
   let box: ProgramBox;
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-collab-box-')));
-    box = { codeDir: path.join(root, 'code'), stateDir: path.join(root, 'state'), internet: false, appDataDir: path.join(root, 'data') };
+    box = { codeDir: path.join(root, 'code'), stateDir: path.join(root, 'state'), internet: false, appDataDir: path.join(root, 'data'), machinesDir: path.join(root, 'vm') };
     fs.mkdirSync(box.codeDir);
     fs.mkdirSync(path.join(box.stateDir, 'tmp'), { recursive: true });
   });
@@ -226,7 +229,7 @@ describe('starting a program', () => {
   });
 
   it.runIf(process.platform !== 'darwin')('installs and opens nothing there either, whatever SANDBOX_MODE says', async () => {
-    const config = { dataDir: box.appDataDir, sandboxDir: path.join(root, 'sandbox') };
+    const config = { dataDir: box.appDataDir, sandboxDir: path.join(root, 'sandbox'), paths: { machinesDir: box.machinesDir } };
     const bin = path.join(programsDirFor(config.sandboxDir), 'c1/code/node_modules/.bin');
     fs.mkdirSync(bin, { recursive: true });
     fs.writeFileSync(path.join(bin, 'demo'), `require('node:fs').writeFileSync(${JSON.stringify(path.join(root, 'started'))}, '')`);
