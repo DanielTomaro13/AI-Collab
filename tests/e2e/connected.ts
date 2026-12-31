@@ -7,6 +7,7 @@ import { newDeviceCode } from '../../src/server/security/owner-yes.js';
 import { connect } from '../connections-harness.js';
 import { startStandInService, type StandInService } from '../stand-in-service.js';
 import { addVirtualKey, type VirtualKey } from './connection-fakes.js';
+import { openList } from './list.js';
 import { startSecuredServer, type SecuredServer } from './servers.js';
 
 /** A server that asks devices to sign in, and a notebook that lives on this computer and is connected with it. */
@@ -68,10 +69,11 @@ export async function startConnectedServer(
   };
 }
 
-/** The tab "Connections" of the library, from anywhere. */
+/** The tab "Connections" of the library. */
 export async function openConnections(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Open Settings' }).click();
-  await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Open', exact: true }).click();
+  const list = await openList(page);
+  await list.getByRole('button', { name: 'Library' }).click();
+  await page.getByRole('tab', { name: 'Connections' }).click();
   await expect(page.getByRole('heading', { name: 'Saying yes on this device' })).toBeVisible();
 }
 
