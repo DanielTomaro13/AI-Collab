@@ -209,6 +209,18 @@ test('one of the four that is not set up is only offered at the end', async ({ p
   await expect(ais.locator('.sheet-body:not([hidden])')).not.toContainText('ChatGPT');
 });
 
+test('the list that leads there has its room too, on a small phone with very large text', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await open(page);
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+  const list = await openList(page);
+  const { right } = await list.evaluate((el) => el.getBoundingClientRect());
+  for (const name of ['New conversation', 'Library', /^Your AIs/]) {
+    const button = (await list.getByRole('button', { name }).boundingBox())!;
+    expect(button.x + button.width, String(name)).toBeLessThanOrEqual(right);
+  }
+});
+
 const SIZES = [
   { width: 360, height: 640, letters: '200%' },
   { width: 390, height: 844, letters: '100%' },
