@@ -67,6 +67,7 @@ There are three places, and the app always says which one it is: in the choice o
 | Teams and Work It Out | Yes, when it reads at least about 6 pages at once |
 | Divide the work of a team | Yes, when it reads at least about 12 pages at once and **It may divide the work in a team** is ticked. Small models are bad at this. When nobody can, the app divides the work itself |
 | Roles, skills, notes, Brief, saved teams | Yes |
+| What your AIs [remember](../README.md#what-they-remember) | Yes, what is for all of them and what is only for it |
 | Workflows | Yes, apart from steps that need web search, a folder, or a connection |
 | Scheduled tasks | Only on your own computers. A company may cost money while nobody is looking |
 | Text files and PDFs | Yes, as far as it has room |
@@ -78,6 +79,8 @@ There are three places, and the app always says which one it is: in the choice o
 **When does the app choose it by itself?** Only when none of the four can answer, and only when you allowed it with **The app may choose this AI when none of the others can answer**. It takes your own computers first. A company is asked that way only after the screen has named it. `@all` takes the four and then your own computers.
 
 **How much it reads at once** is a number of pages, and a page is about 650 words. More needs more memory and takes longer until an answer begins. Older messages that have no room are left out, and the app says so below the answer: nothing is cut in silence. The least is about 3 pages.
+
+**What is remembered** takes at most a tenth of that. When there is more, it gets the things only for it first and then the newest, always whole sentences, and the app says below the answer that it saw only a part of your notes. From about 14 pages on, all of it has room. For one at a company it goes there with each question, like the notes about you. In a single conversation you can switch both off with **Use what is known about me**.
 
 **Slow computers:** the test measures how fast it reads and writes. Before you send, the app says how long a long answer takes there, when that is a minute or more. A short one is there much sooner. AIs on one computer take turns.
 
@@ -171,7 +174,7 @@ The Terminal then shows an address. Open it in the browser of the computer in fr
 
 ## Money
 
-- **The app counts what each answer costs** and shows it below the answer and in **Settings**. It counts with the prices of the table above, with those of the list of Hugging Face or OpenRouter, or with the price that you typed. It is an estimate; the bill of the company counts.
+- **The app counts what each answer costs** and shows it below the answer and on its page under **Your AIs**. It counts with the prices of the table above, with those of the list of Hugging Face or OpenRouter, or with the price that you typed. It is an estimate; the bill of the company counts.
 - **Two limits stop it:** `MAX_RUN_COST_USD` (2 dollars for a question) and `MAX_DAILY_COST_USD` (10 dollars a day, everything together that costs money) in `.env`. When a limit is reached in the middle of an answer, the app stops there and keeps the text.
 - **The limits can be passed by a little.** Answers that are written at the same time do not see each other's cost. When three of them begin just below the limit, each may go up to it. For a hard limit, buy only a little credit at the company, or give the key a limit there, where that is possible.
 - **`0` means "no limit".** The page then says "There is no spending limit for a day".
@@ -187,7 +190,7 @@ The Terminal then shows an address. Open it in the browser of the computer in fr
 
 - **On the Mac,** `npm run ais` shows all of them. Open one to change its model, its name, its price, or its key, to test it again, or to remove it. A new model, key, or address is kept only when the AI answered with it.
 - **Another address** is possible for the same place only, for example after an update of the program. For another company or computer, link a new one. So an old answer never says the wrong place.
-- **On the phone,** in **Settings → General**, each has a switch. Everything else about it is changed on the Mac only.
+- **On the phone,** under **Your AIs**, each has a page with a switch. Everything else about it is changed on the Mac only.
 - **In the Terminal:**
 
   ```bash
@@ -197,7 +200,7 @@ The Terminal then shows an address. Open it in the browser of the computer in fr
   ```
 
   What it is writing at that moment stops.
-- **Remove** deletes the key and the address from your Mac. Its answers stay in your conversations, with its name. Teams and scheduled tasks go on without it. A task that only it did pauses.
+- **Remove** deletes the key and the address from your Mac. Its answers stay in your conversations, with its name. Teams and scheduled tasks go on without it. A task that only it did pauses. What was remembered only for it goes too, and the page says before how many things that are. When you only switch it off, they stay.
 - `npm run doctor` has a line for each. It looks whether your own computers answer and still have the model. It asks no company anything.
 - **In the terminal** you can ask it too. Type `npm run build && npm link` once in the AI-Collab folder, so that the command is there. Then:
 
