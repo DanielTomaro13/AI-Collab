@@ -47,4 +47,19 @@ describe('a stand-in in a workspace', () => {
     expect(t.made(large.id)).toMatchObject([{ name: 'film.mov', isHere: false }]);
     expect(fs.statSync(t.at(thread, 'results', 'film.mov')).size).toBe(27_000_000);
   }, 20_000);
+
+  it('changes something in a project that is there, and runs its tests', async () => {
+    const t = await boot();
+    const thread = await t.withMachine();
+    expect(answer(t, await ask(t, thread, 'Say the currency in the project.'))).toBe('There is no project in the workspace.');
+    const readme = () => fs.readFileSync(t.at(thread, 'shop', 'README.md'), 'utf8');
+    fs.mkdirSync(t.at(thread, 'shop'));
+    fs.writeFileSync(t.at(thread, 'shop', 'package.json'), JSON.stringify({ name: 'shop', private: true, scripts: { test: 'node -e 0' } }));
+    expect(answer(t, await ask(t, thread, 'Say the currency in the project.'))).toBe('I wrote in **README.md** that the prices are in euros. The tests passed.');
+    expect(readme()).toBe('# About this project\n\nThe prices are in euros.\n');
+    fs.writeFileSync(t.at(thread, 'shop', 'README.md'), '# Shop\nBread and rolls\n');
+    fs.writeFileSync(t.at(thread, 'shop', 'package.json'), JSON.stringify({ name: 'shop', private: true, scripts: { test: 'node -e "process.exit(1)"' } }));
+    expect(answer(t, await ask(t, thread, 'Say the currency in the project.'))).toMatch(/The tests did not pass\.$/);
+    expect(readme()).toBe('# Shop\n\nThe prices are in euros.\nBread and rolls\n');
+  }, 30_000);
 });
