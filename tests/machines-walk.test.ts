@@ -70,14 +70,15 @@ describe('a look at everything in a folder', { timeout: 60_000 }, () => {
 
   it('has everything in a folder right after it', async () => {
     const m = await openMachine();
-    const files = ['a/b', 'a/b c/d', 'a b', 'a-b', 'a.txt', 'a0', 'A/z', 'Z', '🙂/🙂', '\ufb01/x', 'é', 'e\u0301x', '\u0001', 'a/\u0001/x', 'a\u0001'];
+    // No two of them are the same for a Mac.
+    const files = ['a/b', 'a/b c/d', 'a b', 'a-b', 'a.txt', 'a0', 'B/z', 'Z', '🙂/🙂', '\ufb01/x', 'é', 'e\u0301x', '\t', 'a/\t/x', 'a\t'];
     for (const name of files) write(m, `shop/${name}`);
     const [entries] = await answersOf(m.line, 'shop');
     const all = namesBelow(m.at('shop')).map((name) => name.replace(/\/$/, ''));
     expect(entries!.map((entry) => entry.path)).toEqual(all.sort((a, b) => (a.replaceAll('/', '\0') < b.replaceAll('/', '\0') ? -1 : 1)));
-    expect(entries!.slice(0, 6).map((entry) => entry.path)).toEqual(['\u0001', 'A', 'A/z', 'Z', 'a', 'a/\u0001']);
+    expect(entries!.slice(0, 6).map((entry) => entry.path)).toEqual(['\t', 'B', 'B/z', 'Z', 'a', 'a/\t']);
     // A folder further down is looked at in the same way.
-    expect((await m.line.walk('shop/a', { skip: [] })).entries.map((entry) => entry.path)).toEqual(['\u0001', '\u0001/x', 'b', 'b c', 'b c/d']);
+    expect((await m.line.walk('shop/a', { skip: [] })).entries.map((entry) => entry.path)).toEqual(['\t', '\t/x', 'b', 'b c', 'b c/d']);
   });
 
   it('does not go into some folders, however their names are written', async () => {
