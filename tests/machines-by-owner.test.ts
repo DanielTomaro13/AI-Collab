@@ -145,6 +145,26 @@ describe('the one of a conversation', () => {
     expect((await w.own.list()).find(({ id }) => id === mine.id)).toMatchObject({ project: null });
   }, 60_000);
 
+  it('is still there after it went back to the beginning, and can be deleted with its moments', async () => {
+    const w = await world();
+    const { vm, g, own } = w;
+    await vm.place.prepare();
+    w.setUp();
+    const mine = await withMoments(w, 'Mine');
+    const other = await w.used('Other');
+    for (const { id, ref } of [mine, other]) {
+      await vm.place.remove(ref);
+      g.store.unmade(id);
+    }
+    const all = await own.list();
+    // The other one has nothing in it and nothing to go back to.
+    expect(all.map(({ id }) => id)).toEqual([mine.id]);
+    expect(all[0]).toMatchObject({ isOn: false, hasMoments: true, project: null });
+    await own.remove(all[0]!);
+    expect(await vm.place.states!.list()).toEqual([]);
+    expect(await own.list()).toEqual([]);
+  }, 60_000);
+
   it('goes with its moments, with every machine that holds its name, and with what is kept of its project', async () => {
     const w = await world();
     const { vm, g, own } = w;

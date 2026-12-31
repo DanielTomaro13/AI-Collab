@@ -18,7 +18,7 @@ import { isOurs, isSetUp } from './vm-folder.js';
  * was taken away.
  */
 
-/** Of one that is made. `isOn` is null while the program that would know it is not there. */
+/** Of one that is made, or was and can come back. `isOn` is null while the program that would know it is not there. */
 export interface OwnMachine extends MachineRecord {
   threadId: string;
   isOn: boolean | null;
@@ -152,15 +152,15 @@ export class OwnMachines {
 
   // The workspaces of the conversations
 
-  /** The last used first. One that is not made yet takes nothing and is not here. */
+  /** The last used first. One that is not made yet takes nothing and is not here, unless it only went back to how it was before that. */
   async list(): Promise<OwnMachine[]> {
     const there = this.setup() ? this.store.list() : [];
     const isOn = new Map(this.place.isReady() ? (await this.place.list()).map((one) => [one.ref, one.isOn]) : []);
     const withMoments = new Set(new StateRows(this.db).list().map(({ machineId }) => machineId));
     return there.flatMap((one) =>
-      one.threadId === null || one.ref === null ? [] : [{
-        ...one, threadId: one.threadId, isOn: this.place.isReady() ? (isOn.get(one.ref) ?? false) : null,
-        project: this.projectIn(one.threadId, one.madeAt), hasMoments: withMoments.has(one.id),
+      one.threadId === null || (one.ref === null && !withMoments.has(one.id)) ? [] : [{
+        ...one, threadId: one.threadId, isOn: this.place.isReady() ? (one.ref !== null && isOn.get(one.ref) === true) : null,
+        project: one.ref === null ? null : this.projectIn(one.threadId, one.madeAt), hasMoments: withMoments.has(one.id),
       }]);
   }
 
