@@ -93,6 +93,7 @@ import { registerConnectionRoutes } from './connections.js';
 import { registerExportRoutes } from './export.js';
 import { registerLibraryRoutes } from './library.js';
 import { lookAt, registerLinkedRoutes } from './linked.js';
+import { ProjectChoiceSchema, registerProjectRoutes } from './machine-project.js';
 import { registerMachineRoutes } from './machines.js';
 import { registerMemoryRoutes } from './memory.js';
 import { registerScheduleRoutes } from './schedules.js';
@@ -198,8 +199,8 @@ const CreateThreadSchema = z.object({
   team: ThreadTeamSchema.nullable().optional(),
   /** Ids of connections that are on from the first message. */
   connections: z.array(z.string().min(1).max(64)).max(TOOL_LIMITS.connections).optional(),
-  /** Its workspace is on from the first message. */
-  machine: z.strictObject({ knowsYou: z.boolean().optional() }).optional(),
+  /** Its workspace is on from the first message, and a copy of a project goes in with that. */
+  machine: z.strictObject({ knowsYou: z.boolean().optional(), project: ProjectChoiceSchema.optional() }).optional(),
   ...LibraryChoiceSchema.shape,
 });
 
@@ -982,6 +983,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     toldOfWorkspace: (threadId, agent) => (engine.machineHere(threadId)?.agents.includes(agent) ? machines.told(threadId) : ''),
   });
   registerMachineRoutes(app, authed, parts);
+  const projects = registerProjectRoutes(app, authed, { ...parts, changes });
   registerChangeRoutes(app, authed, { changes, repo });
 
   // ---------------------------------------------------------------------------
@@ -1094,18 +1096,24 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
     }
     const chosen = changeChoice(library, null, body);
     const switchOn = connections.forNewThread(body.connections ?? [], c.get('auth'));
-    const thread = repo.createThread({
-      ...body,
-      defaultAgents: body.defaultAgents ?? (await agentsWithoutTheFour(adapters)),
-      ...(guardedBrief ? { briefMd: guardedBrief.text } : {}),
-    });
+    const defaultAgents = body.defaultAgents ?? (await agentsWithoutTheFour(adapters));
+    const { project, ...machine } = body.machine ?? {};
+    const putIn = project && projects.forNewThread(project, c.get('auth'));
+    const thread = repo.createThread({ ...body, defaultAgents, ...(guardedBrief ? { briefMd: guardedBrief.text } : {}) });
     if (body.team) savedTeams.choose(thread.id, (thread.team = body.team));
     if (chosen) writeChosenTexts(repo.db, thread.id, chosen);
     if (body.connections?.length) {
       switchOn(thread.id);
       thread.connections = repo.getThread(thread.id)?.connections;
     }
-    if (body.machine) thread.machine = machines.switchOn(thread.id, body.machine);
+    if (body.machine) thread.machine = machines.switchOn(thread.id, machine);
+    try {
+      await putIn?.(thread.id);
+    } catch (error) {
+      // Otherwise the first question would be asked without the project, and nobody would have said so.
+      await engine.deleteThread(thread.id);
+      throw error;
+    }
     return c.json({ thread, ...(chosen ? { library: viewChosen(chosen) } : {}) }, 201);
   });
 

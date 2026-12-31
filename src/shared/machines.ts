@@ -355,7 +355,7 @@ export interface ProjectOffer {
   without: ProviderId[];
   /** Why it cannot go in. `nothing`: every single file stays out. `gone`: the folder is not where it was. */
   no?: 'too_large' | 'nothing' | 'gone';
-  /** To sign for `{ do: 'project_in' }`, without and with `media`. Null: this device cannot say yes. */
+  /** To sign for `{ do: 'project_in' }`, without and with `media`. Null: this device cannot say yes, or it cannot go in at all. */
   challenges: { text: string; media: string } | null;
 }
 

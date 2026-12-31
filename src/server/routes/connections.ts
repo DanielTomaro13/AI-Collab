@@ -12,16 +12,15 @@ import { plainName } from '../connections/results.js';
 import { ConnectionStore, isOpen, toolKey } from '../connections/store.js';
 import { Widen } from '../connections/store-widen.js';
 import { oneLine } from '../connections/tools.js';
-import type { CallRow, ConnectionRecord, YesKey } from '../connections/types.js';
+import type { CallRow, ConnectionRecord } from '../connections/types.js';
 import { factsOfCalls, viewCall, viewCallWhole, viewConnection, type CallViews } from '../connections/view.js';
 import { redactSecrets } from '../hooks/secret-guard.js';
 import { assertNoMachine } from '../machines/apart.js';
 import type { AuthContext } from '../security/auth.js';
-import { challengeFor, checkProof, isUsableKey, originsOf, ProofSchema, Signed, takeDeviceCode } from '../security/owner-yes.js';
+import { ownerDoor, Permissions, STATUS } from '../security/owner-door.js';
+import { isUsableKey, originsOf, ProofSchema, Signed, takeDeviceCode } from '../security/owner-yes.js';
 import type { AppEnv, PartDeps } from './parts.js';
 
-/** How long a device may take from "Switch on" to the first message of a new conversation. */
-const PERMISSION_MS = 60 * 60_000;
 const NEW_THREAD = 'new';
 
 const Id = z.string().min(1).max(64);
@@ -43,7 +42,6 @@ const YesKeySchema = z.strictObject({
 });
 
 const RULES: ToolRule[] = ['off', 'ask', 'free'];
-const STATUS: Record<AnswerResult, 200 | 403 | 409> = { taken: 200, already: 409, over: 409, other: 409, proof_old: 409, proof_wrong: 403, no_key: 403 };
 
 const problem = (status: number, message: string, o: { code?: ErrorCode; problem?: ConnectionCode } = {}): AppError =>
   new AppError({ code: o.code ?? ERROR_CODES.VALIDATION_ERROR, message, status, problem: o.problem });
@@ -98,48 +96,14 @@ const YES_MISSING = {
   proof_wrong: 'That did not work. Try once more.',
 };
 
-/** Connections that devices may switch on in the next conversation that they begin. Kept in memory only. */
-class Permissions {
-  private readonly until = new Map<string, number>();
-
-  private static key = (sessionId: string, id: string): string => `${sessionId} ${id}`;
-
-  add(sessionId: string, id: string): void {
-    for (const [key, until] of this.until) if (until <= Date.now()) this.until.delete(key);
-    this.until.set(Permissions.key(sessionId, id), Date.now() + PERMISSION_MS);
-  }
-
-  has = (sessionId: string | null, id: string): boolean => (this.until.get(Permissions.key(sessionId ?? '', id)) ?? 0) > Date.now();
-
-  take(sessionId: string, id: string): void {
-    this.until.delete(Permissions.key(sessionId, id));
-  }
-}
-
 /** `/api/connections` and `/api/tool-calls`: everybody may take away here, and only a proof of the owner gives more. */
 export function registerConnectionRoutes(app: Hono<AppEnv>, authed: MiddlewareHandler<AppEnv>, deps: PartDeps): ConnectionDoor {
   const { config, repo, adapters, schedules, getBoundPort, publish } = deps;
   const store = new ConnectionStore(repo.db);
   const widen = new Widen(repo.db);
+  const { keyOf, prove, challengeOf } = ownerDoor(deps);
+  /** Connections that devices may switch on in the next conversation that they begin. */
   const permissions = new Permissions();
-
-  /** The key of the device that asks, as long as the app is still open at the address for which it was made. */
-  function keyOf(auth: AuthContext): { sessionId: string; key: YesKey; origins: string[] } | null {
-    const key = auth.kind === 'session' && auth.sessionId ? repo.yesKeyOf(auth.sessionId) : null;
-    const origins = originsOf(config, getBoundPort());
-    return key && origins.some((origin) => new URL(origin).hostname === key.rpId) ? { sessionId: auth.sessionId!, key, origins } : null;
-  }
-
-  function prove(auth: AuthContext, act: OwnerAct, proof: OwnerProof): 'ok' | 'proof_old' | 'proof_wrong' | 'no_key' {
-    const device = keyOf(auth);
-    if (!device) return 'no_key';
-    return checkProof(device.key, act, proof, { ...device, now: Date.now() });
-  }
-
-  const challengeOf = (auth: AuthContext, act: OwnerAct): string | null => {
-    const device = keyOf(auth);
-    return device && challengeFor(act, device.sessionId, Date.now());
-  };
 
   function threadOf(id: string): string {
     if (!repo.getThread(id)) throw notThere('conversation');

@@ -4,7 +4,8 @@ import { openTools, wishesTools } from './mock-tools.js';
 
 /*
  * What the mock agents do in a workspace, so that all of it can be tried out without a real agent. The words of the message
- * decide: "make a price list", "try it out", "go on", "something slow", "a large file". Anything else is only answered.
+ * decide: "make a price list", "try it out", "go on", "something slow", "a large file", "in the project". Anything else is only
+ * answered.
  */
 
 const SCRIPT = `import fs from 'node:fs';
@@ -29,6 +30,17 @@ type Work = [words: RegExp, does: (use: (tool: string, args: object) => Promise<
 
 /** The first whose words are in the message. */
 const WORK: Work[] = [
+  [/\bin (?:the|my|this) project\b/i, async (use) => {
+    const seen = await use('workspace_run', { command: 'ls -d */', why: 'Looking for the project' });
+    const folder = [...seen.matchAll(/^([\w.-]+)\/$/gm)].map(([, name]) => name!).find((name) => name !== 'from-you' && name !== 'results');
+    if (!folder) return 'There is no project in the workspace.';
+    const path = `${folder}/README.md`;
+    const heading = /^.*?(# .+)$/m.exec(await use('workspace_read', { path, why: 'Reading what it is about' }))?.[1];
+    if (heading) await use('workspace_change', { path, old: heading, new: `${heading}\n\nThe prices are in euros.`, why: 'Writing down the currency' });
+    else await use('workspace_write', { path, text: '# About this project\n\nThe prices are in euros.\n', why: 'Writing down the currency' });
+    const tried = await use('workspace_run', { command: `cd ${folder} && npm test`, why: 'Running the tests', wait: 30 });
+    return `I wrote in **README.md** that the prices are in euros. ${tried.includes('Ended with 0') ? 'The tests passed.' : 'The tests did not pass.'}`;
+  }],
   [/\btr(?:y|ied) (?:it|this|that)? ?out\b/i, async (use) => {
     const seen = await use('workspace_run', { command: 'ls -l results && node make-list.mjs', why: 'Trying it out' });
     if (!seen.includes('Ended with 0')) return 'There is nothing here yet that I could try out.';
