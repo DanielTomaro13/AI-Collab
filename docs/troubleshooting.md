@@ -634,6 +634,7 @@ When an answer has something in it that you never wrote, run `npm run doctor`. U
 | "This was changed on another device." | The newest version is shown. Look at it, then change it again. |
 | "This was deleted on another device." | Write it again if you still want it. |
 | "This can no longer be undone. …" | An answer to a suggestion can be taken back for an hour. After that, delete the line, or write it yourself. |
+| "The words were changed since, so they stay. …" | An undo would throw away words that you wrote after the yes. Delete the line on the page **Remembered** if you do not want it. |
 | "You said no three times, so the app stops suggesting. …" | Switch it on again on the page **Remembered** if you want it. |
 
 ---
