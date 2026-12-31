@@ -51,7 +51,24 @@ export function pretendPlace({ dir, config, groups = true, node = process.execPa
     return child;
   }
 
+  /** What a folder takes. Something may go away while this looks. */
+  const sizeOf = (at: string): number => {
+    let sum = 0;
+    try {
+      for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
+        const below = path.join(at, entry.name);
+        sum += entry.isDirectory() ? sizeOf(below) : (fs.lstatSync(below, { throwIfNoEntry: false })?.size ?? 0);
+      }
+    } catch {
+      return sum;
+    }
+    return sum;
+  };
+  /** Nothing is counted for a folder, so a test writes the number here. Like the counter of a real machine it begins again each time. */
+  const sentOf = (ref: string): string => path.join(placeOf(ref), 'sent-bytes');
+
   const place: Place = {
+    kind: 'pretend',
     check: async () => ({ isPossible: true }),
 
     async make({ id, size }, say) {
@@ -68,6 +85,7 @@ export function pretendPlace({ dir, config, groups = true, node = process.execPa
     folders,
 
     async wake(ref) {
+      if (!fs.existsSync(switchOf(ref))) fs.rmSync(sentOf(ref), { force: true });
       fs.writeFileSync(switchOf(ref), '');
     },
 
@@ -84,6 +102,12 @@ export function pretendPlace({ dir, config, groups = true, node = process.execPa
       const at = placeOf(ref);
       await place.off(ref);
       fs.rmSync(at, { recursive: true, force: true, maxRetries: 3 });
+    },
+
+    bytes: async (ref) => sizeOf(placeOf(ref)),
+    async sent(ref) {
+      const sent = sentOf(ref);
+      return fs.existsSync(sent) ? Number(fs.readFileSync(sent, 'utf8')) || 0 : 0;
     },
 
     list: async () =>

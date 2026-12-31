@@ -389,12 +389,12 @@ describe('the copy of a project folder that agents work on', () => {
   });
 });
 
-describe('what belongs to the connections and to linked AIs', () => {
+describe('what belongs to connections, linked AIs and workspaces', () => {
   it.each(['/private/var/folders/xy/T/sandbox', `${HOME}/.ai-collab/sandbox`, `${HOME}/Documents/ai/sandbox`])(
     'is closed for every agent when the work folder is %s',
     (sandboxDir) => {
       const programs = programsDirFor(sandboxDir);
-      const places = [programs, `${programs}/c1/code/index.js`, `${programs}/c1/state/x`, `${DATA}/connections`, `${DATA}/connections/c1.json`, `${DATA}/linked`, `${DATA}/linked/study00001.json`];
+      const places = [programs, `${programs}/c1/code/index.js`, `${programs}/c1/state/x`, `${DATA}/connections`, `${DATA}/connections/c1.json`, `${DATA}/linked`, `${DATA}/linked/study00001.json`, `${DATA}/made`, `${DATA}/made/t1/f_1`];
       for (const provider of ALL) {
         for (const projectDir of [undefined, `${HOME}/Documents/shop`]) {
           const params = paramsFor(provider, { sandboxDir, projectDir });
@@ -409,7 +409,7 @@ describe('what belongs to the connections and to linked AIs', () => {
     const appDataDir = '/private/var/folders/xy/T/app/data';
     for (const [provider, more] of ALL.flatMap((id) => [[id, {}], [id, { sandboxDir: appDataDir }]] as const)) {
       const params = paramsFor(provider, { appDataDir, ...more });
-      for (const file of ['connections/c1.json', 'linked/study00001.json']) {
+      for (const file of ['connections/c1.json', 'linked/study00001.json', 'made/t1/f_1']) {
         expect(canWrite(`${appDataDir}/${file}`, params)).toBe(false);
         expect(canRead(`${appDataDir}/${file}`, params)).toBe(false);
       }

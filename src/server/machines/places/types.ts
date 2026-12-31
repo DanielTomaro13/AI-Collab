@@ -1,8 +1,11 @@
 import type { ChildProcess } from 'node:child_process';
-import type { MachineSize } from '../../../shared/machines.js';
+import type { MachinePlace, MachineSize } from '../../../shared/machines.js';
 
 export interface MachineSpec {
-  /** Of the row in the database. The place makes its reference from it, so that a machine nobody remembers can be told. */
+  /**
+   * Of the row in the database. The reference that the place makes contains it as it is. By this the app tells the machines
+   * of its own set-up from those of others: only of its own it deletes the ones that nobody remembers.
+   */
   id: string;
   size: MachineSize;
 }
@@ -35,6 +38,7 @@ export interface MachineFolders {
 
 /** One kind of computer for the agents. It only knows how to make, start, stop and delete one. */
 export interface Place {
+  readonly kind: MachinePlace;
   check(): Promise<PlaceCheck>;
   /** Gives the reference of the new machine, which is off. */
   make(spec: MachineSpec, say?: (step: MakeStep) => void): Promise<string>;
@@ -45,6 +49,10 @@ export interface Place {
   off(ref: string): Promise<void>;
   /** With everything in it. */
   remove(ref: string): Promise<void>;
+  /** What it takes on this computer now, which is less than the size of its disk. */
+  bytes(ref: string): Promise<number>;
+  /** What has left it since it was switched on, counted from outside. Null: nobody counts it here. */
+  sent(ref: string): Promise<number | null>;
   /** What is really there, whatever the database says. */
   list(): Promise<{ ref: string; isOn: boolean }[]>;
   /**

@@ -265,16 +265,19 @@
   (subpath (param "DENY_SIBLING_2"))
   (subpath (param "DENY_SIBLING_3")))
 
-;; 7. The programs that the app runs for connections, and the keys of the
-;;    connections and of linked AIs, belong to no agent.
+;; 7. The programs that the app runs for connections, the keys of the
+;;    connections and of linked AIs, and the files that came out of workspaces
+;;    or go into them, belong to no agent.
 (deny file-read* file-read-data file-read-metadata file-read-xattr
   (subpath (param "PROGRAMS_DIR"))
   (subpath (string-append (param "APP_DATA_DIR") "/connections"))
-  (subpath (string-append (param "APP_DATA_DIR") "/linked")))
+  (subpath (string-append (param "APP_DATA_DIR") "/linked"))
+  (subpath (string-append (param "APP_DATA_DIR") "/made")))
 (deny file-write*
   (subpath (param "PROGRAMS_DIR"))
   (subpath (string-append (param "APP_DATA_DIR") "/connections"))
-  (subpath (string-append (param "APP_DATA_DIR") "/linked")))
+  (subpath (string-append (param "APP_DATA_DIR") "/linked"))
+  (subpath (string-append (param "APP_DATA_DIR") "/made")))
 
 ;; 8. Prevent provider CLIs from modifying, unlinking, or replacing the files
 ;;    that limit them (last-match-wins).
