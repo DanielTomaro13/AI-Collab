@@ -30,6 +30,7 @@ export function GoesAlong(props: GoesAlongProps) {
 function Texts({ agent, threadId }: GoesAlongProps) {
   const { view, online } = useContext(MemoryHere);
   const { switched } = useContext(WorkspaceHere);
+  /** The switch of the open conversation is known here at once. */
   const staysOut = threadId !== null && switched?.isOn === true && !switched.knowsYou;
   const [found, setFound] = useState<WhatGoesAlong | null>(null);
   const [failed, setFailed] = useState(false);
@@ -41,7 +42,7 @@ function Texts({ agent, threadId }: GoesAlongProps) {
     memoryApi.goesAlong(agent, threadId).then(
       (answer) => {
         if (isOver) return;
-        setFound(answer);
+        setFound(staysOut ? { ...answer, staysOut } : answer);
         setFailed(false);
       },
       () => {
@@ -72,14 +73,14 @@ function Texts({ agent, threadId }: GoesAlongProps) {
   return (
     <>
       <p className="option-card-desc">{threadId ? 'In the conversation that is open now.' : 'In a new conversation.'}</p>
-      {staysOut && <p>What they know about you stays out here, because the workspace is on.</p>}
       {found.parts.map(({ title, text }) => (
         <section key={title}>
           <h4>{title}</h4>
           <pre className="goes-along-text">{text}</pre>
         </section>
       ))}
-      {found.parts.length === 0 && !staysOut && <p>Nothing that you wrote down goes along.</p>}
+      {found.staysOut && <p>What they know about you stays out here.</p>}
+      {found.parts.length === 0 && <p>Nothing that you wrote down goes along.</p>}
       {leftOut && <p>{leftOut}</p>}
       <p className="option-card-desc">
         {found.parts.length > 0 ? 'Besides, it gets' : 'It gets'} your question, the newest messages of the conversation, and
