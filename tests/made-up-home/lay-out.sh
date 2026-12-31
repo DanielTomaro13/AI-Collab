@@ -52,6 +52,10 @@ iptables -I FORWARD 1 -o up0 -j ACCEPT
 iptables -t nat -A POSTROUTING -s 10.200.77.0/30 -o "$out" -j MASQUERADE
 mkdir -p /etc/netns/mac
 printf 'nameserver %s\n' ${NAME_SERVERS:-1.1.1.1 8.8.8.8} > /etc/netns/mac/resolv.conf
+# The new addresses (IPv6) of the servers from which the program is loaded would lead to the one who answers on all of them.
+echo 'options no-aaaa' >> /etc/netns/mac/resolv.conf
+echo 'precedence ::ffff:0:0/96 100' > /etc/netns/mac/gai.conf
+touch /etc/gai.conf
 
 : > "$knocks"
 chmod 0666 "$knocks"

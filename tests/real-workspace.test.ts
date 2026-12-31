@@ -107,7 +107,9 @@ describe.runIf(DIR)('a real workspace on this computer', { timeout: 10 * MINUTE 
   it('is prepared, and leaves nothing behind when somebody stops that', async () => {
     const stop = new AbortController();
     const half = (step: MakeStep): void => void (step.at === 'linux' && step.bytes!.done > step.bytes!.all / 10 && stop.abort());
-    await expect(place.prepare(half, stop.signal)).rejects.toThrow('aborted');
+    const stopped = await place.prepare(half, stop.signal).catch((error: Error) => error);
+    if (!stop.signal.aborted) throw stopped;
+    expect(String(stopped)).toContain('aborted');
     expect(fs.existsSync(DIR!)).toBe(false);
     expect(processes()).toEqual([]);
 
