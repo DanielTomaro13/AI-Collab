@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { givenPath, nameFor } from './given.js';
 import { LineEnded, Refused, type MachineLine } from './line.js';
@@ -46,12 +48,18 @@ export async function putIn(
   const leftOut: PutIn['leftOut'] = [];
   if (missing.length === 0) return { names, leftOut };
   begins();
-  const taken = new Set([...names.values(), ...(await namesIn(line, signal))].map(alike));
+  const there = await sizesIn(line, signal);
+  const taken = new Set([...names.values(), ...there.keys()].map(alike));
   for (const file of missing) {
     const from = file.attachedAs === null ? givenPath(madeDir, { id: file.id, threadId }) : path.join(attachmentsDir, path.basename(file.attachedAs));
-    const name = freeName(nameFor(file.name), taken);
+    const wanted = nameFor(file.name);
     try {
-      await line.put(`${FROM_YOU}/${name}`, fs.createReadStream(from), { signal });
+      const { size } = await fsp.stat(from);
+      // The same question asked again brings the same files.
+      const isThere = there.get(wanted) === size && (await isSame(line, wanted, from, { mostBytes: size, signal }));
+      const name = isThere ? wanted : freeName(wanted, taken);
+      if (!isThere) await line.put(`${FROM_YOU}/${name}`, fs.createReadStream(from), { signal });
+      there.set(name, size);
       store.putIn(machineId, file.id, name);
       names.set(file.id, name);
     } catch (error) {
@@ -62,17 +70,29 @@ export async function putIn(
   return { names, leftOut };
 }
 
-/** What an AI has put there itself is not written over. */
-async function namesIn(line: MachineLine, signal: AbortSignal): Promise<string[]> {
-  const names: string[] = [];
+async function isSame(line: MachineLine, name: string, copy: string, o: { mostBytes: number; signal: AbortSignal }): Promise<boolean> {
+  const [inside, outside] = [createHash('sha256'), createHash('sha256')];
+  try {
+    for await (const piece of line.pieces(`${FROM_YOU}/${name}`, o)) inside.update(piece);
+  } catch (error) {
+    if (error instanceof Refused) return false;
+    throw error;
+  }
+  for await (const piece of fs.createReadStream(copy)) outside.update(piece as Buffer);
+  return inside.digest('hex') === outside.digest('hex');
+}
+
+/** What lies there, by name. Nothing that an AI has put there itself is written over. */
+async function sizesIn(line: MachineLine, signal: AbortSignal): Promise<Map<string, number>> {
+  const there = new Map<string, number>();
   try {
     for (let from: number | null = 0; from !== null; ) {
       const { entries, next } = await line.list(FROM_YOU, from, signal);
-      names.push(...entries.map(({ name }) => name));
+      for (const { name, bytes } of entries) there.set(name, bytes);
       from = next;
     }
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
   }
-  return names;
+  return there;
 }

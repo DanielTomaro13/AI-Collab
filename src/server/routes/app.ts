@@ -957,7 +957,7 @@ export function createApp(deps: CreateAppDeps): CreateAppResult {
   registerWorkloadRoutes(app, authed, { repo, adapters });
   const savedTeams = registerSavedTeamRoutes(app, authed, { repo, config, adapters });
   registerSearchRoutes(app, authed, { db: repo.db });
-  registerAgainRoutes(app, authed, { config, repo, engine });
+  registerAgainRoutes(app, authed, { config, repo, engine, machines });
   registerWaitingRoutes(app, authed, waiting);
   const parts = {
     config,

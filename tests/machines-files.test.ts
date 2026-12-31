@@ -92,6 +92,56 @@ describe('what the owner sends', () => {
     expect(stateIn(last(t))).toBe('Sent with this message, in from-you: here.pdf\nSent, but it could not be put in: gone.pdf');
   });
 
+  it('goes along when the same question is asked again, without a second copy of it', async () => {
+    const t = await bootMachines();
+    const thread = await t.withMachine();
+    const first = await ask(t, thread, run('cat from-you/a.txt; echo changed > from-you/b.txt'), {
+      givenFiles: [await t.give(thread, 'a.txt', 'one'), await t.give(thread, 'b.txt', 'two')], attachments: [t.attached('photo.png', 'image/png', 'a picture')],
+    });
+    const again = async (agentId: ProviderId) => {
+      const res = await t.api<{ run: { id: string } }>(`/api/runs/${first.id}/again`, 'POST', { agentId });
+      expect(res.status).toBe(202);
+      return t.finish(res.body.run.id);
+    };
+    const second = await again('grok');
+    // One that was changed there comes once more as it was.
+    expect(stateIn(last(t))).toMatch(/^Sent with this message, in from-you: photo\.png, a\.txt, b \(2\)\.txt\n/);
+    expect(fs.readFileSync(t.at(thread, 'from-you', 'b (2).txt'), 'utf8')).toBe('two');
+    expect(t.server.machines.givenIn(thread).filter(({ messageId }) => messageId === second.triggerMsgId)).toHaveLength(2);
+
+    // Somebody without the workspace is told what there was.
+    await t.lower({ withoutAgents: ['antigravity'] });
+    const third = await again('antigravity');
+    expect(third.status).toBe('completed');
+    expect(t.notices(third.id)).toEqual(['Antigravity answers without the workspace. You have not let it use one.']);
+    expect(last(t).prompt).toContain('<attached_file name="a.txt, b.txt" added="for the workspace">');
+  });
+
+  it('waits with a message that waits, for as long as that takes', async () => {
+    const t = await bootMachines();
+    const thread = await t.withMachine();
+    let goOn = () => {};
+    t.h.before = () => new Promise((resolve) => (goOn = resolve));
+    const first = await t.start(thread, 'parallel', { selectedAgents: ['claude'], content: 'Wait' });
+    await t.waitFor(() => t.calls.length === 1, 'the first one');
+    const [kept, unsent] = [await t.give(thread, 'a.txt', 'one'), await t.give(thread, 'b.txt', 'two')];
+    const left = { id: 'w1', content: '', waitsFor: 'answer', routing: 'manual', mode: 'parallel', selectedAgents: ['claude'], givenFiles: [kept] };
+    const { status, body } = await t.api<{ waiting: object }>(`/api/threads/${thread}/waiting`, 'POST', left);
+    expect([status, body.waiting]).toMatchObject([202, { files: 1, pictures: 0, text: '' }]);
+    t.server.repo.db.run('UPDATE given_files SET given_at = 1');
+    t.server.machines.tidy();
+    await t.waitFor(() => t.server.machines.givenIn(thread).length === 1, 'the end of the other one');
+    expect(t.server.machines.givenIn(thread)).toMatchObject([{ id: kept }]);
+    expect(unsent).not.toBe(kept);
+    t.h.before = () => undefined;
+    goOn();
+    await t.finish(first.id);
+    await t.waitFor(() => t.server.repo.listRuns(thread).length === 2, 'the second one');
+    const second = t.server.repo.listRuns(thread).find(({ id }) => id !== first.id)!;
+    expect(await t.finish(second.id)).toMatchObject({ status: 'completed' });
+    expect(stateIn(last(t))).toBe('Sent with this message, in from-you: a.txt');
+  });
+
   it('comes with the question after all when the answer goes without the workspace', async () => {
     const t = await bootMachines();
     const [thread, other] = [await t.withMachine(), await t.withMachine('Another one')];

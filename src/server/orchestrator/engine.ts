@@ -1316,7 +1316,8 @@ export class OrchestrationEngine {
     }
 
     if (inMachine) assertNothingElseUsed(this.repo.db, thread.id);
-    if (opts.givenFiles?.length && !inMachine) {
+    // Whoever asks the same question of somebody else sees that its files are only named to that one.
+    if (opts.givenFiles?.length && !inMachine && !opts.fixedAgents) {
       throw new AppError({
         code: ERROR_CODES.VALIDATION_ERROR,
         message: 'Your files go into the workspace. To use it, ask one AI that may, or a Relay.',
@@ -7234,7 +7235,7 @@ export class OrchestrationEngine {
         run.triggerMsgId,
         fileTextLimit(this.config.contextBudgetTokens),
       ),
-      ...(elsewhere.length > 0 ? { elsewhere: elsewhere.map(({ name }) => name) } : {}),
+      ...(elsewhere.length > 0 ? { elsewhere: [...new Set(elsewhere.map(({ name }) => name))] } : {}),
     };
   }
 

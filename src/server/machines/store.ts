@@ -90,6 +90,8 @@ const STEP = `SELECT id, message_id AS messageId, agent_id AS agent, tool, why, 
   started_at AS startedAt, ended_at AS endedAt FROM machine_steps`;
 const MADE = `SELECT id, thread_id AS threadId, message_id AS messageId, name, bytes, stored, made_at AS madeAt FROM made_files`;
 
+/** A message can wait for days, and its files wait with it. */
+const IS_NOT_WAITING = `id NOT IN (SELECT waits.value FROM waiting_messages AS w, json_each(w.input_json, '$.givenFiles') AS waits)`;
 const GIVEN = 'SELECT id, message_id AS messageId, name, bytes FROM given_files';
 
 const DAY = 24 * 60 * 60_000;
@@ -330,7 +332,7 @@ export class MachineStore {
 
   /** Those that were never sent: one of them, or all that came before then. */
   dropGiven(o: { id: string; threadId: string } | { before: number }): { id: string; threadId: string }[] {
-    const [where, ...values] = 'id' in o ? ['id = ? AND thread_id = ?', o.id, o.threadId] : ['given_at < ?', o.before];
+    const [where, ...values] = 'id' in o ? ['id = ? AND thread_id = ?', o.id, o.threadId] : [`given_at < ? AND ${IS_NOT_WAITING}`, o.before];
     return this.db.all(`DELETE FROM given_files WHERE message_id IS NULL AND ${where} RETURNING id, thread_id AS threadId`, ...values);
   }
 

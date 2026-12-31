@@ -14,6 +14,7 @@ import {
 import { copyAttachments, removeAttachmentFiles } from '../attachments.js';
 import type { AppConfig } from '../config.js';
 import type { Repository } from '../db/repo.js';
+import type { Machines } from '../machines/types.js';
 import type { OrchestrationEngine, StartRunOptions } from '../orchestrator/engine.js';
 import { extrasToRepeat } from '../orchestrator/run-extras.js';
 
@@ -23,6 +24,7 @@ interface AgainDeps {
   config: AppConfig;
   repo: Repository;
   engine: OrchestrationEngine;
+  machines: Pick<Machines, 'giveAgain' | 'takeBack'>;
 }
 
 function refuse(message: string, status = 409): AppError {
@@ -51,7 +53,7 @@ function sameChoices(run: RunRecord): Partial<StartRunOptions> {
 
 /** Asks the question of `run` once more, of the same agents or only of `agentId`. */
 async function askAgain(deps: AgainDeps, run: RunRecord, agentId?: ProviderId): Promise<RunRecord> {
-  const { config, repo, engine } = deps;
+  const { config, repo, engine, machines } = deps;
   const question = run.triggerMsgId ? repo.getMessage(run.triggerMsgId) : undefined;
   if (!question) throw refuse('The question was not saved. Write it again.');
 
@@ -61,6 +63,7 @@ async function askAgain(deps: AgainDeps, run: RunRecord, agentId?: ProviderId): 
     config.paths.attachmentsDir,
     repo.listAttachmentsByMessage(question.id),
   );
+  const givenFiles = await machines.giveAgain(run.threadId, question.id);
   try {
     const started = await engine.startRun({
       threadId: run.threadId,
@@ -71,11 +74,13 @@ async function askAgain(deps: AgainDeps, run: RunRecord, agentId?: ProviderId): 
       ...(agentId ? { mode: 'parallel', selectedAgents: [agentId], team: null } : sameChoices(run)),
       ...(access ? { access: choiceOf(access) } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
+      ...(givenFiles.length > 0 ? { givenFiles } : {}),
       extras: extrasToRepeat(run, agentId),
     });
     return started.run;
   } catch (err) {
     removeAttachmentFiles(attachments.map((a) => a.storagePath));
+    for (const id of givenFiles) await machines.takeBack(run.threadId, id);
     throw err;
   }
 }

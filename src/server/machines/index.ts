@@ -12,7 +12,7 @@ import type { DbClient } from '../db/client.js';
 import type { Logger } from '../logger.js';
 import { assertNothingElseUsed, needsMac } from './apart.js';
 import { MachineEnded, WithoutMachine } from './ended.js';
-import { dropGiven, dropOldGiven, keepGiven, sendGiven } from './given.js';
+import { dropGiven, dropOldGiven, giveAgain, keepGiven, sendGiven } from './given.js';
 import { Holder, type Hold, type HolderDeps, type Woken } from './holder.js';
 import { putIn } from './into.js';
 import { madeDirOf, offersDelete, tidyMachines, tidyMade } from './keeper.js';
@@ -411,6 +411,7 @@ export function createMachines(deps: MachinesDeps): Machines {
       if (!store.switchOf(threadId)?.isOn) throw refuse('Switch the workspace on first. Then it can take any file.');
       return keepGiven({ store, madeDir, now: () => clock.now() }, threadId, name, pieces);
     },
+    giveAgain: (threadId, messageId) => giveAgain({ store, madeDir, now: () => clock.now() }, threadId, messageId),
     takeBack: (threadId, id) => dropGiven({ store, madeDir }, { threadId, id }),
     givenIn: (threadId) => store.givenIn(threadId),
     answerOf(messageId) {

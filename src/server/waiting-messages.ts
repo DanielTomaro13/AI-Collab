@@ -150,7 +150,7 @@ export class WaitingMessages {
       id: waiting.id,
       text: waiting.message.content,
       pictures: files.filter((file) => !isTextFile(file)).length,
-      files: files.filter(isTextFile).length,
+      files: files.filter(isTextFile).length + (waiting.message.givenFiles?.length ?? 0),
       waitsFor: waiting.waitsFor,
       agents: waiting.agents,
       untilMs: Math.max(0, ...resets) || null,

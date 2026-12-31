@@ -71,6 +71,8 @@ export interface Machines {
   give(threadId: string, name: string, pieces: AsyncIterable<Uint8Array>): Promise<GivenFile>;
   /** Not after all. One that was sent stays. */
   takeBack(threadId: string, id: string): Promise<void>;
+  /** The files of a message once more, for the same question. Its ids are new. */
+  giveAgain(threadId: string, messageId: string): Promise<string[]>;
   /** Of all messages of a conversation. */
   givenIn(threadId: string): GivenFile[];
   /** Null: this answer had no workspace. */
@@ -119,6 +121,7 @@ export const NO_MACHINES: Machines = {
   download: async () => never(),
   give: async () => never(),
   takeBack: async () => {},
+  giveAgain: async () => [],
   givenIn: () => [],
   answerOf: () => null,
   countMade: () => 0,
