@@ -115,13 +115,13 @@ function OneWay({ way, back, label, name, className, isNext }: {
 const isNewest = ({ lastAnswers, answers }: WorkspaceHereState, id: string): boolean => lastAnswers.find((one) => answers[one]) === id;
 
 /** Beside what else can be done with the newest answer. */
-export function GoBackHere({ message }: { message: MessageRecord }) {
+export function GoBackHere({ message, className }: { message: MessageRecord; className?: string }) {
   const here = useContext(WorkspaceHere);
   const machine = here.news?.machine;
   const answer = here.answers[message.id];
   if (!machine || !answer?.back || 'why' in answer.back || answer.takenBackAt !== undefined || !isNewest(here, message.id)) return null;
   const { canTryAgain, ...back } = answer.back;
-  return <AtAnswer machine={machine} message={message} way={wayBack(message.id, back, canTryAgain)} label="Go back" />;
+  return <AtAnswer machine={machine} message={message} way={wayBack(message.id, back, canTryAgain)} label="Go back" className={className} />;
 }
 
 /** At every answer whose work is not there any more. Only at the newest of them it can be undone. */
@@ -139,10 +139,10 @@ export function TakenBack({ message }: { message: MessageRecord }) {
   );
 }
 
-function AtAnswer({ machine, message, way, label }: { machine: MachineView; message: MessageRecord; way: Way; label: string }) {
+function AtAnswer({ machine, message, way, label, className = 'pill-btn' }: { machine: MachineView; message: MessageRecord; way: Way; label: string; className?: string }) {
   const { load } = useContext(WorkspaceHere);
   const back = useGoBack(machine, () => load(message.id));
-  return <OneWay way={way} back={back} label={label} className="pill-btn" isNext />;
+  return <OneWay way={way} back={back} label={label} className={className} isNext />;
 }
 
 // On the page of the workspace

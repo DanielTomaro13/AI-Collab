@@ -289,7 +289,8 @@ describe('going back from an answer', () => {
 });
 
 describe('an answer that was taken back', () => {
-  const taken = (more: Partial<MachineAnswer> = {}) => answered({ back: undefined, takenBackAt: 1, ...more });
+  // Its way back is of no use any more, also if one came along.
+  const taken = (more: Partial<MachineAnswer> = {}) => answered({ takenBackAt: 1, ...more });
 
   it('says so, and no other AI is offered to try what is not there any more', async () => {
     const film = fakeMade({ id: 'f', name: 'film.mp4', isHere: false });
@@ -419,7 +420,9 @@ describe('the moments on the page of a workspace', () => {
     const fakes = new FakeMachines({ thread: fakeThread() }).switchOn({}, { id: 'w', ...more });
     vi.spyOn(machinesApi, 'detail').mockImplementation(async () => (fakes.answer('GET /api/machines/w') as { machine: MachineDetail }).machine);
     const nothing = () => {};
+    // A new page each time, which asks the Mac anew.
     await show(createElement(WorkspacePage, {
+      key: JSON.stringify(more),
       id: 'w', overview: fakes.overview, online: true, isShown: true, act: async () => null, onOpenFiles: nothing, onOpenThread: nothing, onThread: nothing, onGone: nothing, onToast: nothing,
     }), stateOf());
   };
@@ -446,7 +449,7 @@ describe('the moments on the page of a workspace', () => {
     expect(place.textContent).toContain('On your Mac');
     for (const words of [...about, 'Go back']) expect(place.textContent).not.toContain(words);
     await page({ moments: kept() });
-    expect(place.textContent).toContain('Nothing yet');
+    expect([...place.querySelectorAll('summary')].map((one) => one.textContent)).toContain('Go backNothing yet');
     expect(place.textContent).not.toContain('take up to');
   });
 });

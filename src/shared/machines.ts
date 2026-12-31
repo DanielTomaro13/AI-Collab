@@ -487,7 +487,10 @@ export interface MachineNews {
   project?: ProjectHere;
   /** There are moments to go back to, and a copy of the project can be in them. */
   hasMoments?: true;
-  /** The owner went back then. When this is another one than before, all answers of the conversation stand differently. Absent: nobody did. */
+  /**
+   * `Moments.wentBackAt`. Absent: never. When it is another one than before, other answers are taken back now, so a screen asks for
+   * what it shows of them once more. That is how a second device hears of it.
+   */
   wentBackAt?: number;
 }
 

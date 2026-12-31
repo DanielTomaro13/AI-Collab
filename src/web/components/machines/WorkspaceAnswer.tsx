@@ -435,7 +435,7 @@ export function WorkspaceEnded({ message, onRetry }: { message: MessageRecord; o
 export function WayBackInBox({ message }: { message: MessageRecord }) {
   return (
     <div className="way-back-in-box" aria-live="off">
-      <GoBackHere message={message} />
+      <GoBackHere message={message} className="btn-secondary" />
     </div>
   );
 }
