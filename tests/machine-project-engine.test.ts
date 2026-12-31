@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { resolveTurnAccess, snapshotRunAccess } from '../src/server/access.js';
 import type { MockProviderAdapter } from '../src/server/adapters/mock.js';
+import { MACHINE_PROMPT_HASH, PROJECT_PROMPT_HASH } from '../src/server/machines/texts.js';
 import { choiceOf } from '../src/shared/access.js';
 import type { ProviderId, RunRecord } from '../src/shared/types.js';
 import type { WaitingMessage } from '../src/shared/waiting.js';
@@ -46,6 +47,7 @@ describe('a run in a workspace', () => {
       await each.finish(relay.id);
       expect(JSON.stringify(each.accessOf(relay.id).machine)).toBe('{"knowsYou":false}');
       expect([...each.notices(alone.id), ...each.notices(relay.id)]).toEqual([]);
+      expect(each.server.repo.getRun(alone.id)!.configSnapshot).not.toHaveProperty('projectPromptHash');
     }
     expect(t.opened.map((turn) => Object.keys(turn))).toEqual(Array(3).fill(['threadId', 'runId', 'messageId', 'agent', 'signal']));
   });
@@ -59,6 +61,7 @@ describe('a run in a workspace', () => {
       projectId: null, projectName: null, changes: false, agents: { claude: { files: false, changes: false, machine: true } },
       machine: { knowsYou: false, project: { id: t.shop.id, name: 'shop', suggests: false } },
     });
+    expect(t.server.repo.getRun(asked.id)!.configSnapshot).toMatchObject({ machinePromptHash: MACHINE_PROMPT_HASH, projectPromptHash: PROJECT_PROMPT_HASH });
     expect(t.server.repo.getThread(thread)!.workspaceId).toBeNull();
     const [call] = t.of('direct');
     expect(toolsOf(call!)).toEqual(expect.arrayContaining(['workspace_run']));
@@ -315,6 +318,7 @@ describe('an answer without the project', () => {
     expect(await t.finish(relay.id)).toMatchObject({ status: 'completed' });
     expect(t.of('relay').map(({ agent }) => agent)).toEqual(['claude', 'grok']);
     expect(t.accessOf(relay.id).machine).toEqual({ knowsYou: false });
+    expect(t.server.repo.getRun(relay.id)!.configSnapshot).not.toHaveProperty('projectPromptHash');
   });
 
   it('is what a run gets whose project was chosen after it was asked, but not a later try of it', async () => {

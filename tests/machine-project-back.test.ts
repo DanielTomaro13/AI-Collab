@@ -413,7 +413,8 @@ it('finds out what was tried by the time of the youngest file, and tells how man
   const asked: Asked[] = [];
   const tried = { command: 'npm test', end: 'well' as const, code: null, at: t.clock.now(), isAfter: true, others: 1 };
   t.tried = (_, o) => (asked.push(o), tried);
-  const at = Math.floor(Date.now() / 1_000) - 500;
+  // Later than now, because an older time than that of the change itself does not count.
+  const at = Math.floor(Date.now() / 1_000) + 500;
   await t.answer((folder) => {
     write(folder, { 'src/cart.ts': 'two\n', 'new.ts': 'new\n', 'data.bin': Buffer.from([0, 1]) });
     fs.utimesSync(path.join(folder, 'src/cart.ts'), at, at);
@@ -423,7 +424,7 @@ it('finds out what was tried by the time of the youngest file, and tells how man
   expect(asked[0]).toMatchObject({ hasDeleted: false, others: 1 });
   // The clock of the app is another one than that of the workspace.
   const behind = t.clock.now() - Date.now();
-  expect(Math.abs(asked[0]!.changedAt! - behind - at * 1_000)).toBeLessThan(120_000);
+  expect(Math.abs(asked[0]!.changedAt! - behind - at * 1_000)).toBeLessThan(60_000);
   await t.answer((folder) => fs.rmSync(path.join(folder, 'old.ts')));
   expect(asked[1]).toMatchObject({ hasDeleted: true, others: 1 });
 });

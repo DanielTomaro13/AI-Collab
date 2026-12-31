@@ -298,9 +298,9 @@ export const createProject: CreateProject = (deps) => {
       }
       rows.transaction(() => {
         if (suggests !== undefined) rows.set(threadId, { suggests });
-        if (bring === false) rows.set(threadId, { wish: null });
-        else if (row.state === 'in' && (bring || over)) {
-          rows.set(threadId, { wish: { bring: bring ?? row.wish?.bring ?? false, over: over ?? row.wish?.over ?? [] } });
+        if (row.state === 'in' && (bring !== undefined || over)) {
+          const wish = { bring: bring ?? row.wish?.bring ?? false, over: over ?? row.wish?.over ?? [] };
+          rows.set(threadId, { wish: wish.bring || wish.over.length > 0 ? wish : null });
         }
         if (part) {
           // Another name is no folder of the project, and nobody looks there.

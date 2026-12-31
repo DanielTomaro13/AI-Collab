@@ -50,10 +50,10 @@ describe('a look at everything in a folder', { timeout: 60_000 }, () => {
     fs.chmodSync(m.at('shop/run.sh'), 0o755);
     fs.symlinkSync('src', m.at('shop/link'));
     execFileSync('mkfifo', [m.at('shop/pipe')]);
-    for (const name of ['src/a.ts', 'empty', 'run.sh']) fs.utimesSync(m.at('shop', name), 1_700_000_000, 1_700_000_000);
+    for (const name of ['src/a.ts', 'empty', 'run.sh']) fs.utimesSync(m.at('shop', name), 2_000_000_000, 2_000_000_000);
     const began = Date.now();
     const { entries, isAll, now } = await m.line.walk('shop', { skip: [] });
-    const at = { mayRun: false, changedAt: 1_700_000_000_000 };
+    const at = { mayRun: false, changedAt: 2_000_000_000_000 };
     const none = { bytes: 0, mayRun: false, digest: null, changedAt: expect.any(Number) };
     expect(entries).toEqual([
       { ...at, path: 'empty', kind: 'file', bytes: 0, digest: sha256('') },
@@ -66,6 +66,21 @@ describe('a look at everything in a folder', { timeout: 60_000 }, () => {
     expect(isAll).toBe(true);
     expect(now).toBeGreaterThanOrEqual(began);
     expect(now).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('takes a file that brings an old time along for as new as it is here', async () => {
+    const m = await openMachine();
+    write(m, 'shop/a.ts', 'one');
+    write(m, 'other.ts', 'two');
+    fs.utimesSync(m.at('other.ts'), 1_700_000_000, 1_700_000_000);
+    // The system may count in steps of some milliseconds.
+    const began = Date.now() - 1_000;
+    fs.renameSync(m.at('other.ts'), m.at('shop/a.ts'));
+    const [entry] = (await m.line.walk('shop', { skip: [] })).entries;
+    expect(entry).toMatchObject({ path: 'a.ts', digest: sha256('two') });
+    expect(entry!.changedAt).toBeGreaterThan(began);
+    // A list of files shows the time that the file has.
+    expect((await m.line.list('shop', 0)).entries[0]).toMatchObject({ changedAt: 1_700_000_000_000 });
   });
 
   it('has everything in a folder right after it', async () => {

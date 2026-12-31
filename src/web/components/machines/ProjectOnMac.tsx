@@ -24,8 +24,7 @@ export function ProjectOnMac({ here, online, onChange, onMore }: ProjectOnMacPro
   if (here.state !== 'in') return null;
   const { changed = 0, both = [] } = here.onMac ?? {};
   const { bring = false, over = [] } = here.wish ?? {};
-  // Those that were changed on both sides stay as they are, so there may be nothing else to bring in.
-  const canBring = bring || changed > both.length;
+  const canBring = bring || changed > 0;
   const files = [...both, ...over.filter((path) => !both.includes(path))];
   if (!canBring && files.length === 0) return null;
   const shown = onMore ? files.slice(0, 1) : files;

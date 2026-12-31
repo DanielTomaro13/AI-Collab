@@ -52,6 +52,14 @@ describe('what has changed on the Mac since', () => {
     await t.project.change(t.threadId, { bring: false });
     await t.begin();
     expect(read(t.inside())).toEqual(SHOP);
+
+    // A file that was chosen by itself is another wish, and stays one until that is taken back as well.
+    await t.project.change(t.threadId, { over: ['src/price.ts'] });
+    await t.project.change(t.threadId, { bring: true });
+    await t.project.change(t.threadId, { bring: false });
+    expect(t.project.of(t.threadId)?.wish).toEqual({ bring: false, over: ['src/price.ts'] });
+    await t.project.change(t.threadId, { over: [] });
+    expect(t.project.of(t.threadId)).not.toHaveProperty('wish');
   });
 
   it('does not take the place of what an AI has changed, unless the owner says so', async () => {

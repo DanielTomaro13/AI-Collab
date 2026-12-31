@@ -334,8 +334,11 @@ describe('what changed on the Mac', () => {
 
   it('a file that was changed on both sides needs a second tap of its own', async () => {
     const onMore = vi.fn();
-    await show(line({ onMac: { changed: 2, both: ['src/cart.ts', 'b.ts'] } }, onMore));
-    // Both of them stay as the AI has them, so there is nothing else to bring in.
+    // Those that were changed on both sides do not count among the others.
+    await show(line({ onMac: { changed: 1, both: ['src/cart.ts', 'b.ts'] } }, onMore));
+    expect(buttons()).toEqual(['Bring them in', 'Take the one from the Mac', 'and 1 more']);
+    // They stay as the AI has them, so there is nothing else to bring in.
+    await show(line({ onMac: { changed: 0, both: ['src/cart.ts', 'b.ts'] } }, onMore));
     expect(buttons()).toEqual(['Take the one from the Mac', 'and 1 more']);
     await tap('Take the one from the Mac');
     expect(place.textContent).toContain('What the AI changed in it is gone. Take it?');

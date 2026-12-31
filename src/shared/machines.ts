@@ -372,7 +372,10 @@ export interface ProjectHere {
   /** Its folder in the folder of the workspace. Another name than on the Mac, where that one cannot be used. */
   inside?: string;
   putIn?: { at: number; files: number };
-  /** Since it went in or was brought in. `both`: there and in the workspace, so these stay as they are. Absent: nothing. */
+  /**
+   * Since it went in or was brought in. `changed`: so many can be brought in. `both`: there and in the workspace, so these stay as
+   * they are and do not count among the others. Absent: nothing.
+   */
   onMac?: { changed: number; both: string[] };
   /** Taps that count with the next question. */
   wish?: { bring: boolean; over: string[] };

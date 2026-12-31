@@ -80,7 +80,7 @@ import { plainName } from '../connections/results.js';
 import { NO_CONNECTIONS, type Connections, type TurnGateway } from '../connections/types.js';
 import { assertNoMachine, assertNothingElseUsed } from '../machines/apart.js';
 import { MachineEnded } from '../machines/ended.js';
-import { MACHINE_PROMPT_HASH } from '../machines/texts.js';
+import { MACHINE_PROMPT_HASH, PROJECT_PROMPT_HASH } from '../machines/texts.js';
 import { NO_MACHINES, type MachineTurnOpen, type Machines } from '../machines/types.js';
 import type { ChangeService, ChangeTurn, FollowUp } from '../changes/types.js';
 import { DEFAULT_KILL_GRACE_MS } from '../adapters/process-runner.js';
@@ -7140,8 +7140,12 @@ export class OrchestrationEngine {
     const { project: before, ...machine } = access.machine;
     const project = withoutProject ? undefined : this.projectIn(run.threadId);
     if (JSON.stringify(before) === JSON.stringify(project)) return;
-    const now = { ...access, machine: { ...machine, ...(project ? { project } : {}) } };
-    this.repo.updateRunAgents(run.id, run.selectedAgents, { ...run.configSnapshot, access: now });
+    const { projectPromptHash: _before, ...snapshot } = run.configSnapshot;
+    this.repo.updateRunAgents(run.id, run.selectedAgents, {
+      ...snapshot,
+      ...(project ? { projectPromptHash: PROJECT_PROMPT_HASH } : {}),
+      access: { ...access, machine: { ...machine, ...(project ? { project } : {}) } },
+    });
   }
 
   /**
@@ -7195,12 +7199,13 @@ export class OrchestrationEngine {
   /** What a run may use, as it is stored with the run. */
   private accessFacts(
     ...choice: Parameters<typeof this.snapshotAccess>
-  ): { access: RunAccessSnapshot | undefined; toolsPromptHash?: string; machinePromptHash?: string } {
+  ): { access: RunAccessSnapshot | undefined; toolsPromptHash?: string; machinePromptHash?: string; projectPromptHash?: string } {
     const access = this.snapshotAccess(...choice);
     return {
       access,
       ...(access?.connections ? { toolsPromptHash: TOOLS_PROMPT_HASH } : {}),
       ...(access?.machine ? { machinePromptHash: MACHINE_PROMPT_HASH } : {}),
+      ...(access?.machine?.project ? { projectPromptHash: PROJECT_PROMPT_HASH } : {}),
     };
   }
 

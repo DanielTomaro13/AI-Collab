@@ -516,8 +516,11 @@ function makeFolder(place) {
   fs.mkdirSync(place);
 }
 
-/** What lies there, as the app wants to hear it, and never what a link leads to. */
-function lookAt(place) {
+/**
+ * What lies there, as the app wants to hear it, and never what a link leads to. `isNow`: a file that was moved there or unpacked
+ * can bring an old time along, so what counts is when it came to be like that here.
+ */
+function lookAt(place, { isNow = false } = {}) {
   const stat = quietly(() => fs.lstatSync(place, { throwIfNoEntry: false }), null);
   const kind = stat?.isFile() ? 'file' : stat?.isDirectory() ? 'folder' : stat?.isSymbolicLink() ? 'link' : 'other';
   return {
@@ -525,7 +528,7 @@ function lookAt(place) {
     // A file can say that it is larger than any number the app takes.
     bytes: kind === 'file' ? Math.min(stat.size, Number.MAX_SAFE_INTEGER) : 0,
     mayRun: kind === 'file' && (stat.mode & 0o111) !== 0,
-    changedAt: Math.min(Math.max(Math.floor(stat?.mtimeMs ?? 0), 0), 8.64e15),
+    changedAt: Math.min(Math.max(Math.floor(stat?.mtimeMs ?? 0), isNow ? Math.floor(stat?.ctimeMs ?? 0) : 0, 0), 8.64e15),
     isGone: stat === undefined,
   };
 }
@@ -777,7 +780,7 @@ const answers = {
         continue;
       }
       const below = here.before + one;
-      const { isGone, ...seen } = lookAt(`${base}/${below}`);
+      const { isGone, ...seen } = lookAt(`${base}/${below}`, { isNow: true });
       // A name that is no text cannot be looked for, so it only seems to be gone.
       if (isGone && !one.includes('\ufffd')) continue;
       const hasDigest = seen.kind === 'file' && seen.bytes <= limits.mediaFileBytes;
