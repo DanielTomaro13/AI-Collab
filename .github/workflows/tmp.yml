@@ -1,0 +1,42 @@
+name: Look
+on:
+  push:
+    branches: ["claude/**"]
+permissions:
+  contents: read
+jobs:
+  look:
+    name: How a Mac hands output on
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Look
+        run: |
+          cat > look.mjs <<'JS'
+          import { spawn, spawnSync } from 'node:child_process';
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const TOGETHER = 'exec > >(exec cat) 2>&1\nexec /bin/bash -c "$1" bash';
+          const list = (group) => spawnSync('/bin/ps', ['-ax', '-o', 'pid=', '-o', 'ppid=', '-o', 'pgid=', '-o', 'sess=', '-o', 'stat=', '-o', 'comm='], { encoding: 'utf8' }).stdout.split('\n').filter((l) => Number(l.trim().split(/\s+/)[2]) === group);
+          async function one(title, command, stop) {
+            const t0 = performance.now(); const at = () => Math.round(performance.now() - t0);
+            console.log(`\n=== ${title}`);
+            const child = spawn('/bin/bash', ['-c', TOGETHER, 'bash', command], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+            child.stdout.on('data', (d) => console.log(at(), 'data', JSON.stringify(d.toString())));
+            child.stdout.once('close', () => console.log(at(), 'closed'));
+            child.once('exit', (c, s) => console.log(at(), 'exit', c, s));
+            let number = null;
+            for (let i = 0; i < 12; i += 1) {
+              const before = performance.now(); const all = list(child.pid);
+              console.log(at(), `ps took ${Math.round(performance.now() - before)}`, all);
+              number ??= all.find((l) => /cat$/.test(l))?.trim().split(/\s+/)[0] ?? null;
+              if (i === 9 && number && stop) { try { process.kill(Number(number), 'SIGCONT'); console.log(at(), 'goes on'); } catch (e) { console.log(at(), 'gone', e.code); } }
+              await wait(60);
+            }
+            await wait(300);
+          }
+          const own = `own="$(ps -o pgid= -p $$ | tr -d ' ')"; n="$(ps -ax -o pid= -o pgid= -o comm= | awk -v own="$own" '$2 == own && $3 ~ /(^|\\/)cat$/ { print $1 }')"; `;
+          await one('nothing stopped', 'sleep 0.2; echo there', false);
+          for (let i = 0; i < 2; i += 1) await one('stopped, then the command ends', own + 'kill -STOP "$n"; echo there', true);
+          await one('stopped, another one of the group stays', own + 'kill -STOP "$n"; echo there; sleep 1 > /dev/null 2>&1 &', true);
+          JS
+          node look.mjs
