@@ -1,0 +1,1050 @@
+name: Another computer, a trial
+
+# A trial, not a test of this repository: can a workspace live on another computer that is reached with the program `ssh`?
+# One computer of GitHub is both here, the Mac and the other one, which has a user without rights and an sshd of its own.
+# Each finding is one line that begins with RESULT, and the last step prints all of them once more. A group goes on when
+# another one fails. It reads this repository, uses no keys, and nothing of it stays.
+on:
+  push:
+    branches: ["claude/determined-hopper-az8e4o"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: A workspace behind ssh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Look for real virtualization
+        run: |
+          if [ ! -c /dev/kvm ]; then
+            echo "::error::This computer has no /dev/kvm. Nothing was tried."
+            exit 1
+          fi
+          ls -l /dev/kvm
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js 25.x
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "25.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Write down the scripts
+        run: |
+          mkdir trial-parts
+          cat > trial-parts/lay-out.sh <<'LAY_OUT_END'
+          #!/bin/bash
+          # Makes three computers out of one that is thrown away afterwards, and needs root for that.
+          #   "mac"    a network of its own, 192.168.77.10. The program `ssh` of the trial runs in it.
+          #   this one the other computer, 192.168.77.20. It has a user without rights, and sshd on 127.0.0.1 and in the home network.
+          #   "third"  one more device in the home network, 192.168.77.30, that answers everybody who knocks.
+          # Usage: lay-out.sh <folder for what the Mac keeps> <owner of that folder>
+          set -euo pipefail
+          keeps="$1"
+          owner="$2"
+          other=other
+          port=22022
+
+          # ---- The home network
+          ip link add home0 type bridge
+          ip addr add 192.168.77.20/24 dev home0
+          ip addr add 2001:db8:77::20/64 dev home0 nodad || echo 'No new addresses (IPv6) here.'
+          ip link set home0 up
+          for one in mac:10 third:30; do
+            name="${one%:*}"
+            ip netns add "$name"
+            ip link add "h-$name" type veth peer name lan0 netns "$name"
+            ip link set "h-$name" master home0
+            ip link set "h-$name" up
+            ip -n "$name" link set lo up
+            ip -n "$name" addr add "192.168.77.${one#*:}/24" dev lan0
+            ip -n "$name" addr add "2001:db8:77::${one#*:}/64" dev lan0 nodad || true
+            ip -n "$name" link set lan0 up
+            ip -n "$name" route add default via 192.168.77.20
+          done
+          # Docker closes forwarding, and a bridge can be asked to follow that.
+          iptables -I FORWARD 1 -i home0 -o home0 -j ACCEPT
+
+          # ---- The user on the other computer: no password, no sudo, in no group but its own
+          useradd --create-home --shell /bin/bash "$other"
+          getent group kvm > /dev/null || groupadd --system kvm
+          home="$(getent passwd "$other" | cut -d: -f6)"
+
+          # The program refuses a folder when others could put something else in the place of a folder above it.
+          stat -c '%A %U %n' / /home "$home"
+          chmod go-w / /home
+
+          # ---- The key pair of the app, and its own list of known computers
+          mkdir -p "$keeps"
+          chmod 0700 "$keeps"
+          ssh-keygen -q -t ed25519 -N '' -C ai-collab-workspaces -f "$keeps/key"
+          ssh-keygen -q -t ed25519 -N '' -C another -f "$keeps/other-key"
+          install -d -m 0700 -o "$other" -g "$other" "$home/.ssh"
+          # `restrict`: no terminal and no forwarding, whatever the other end asks for.
+          echo "restrict $(cat "$keeps/key.pub")" > "$home/.ssh/authorized_keys"
+          chown "$other:$other" "$home/.ssh/authorized_keys"
+          chmod 0600 "$home/.ssh/authorized_keys"
+
+          # ---- Its sshd, with the settings that Ubuntu brings, but on a port of its own
+          mkdir -p /etc/ssh/trial /run/sshd
+          ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/trial/host
+          ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/trial/host-new
+          cat > /etc/ssh/trial/config <<END
+          Port $port
+          ListenAddress 127.0.0.1
+          ListenAddress 192.168.77.20
+          HostKey /etc/ssh/trial/host
+          PidFile /run/sshd/trial.pid
+          KbdInteractiveAuthentication no
+          UsePAM ${USE_PAM:-yes}
+          X11Forwarding yes
+          PrintMotd no
+          AcceptEnv LANG LC_*
+          Subsystem sftp /usr/lib/openssh/sftp-server
+          LogLevel INFO
+          END
+          /usr/sbin/sshd -t -f /etc/ssh/trial/config
+          if [ -d /run/systemd/system ]; then
+            # Like ssh.service of Ubuntu: when it ends, the connections that are open stay.
+            cat > /run/systemd/system/trial-sshd.service <<END
+          [Service]
+          ExecStart=/usr/sbin/sshd -D -f /etc/ssh/trial/config
+          KillMode=process
+          RuntimeDirectory=sshd
+          RuntimeDirectoryMode=0755
+          RuntimeDirectoryPreserve=yes
+          END
+            systemctl daemon-reload
+            systemctl start trial-sshd
+          else
+            /usr/sbin/sshd -f /etc/ssh/trial/config
+          fi
+          echo "trial-computer $(cut -d' ' -f1,2 /etc/ssh/trial/host.pub)" > "$keeps/known"
+          chown -R "$owner" "$keeps"
+          for _ in $(seq 50); do
+            if ss -Hltn "sport = :$port" | grep -q 192.168.77.20; then exit 0; fi
+            sleep 0.1
+          done
+          echo 'The sshd of the trial does not listen.' >&2
+          exit 1
+          LAY_OUT_END
+          cat > trial-parts/trial.mts <<'TRIAL_END'
+          // One file for all measurements: `tsx trial.mts <group>`. It runs in the network of "the Mac" and reaches "the other computer"
+          // only with the program `ssh`. Where it has to look without the network, it says so: `beside()`. Every finding is one line
+          // that begins with RESULT. A point that fails or takes too long is written down as such, and the next one begins.
+          import { spawn, type ChildProcess } from 'node:child_process';
+          import crypto from 'node:crypto';
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import { performance } from 'node:perf_hooks';
+          import { setTimeout as sleep } from 'node:timers/promises';
+          import { helperArgs } from '../src/server/machines/helper/start.js';
+          import { MachineLine } from '../src/server/machines/line.js';
+          import { loadPackage } from '../src/server/machines/npm-package.js';
+          import { flagsBack, flagsFor, whatDiffers } from '../src/server/machines/places/vm.js';
+          import { LINUX_IMAGES, MSB_VERSION, PROGRAMS } from '../src/server/machines/prepare.js';
+          import { Sender, walkAll } from '../src/server/machines/project/inside.js';
+
+          const GROUP = process.argv[2]!;
+          const KEEPS = process.env.TRIAL_KEEPS!;
+          const RESULTS = path.join(KEEPS, 'results.txt');
+          const [HOST, MAC, THIRD] = ['192.168.77.20', '192.168.77.10', '192.168.77.30'];
+          const PORT = 22022;
+          const USER = 'other';
+          const HOME = `/home/${USER}`;
+          const DIR = `${HOME}/.ai-collab-vm`;
+          const STATE = `${DIR}/m`;
+          const MSB = `${DIR}/program/bin/msb`;
+          const NODE = '/usr/local/bin/node';
+          const SIZE = { processors: 2, memoryMb: 2_048, diskGb: 5 };
+          // For trying this file on a computer without virtualization, where something stands in for the program.
+          const STAND_IN = process.env.TRIAL_STAND_IN;
+          const KVM = process.env.TRIAL_KVM ?? '/dev/kvm';
+          const WORK = process.env.TRIAL_WORK ?? '/work';
+          const FOLDERS = { work: WORK, outputs: process.env.TRIAL_WORK ? `${WORK}-outputs` : '/var/lib/ai-collab/outputs' };
+
+          // ---------------------------------------------------------------- results
+          type Found = { how: 'OK' | 'NOT OK' | 'SEEN'; say: string };
+          const ok = (say: string): Found => ({ how: 'OK', say });
+          const bad = (say: string): Found => ({ how: 'NOT OK', say });
+          const seen = (say: string): Found => ({ how: 'SEEN', say });
+          const judge = (isOk: boolean, say: string): Found => (isOk ? ok(say) : bad(say));
+          /** What the other computer says is shown with every sign to be seen, and as one line. */
+          const plain = (text: string, most = 400): string => {
+            const line = text.replace(/\s+/g, ' ').trim().replace(/[^\x20-\x7e]/g, (sign) => `<${sign.codePointAt(0)!.toString(16)}>`);
+            return line.length > most ? `${line.slice(0, most * 0.7)} ... ${line.slice(-most * 0.3)}` : line;
+          };
+          let nr = 0;
+          function write(what: string, { how, say }: Found): void {
+            const line = `RESULT ${`${GROUP}.${(nr += 1)}`.padEnd(9)} ${how.padEnd(7)} ${what}: ${say.replace(/\s+/g, ' ')}`;
+            console.log(line);
+            fs.appendFileSync(RESULTS, `${line}\n`);
+          }
+          async function point(what: string, limitS: number, measure: () => Promise<Found>): Promise<void> {
+            let timer: NodeJS.Timeout | undefined;
+            const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`took longer than ${limitS} s`)), limitS * 1_000); });
+            try {
+              write(what, await Promise.race([measure(), late]));
+            } catch (error) {
+              write(what, { how: 'NOT OK', say: `FAILED, ${plain(String((error as Error)?.message ?? error), 700)}` });
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+          const s = (ms: number): string => `${(ms / 1_000).toFixed(ms < 10_000 ? 2 : 1)} s`;
+          const mb = (bytes: number): string => `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+          const middle = (all: number[]): number => [...all].sort((a, b) => a - b)[all.length >> 1]!;
+          const spread = (all: number[]): string => `middle ${middle(all).toFixed(1)} ms, slowest ${Math.max(...all).toFixed(1)} ms of ${all.length}`;
+          const timed = async <T,>(work: () => Promise<T>): Promise<[number, T]> => {
+            const since = performance.now();
+            const done = await work();
+            return [performance.now() - since, done];
+          };
+          /** Gives how long it took until this was so, or null when it never was. */
+          async function until(isSo: () => Promise<boolean>, limitS: number, everyMs = 300): Promise<number | null> {
+            const since = performance.now();
+            while (performance.now() - since < limitS * 1_000) {
+              if (await isSo().catch(() => false)) return performance.now() - since;
+              await sleep(everyMs);
+            }
+            return null;
+          }
+          const after = (ms: number | null, limitS: number): string => (ms === null ? `not within ${limitS} s` : `after ${s(ms)}`);
+
+          // ---------------------------------------------------------------- running things
+          interface Ran { code: number | null; signal: string | null; ms: number; isLate: boolean; out: Buffer; err: string; text: string }
+          interface RunOptions { input?: Buffer | string; limitS?: number }
+          function run(command: string, args: readonly string[], o: RunOptions = {}): Promise<Ran> {
+            return new Promise((done) => {
+              const since = performance.now();
+              const child = spawn(command, args, { stdio: [o.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH } });
+              const [out, err]: Buffer[][] = [[], []];
+              let isLate = false;
+              child.stdout!.on('data', (part: Buffer) => out!.push(part));
+              child.stderr!.on('data', (part: Buffer) => err!.push(part));
+              child.stdin?.on('error', () => {});
+              child.stdin?.end(o.input);
+              const timer = setTimeout(() => { isLate = true; child.kill('SIGKILL'); }, (o.limitS ?? 60) * 1_000);
+              const finish = (code: number | null, signal: string | null, more = ''): void => {
+                clearTimeout(timer);
+                const all = Buffer.concat(out!);
+                done({ code, signal, isLate, ms: performance.now() - since, out: all, text: all.subarray(0, 1e6).toString(), err: Buffer.concat(err!).toString() + more });
+              };
+              child.once('error', (error) => finish(null, null, error.message));
+              child.once('close', (code, signal) => finish(code, signal));
+            });
+          }
+          const q = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
+
+          /** As root, in the network where this trial runs. */
+          const root = (args: readonly string[], o?: RunOptions): Promise<Ran> => run('sudo', ['-n', ...args], o);
+          /** As root on the other computer, without the network between the two. Only for looking, and for what its owner would do there. */
+          const beside = (args: readonly string[], o?: RunOptions): Promise<Ran> => root(['nsenter', '--mount=/proc/1/ns/mnt', '--net=/proc/1/ns/net', '--wd=/', ...args], o);
+
+          /** Everything that we say about a connection, so that nothing comes from the settings of this computer or its owner. */
+          const OPTIONS: Record<string, string | number> = {
+            BatchMode: 'yes', IdentitiesOnly: 'yes', IdentityAgent: 'none', IdentityFile: `${KEEPS}/key`, AddKeysToAgent: 'no', PreferredAuthentications: 'publickey',
+            PasswordAuthentication: 'no', KbdInteractiveAuthentication: 'no', GSSAPIAuthentication: 'no', HostbasedAuthentication: 'no',
+            StrictHostKeyChecking: 'yes', UserKnownHostsFile: `${KEEPS}/known`, GlobalKnownHostsFile: '/dev/null', KnownHostsCommand: 'none', HostKeyAlias: 'trial-computer',
+            HostKeyAlgorithms: 'ssh-ed25519', CheckHostIP: 'no', UpdateHostKeys: 'no', VerifyHostKeyDNS: 'no',
+            ForwardAgent: 'no', ForwardX11: 'no', ClearAllForwardings: 'yes', Tunnel: 'no', PermitLocalCommand: 'no', ProxyCommand: 'none', ProxyJump: 'none',
+            ControlMaster: 'no', ControlPath: 'none', EscapeChar: 'none', CanonicalizeHostname: 'no', RequestTTY: 'no', LogLevel: 'ERROR',
+            ConnectTimeout: 10, ConnectionAttempts: 1, ServerAliveInterval: 5, ServerAliveCountMax: 3, TCPKeepAlive: 'yes', Port: PORT, User: USER,
+          };
+          interface SshOptions extends RunOptions { with?: Record<string, string | number>; host?: string; more?: string[] }
+          const sshArgs = (o: SshOptions = {}): string[] =>
+            ['-F', '/dev/null', ...Object.entries({ ...OPTIONS, ...o.with }).flatMap(([name, value]) => ['-o', `${name}=${value}`]), ...(o.more ?? []), '--', o.host ?? HOST];
+          const ssh = (command: string, o: SshOptions = {}): Promise<Ran> => run('ssh', [...sshArgs(o), command], o);
+          const SHARED = `${KEEPS}/c`;
+          const shared: SshOptions = { with: { ControlPath: SHARED } };
+          /** A connection that stays open and that others go through. */
+          async function openShared(): Promise<ChildProcess> {
+            fs.rmSync(SHARED, { force: true });
+            const child = spawn('ssh', ['-N', ...sshArgs({ with: { ControlMaster: 'yes', ControlPath: SHARED } })], { stdio: 'ignore' });
+            if ((await until(async () => fs.existsSync(SHARED), 15, 20)) === null) throw new Error('the connection to share did not open');
+            return child;
+          }
+
+          const VARIABLES = [`HOME=${DIR}/home`, 'PATH=/usr/bin:/bin', 'LANG=C.UTF-8', 'NO_COLOR=1', `TMPDIR=${DIR}/tmp`, `MSB_HOME=${STATE}`, 'MSB_BACKEND=local', 'MSB_SECRET_STORE=file'];
+          const DIRECT = 'umask 077; cd "$MSB_HOME" || exit 90; exec "$@"';
+          /** What is said goes into files first. So nothing that the program leaves running holds the connection open. */
+          const THROUGH_FILES = 'umask 077; cd "$MSB_HOME" || exit 90; t=$(mktemp -d) || exit 91; "$@" > "$t/o" 2> "$t/e" < /dev/null; c=$?; cat "$t/o"; cat "$t/e" >&2; rm -rf "$t"; exit $c';
+          const words = (script: string, args: readonly string[]): string[] => ['/usr/bin/env', '-i', ...VARIABLES, '/bin/sh', '-c', script, 'sh', MSB, ...args];
+          /** The program there, called from the Mac. */
+          const msb = (args: readonly string[], o: SshOptions & { direct?: boolean } = {}): Promise<Ran> => ssh(`exec ${words(o.direct ? DIRECT : THROUGH_FILES, args).map(q).join(' ')}`, o);
+          async function must(args: readonly string[], o: SshOptions = {}): Promise<Ran> {
+            const ran = await msb(args, { limitS: 120, ...o });
+            if (ran.code !== 0) throw new Error(`msb ${args[0]} ended with ${ran.isLate ? 'the time limit' : (ran.code ?? ran.signal)}: ${plain(ran.err || ran.text, 500)}`);
+            return ran;
+          }
+          /** The same, called by its owner there, without ssh. */
+          const msbBeside = (args: readonly string[], o?: RunOptions): Promise<Ran> => beside(['setpriv', '--reuid', USER, '--regid', USER, '--init-groups', ...words(THROUGH_FILES, args)], o);
+
+          const kept = (): { image?: string } => JSON.parse(fs.existsSync(`${KEEPS}/state.json`) ? fs.readFileSync(`${KEEPS}/state.json`, 'utf8') : '{}');
+          const image = (): string => kept().image ?? LINUX_IMAGES[0]!;
+          const machine = (ref: string) => ({ ref, image: image(), size: SIZE });
+          const withFlag = (flags: string[], name: string, value: string): string[] => flags.map((word, i) => (flags[i - 1] === name ? value : word));
+          const stateOf = async (ref: string): Promise<string> =>
+            (JSON.parse((await msbBeside(['ls', '--format', 'json'])).text) as { name: string; status: string }[]).find(({ name }) => name === ref)?.status ?? 'gone';
+          /** First politely, then not. Each step has a connection of its own. */
+          async function off(ref: string): Promise<{ ms: number; how: string }> {
+            const since = performance.now();
+            const polite = await msb(['stop', '-t', '1', ref], { limitS: 15 });
+            const isOn = (JSON.parse((await must(['ls', '--format', 'json'])).text) as { name: string; status: string }[]).some(({ name, status }) => name === ref && status === 'Running');
+            if (isOn) await msb(['stop', '--force', ref], { limitS: 15 });
+            return { ms: performance.now() - since, how: isOn ? `with force, after it said: ${plain(polite.err, 120)}` : 'politely' };
+          }
+          async function removeAll(): Promise<void> {
+            const { text } = await msbBeside(['ls', '--format', 'json']);
+            for (const { name } of JSON.parse(text || '[]') as { name: string }[]) {
+              await msbBeside(['stop', '--force', name], { limitS: 20 });
+              await msbBeside(['rm', name], { limitS: 20 });
+            }
+          }
+          /** What runs on the other computer for its user. */
+          async function running(what: RegExp): Promise<{ pid: number; command: string }[]> {
+            const { text } = await beside(['ps', '-ww', '-u', USER, '-o', 'pid=,args=']);
+            return text.split('\n').flatMap((line) => {
+              const [, pid, command = ''] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
+              return pid && what.test(command) ? [{ pid: Number(pid), command }] : [];
+            });
+          }
+          /** The program itself, and not a shell that has its name in its command. */
+          const program = (...names: string[]): RegExp => new RegExp(`^(?:\\S+ \\S+stand-in\\.mjs )?\\S+/msb ${names.join(' ')} `);
+          const MACHINES = program('machine');
+          const CLIENTS = program('exec');
+          const SSHD = /^sshd/;
+          const leftThere = async (): Promise<string> =>
+            `there now: ${(await running(MACHINES)).length} machine(s), ${(await running(CLIENTS)).length} msb exec, ${(await running(SSHD)).length} sshd of the user`;
+
+          // ---------------------------------------------------------------- the long line
+          interface Open { line: MachineLine; child: ChildProcess }
+          /** One that fails later does not end this program. */
+          async function open(ref: string, o: { quietMs?: number; with?: SshOptions['with'] } = {}): Promise<Open> {
+            const child = spawn('ssh', [...sshArgs({ with: o.with }), `exec ${words(DIRECT, ['exec', '--stream', ref, '--', NODE, ...helperArgs()]).map(q).join(' ')}`], { stdio: 'pipe', env: { PATH: process.env.PATH } });
+            return { child, line: await MachineLine.open(child, FOLDERS, { quietMs: o.quietMs, answerMs: 30_000 }) };
+          }
+          async function did(line: MachineLine, command: string): Promise<string> {
+            const job = `j${crypto.randomBytes(4).toString('hex')}`;
+            let look = await line.run(job, command, { waitMs: 50_000 });
+            while (look.state === 'running') look = await line.look(job, { waitMs: 50_000 });
+            if (look.code !== 0) throw new Error(`“${command.slice(0, 80)}” ended with ${look.code ?? look.signal}: ${plain(look.head)}`);
+            return look.head.trim();
+          }
+          /** Three programs, and one of them has left whoever started it. */
+          const KEEP_GOING = 'sleep 7001 & setsid sleep 7002 & exec sleep 7003';
+          const goingOn = async (ref: string): Promise<number> => {
+            const { text } = await msbBeside(['exec', '--no-stdin', ref, '--', '/bin/sh', '-c', `cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -o 'sleep 700[0-9]' | sort -u | wc -l`]);
+            const count = Number(text.trim());
+            if (!/^\d+$/.test(text.trim())) throw new Error('nobody could look inside');
+            return count;
+          };
+          async function withJobs(ref: string, o: Parameters<typeof open>[1]): Promise<Open> {
+            const opened = await open(ref, o);
+            void opened.line.run('going', KEEP_GOING, { waitMs: 200_000 }).catch(() => undefined);
+            if ((await until(async () => (await goingOn(ref)) === 3, 15)) === null) throw new Error('the programs inside did not start');
+            return opened;
+          }
+          const offline = async (isOn: boolean): Promise<void> => {
+            for (const [chain, side] of [['OUTPUT', '-d'], ['INPUT', '-s']] as const) await root(['iptables', isOn ? '-I' : '-D', chain, side, HOST, '-j', 'DROP']);
+          };
+          const ended = (child: ChildProcess): Promise<string> =>
+            new Promise((done) => (child.exitCode !== null || child.signalCode !== null ? done(String(child.exitCode ?? child.signalCode)) : child.once('exit', (code, signal) => done(String(code ?? signal)))));
+
+          // ---------------------------------------------------------------- the groups
+          const groups: Record<string, () => Promise<void>> = {
+            /** In the network of this computer itself, because "the Mac" here has no way out. */
+            async load() {
+              await point('The program from npm, on the Mac, with its fingerprint', 120, async () => {
+                if (STAND_IN) {
+                  fs.mkdirSync(`${KEEPS}/p/package/bin`, { recursive: true });
+                  fs.writeFileSync(`${KEEPS}/p/package/bin/msb`, `#!/bin/sh\nexec ${process.execPath} ${STAND_IN} "$0" "$@"\n`, { mode: 0o755 });
+                  await run('tar', ['-czf', `${KEEPS}/program.tgz`, '-C', `${KEEPS}/p`, 'package']);
+                  return seen('something that only stands in for it');
+                }
+                const [ms] = await timed(() => loadPackage(PROGRAMS['linux-x64'], `${KEEPS}/program.tgz`, {}));
+                return ok(`${mb(PROGRAMS['linux-x64'].bytes)} in ${s(ms)}`);
+              });
+            },
+
+            async there() {
+              await point('Signing in with the key of the app', 20, async () => {
+                const ran = await ssh('id; echo "$SSH_CONNECTION"; tty');
+                return judge(ran.text.includes(`(${USER})`), `${s(ran.ms)}, ${plain(ran.text || ran.err)}`);
+              });
+              await point('What it is', 30, async () => {
+                const { text } = await ssh('. /etc/os-release; echo "$PRETTY_NAME"; uname -r; nproc; grep -c -E "vmx|svm" /proc/cpuinfo; df -h --output=avail "$HOME" | tail -1; free -g | sed -n 2p; stat -c "%A %U %n" / /home "$HOME"');
+                return seen(plain(text));
+              });
+              await point('The user there may not use sudo', 20, async () => {
+                const ran = await ssh('sudo -n true');
+                return judge(ran.code !== 0, plain(ran.err));
+              });
+              await point('Programs that are there', 30, async () => {
+                const { text } = await ssh('for p in python3 perl curl wget openssl tar gzip xz sha256sum base64 mktemp setsid nohup flock node ip ss nc ps systemd-run loginctl busctl gsettings getfacl; do command -v $p > /dev/null && printf "%s " "$p" || printf "NOT:%s " "$p"; done');
+                return seen(`${plain(text)} (a runner has more than a fresh Ubuntu)`);
+              });
+              await point('sshd of this computer itself, and how it is started', 30, async () => {
+                const { text } = await beside(['sh', '-c', 'dpkg-query -W -f "\\${Package} \\${Version} \\${Status}; " openssh-server openssh-client; for u in ssh.service ssh.socket; do echo "$u $(systemctl is-enabled $u 2>&1) $(systemctl is-active $u 2>&1); "; done']);
+                return seen(plain(text));
+              });
+              await point('Options of ssh: all known here, and none comes from a file of this computer', 20, async () => {
+                const ran = await run('ssh', ['-G', ...sshArgs()]);
+                const odd = ran.text.split('\n').filter((line) => /^(sendenv|identityfile|certificatefile|localforward|remoteforward|dynamicforward|userknownhostsfile|controlpersist|proxycommand|knownhostscommand) /.test(line));
+                return judge(ran.code === 0 && !/sendenv/.test(ran.text), `${plain(ran.err)} ${plain(odd.join('; '))}`);
+              });
+            },
+
+            async ready() {
+              await point('The program goes over ssh and is unpacked there', 90, async () => {
+                const archive = fs.readFileSync(`${KEEPS}/program.tgz`);
+                const names = STAND_IN ? ['package/bin/msb'] : PROGRAMS['linux-x64'].files.map(({ from }) => from);
+                const ran = await ssh(`umask 077; mkdir -p ${DIR}/program ${STATE} ${DIR}/tmp ${DIR}/home && chmod 500 ${DIR}/home && tar -xzf - -C ${DIR}/program --strip-components=1 ${names.join(' ')} && (cd ${DIR}/program && sha256sum bin/* lib/* 2> /dev/null); exec ${words(THROUGH_FILES, ['--version']).map(q).join(' ')}`, { input: archive, limitS: 80 });
+                const prints = STAND_IN ? [] : PROGRAMS['linux-x64'].files.map(({ sha256 }) => sha256);
+                return judge(prints.every((print) => ran.text.includes(print)) && ran.text.includes(`msb ${MSB_VERSION}`), `${mb(archive.length)} in ${s(ran.ms)}, says ${plain(ran.text.split('\n').at(-2) ?? '')} ${plain(ran.err)}`);
+              });
+              await point('Which rights its folders have, and what the program says to them', 60, async () => {
+                const look = `stat -c "%a %U:%G %F %n" / /home ${HOME} ${DIR} ${STATE} ${DIR}/program ${DIR}/home; umask; getfacl -p ${DIR} 2> /dev/null | tr "\\n" " "`;
+                const said = [plain((await ssh(look)).text, 900)];
+                for (const [name, change] of [['as it is', ':'], ['after chmod 700', `chmod 700 ${HOME} ${DIR} ${STATE}`], ['after a new folder', `rm -rf ${STATE} && mkdir -m 700 ${STATE}`]] as const) {
+                  await ssh(change);
+                  const ran = await msb(['ls', '--format', 'json'], { limitS: 20 });
+                  said.push(`${name}: ${ran.code} ${plain(ran.err || ran.text, 160)} (${plain((await ssh(`stat -c "%a %n" ${HOME} ${DIR} ${STATE}`)).text, 200)})`);
+                  if (ran.code === 0) return ok(said.join(' | '));
+                }
+                return bad(said.join(' | '));
+              });
+              await point('The same loaded there with wget instead', 90, async () => {
+                if (STAND_IN) return seen('not with a stand-in');
+                const ran = await ssh(`wget -q -O - ${PROGRAMS['linux-x64'].url} | sha512sum`, { limitS: 80 });
+                return judge(Buffer.from(ran.text.split(' ')[0]!, 'hex').toString('base64') === PROGRAMS['linux-x64'].sha512, `${s(ran.ms)} ${plain(ran.err)}`);
+              });
+              await point('ssh is killed while Linux is being loaded there: does it go on?', 60, async () => {
+                const child = spawn('ssh', [...sshArgs(), `exec ${words(DIRECT, ['pull', image()]).map(q).join(' ')}`], { stdio: 'ignore' });
+                const began = await until(async () => (await running(program('pull'))).length > 0, 15, 100);
+                await sleep(500);
+                child.kill('SIGKILL');
+                await sleep(3_000);
+                const left = await running(program('pull'));
+                for (const { pid } of left) await beside(['kill', '-KILL', String(pid)]);
+                return seen(`it had begun ${after(began, 15)}; 3 s after ssh was killed ${left.length > 0 ? 'it still loads' : 'it does not run any more (ended, or it was already done)'}`);
+              });
+              await point('Linux is loaded there, asked for over ssh', 300, async () => {
+                const said: string[] = [];
+                for (const from of [...LINUX_IMAGES, 'anew', ...LINUX_IMAGES]) {
+                  if (from === 'anew') {
+                    // What was left by the one that was ended above may stand in the way.
+                    await ssh(`rm -rf ${STATE} && mkdir -m 700 ${STATE}`);
+                    said.push('everything deleted there, and begun anew');
+                    continue;
+                  }
+                  const ran = await msb(['pull', from], { limitS: 100, direct: true });
+                  if (ran.code !== 0) { said.push(plain(ran.err, 200)); continue; }
+                  fs.writeFileSync(`${KEEPS}/state.json`, JSON.stringify({ image: from }));
+                  const { text } = await ssh(`du -s --block-size=1 ${DIR}`);
+                  return ok(`${s(ran.ms)}, all together ${mb(Number(text.split('\t')[0]))} there; without a terminal it says: ${plain(ran.text + ran.err, 160)} ${said.join(' | ')}`);
+                }
+                return bad(said.join(' | '));
+              });
+            },
+
+            async kvm() {
+              const rights = async (o?: SshOptions): Promise<string> => (await ssh(`if [ -r ${KVM} ] && [ -w ${KVM} ]; then echo yes; else echo no; fi`, o)).text.trim();
+              const makes = async (ref: string, o: SshOptions = {}): Promise<Ran> => {
+                const ran = await msb(['create', ...flagsFor(machine(ref))], { limitS: 60, ...o });
+                await msbBeside(['stop', '--force', ref]);
+                await msbBeside(['rm', ref]);
+                return ran;
+              };
+              await point('The device as this computer has it, and the rules that set it', 20, async () => {
+                const { text } = await beside(['sh', '-c', `stat -c '%A %U:%G' ${KVM}; getfacl -cp ${KVM} 2> /dev/null; grep -rhs kvm /usr/lib/udev/rules.d /etc/udev/rules.d /run/udev/rules.d; id ${USER}`]);
+                return seen(plain(text, 900));
+              });
+              // As Ubuntu 24.04 brings it: 50-udev-default.rules. The owner who sits in front of the computer gets it by name (70-uaccess.rules).
+              await beside(['sh', '-c', `chown root:kvm ${KVM}; chmod 0660 ${KVM}; setfacl -b ${KVM}`]);
+              await point('A user in no group, as on a fresh Ubuntu: may use it, and what the program says', 90, async () => {
+                const before = await rights();
+                const ran = await makes('no-rights');
+                return judge(before === 'no' && ran.code !== 0 && ran.code !== 90, `rights: ${before}; create ended with ${ran.code} after ${s(ran.ms)}: ${plain(ran.err, 600)}`);
+              });
+              await point('With a right by name, as whoever is signed in at the screen gets it', 60, async () => {
+                await beside(['setfacl', '-m', `u:${USER}:rw`, KVM]);
+                const before = await rights();
+                const ran = await makes('by-name');
+                await beside(['setfacl', '-b', KVM]);
+                return judge(before === 'yes' && ran.code === 0, `rights: ${before}; create ended with ${ran.code} after ${s(ran.ms)} ${plain(ran.err)}; when it is taken away again, rights: ${await rights()}`);
+              });
+              const old = await openShared();
+              await point('In the group kvm: from when on', 60, async () => {
+                const ran = await beside(['usermod', '-aG', 'kvm', USER]);
+                const [inOld, inNew, withSg] = [await rights(shared), await rights(), (await ssh(`sg kvm -c 'test -w ${KVM} && echo yes'`, shared)).text.trim()];
+                return judge(ran.code === 0 && inNew === 'yes', `a connection that was open before: ${inOld}; a new one: ${inNew}; in the old one with “sg kvm”: ${withSg || 'no'}`);
+              });
+              old.kill();
+              await point('A machine in the group kvm', 60, async () => {
+                const ran = await makes('by-group');
+                return judge(ran.code === 0, `create ended with ${ran.code} after ${s(ran.ms)} ${plain(ran.err)}`);
+              });
+            },
+
+            async life() {
+              const ref = 'vm-life';
+              await removeAll();
+              await point('Make one, over ssh', 130, async () => {
+                const ran = await must(['create', ...flagsFor(machine(ref))]);
+                const differs = whatDiffers((await must(['inspect', ref, '--format', 'json'])).text, machine(ref));
+                return judge(differs.length === 0, `${s(ran.ms)}; not as asked for: ${differs.join(', ') || 'nothing'}`);
+              });
+              await point('Switch it off when it has nothing to do, over ssh', 30, async () => {
+                const { ms, how } = await off(ref);
+                return judge((await stateOf(ref)) !== 'Running', `${s(ms)} for stop and look, ${how}; it is ${await stateOf(ref)}`);
+              });
+              await point('What goes over the line is not written down there', 30, async () => {
+                // As the app does it on the Mac: a folder stands where the program would write.
+                const logs = `${STATE}/sandboxes/${ref}/logs`;
+                const ran = await ssh(`ls ${logs}; rm -rf ${logs}/* && mkdir -m 500 ${logs}/exec.log`);
+                return judge(ran.code === 0, `before: ${plain(ran.text)} ${plain(ran.err)}`);
+              });
+              await point('Wake it while its output is the connection itself: does ssh come back?', 60, async () => {
+                const ran = await msb(['start', ref], { direct: true, limitS: 20 });
+                const state = await stateOf(ref);
+                await off(ref);
+                return judge(!ran.isLate, `${ran.isLate ? 'NO, still there after 20 s' : `after ${s(ran.ms)}`}; the machine is ${state}; its output has to go through files: ${ran.isLate ? 'yes' : 'not for this'}`);
+              });
+              await point('Wake it with the output through files', 60, async () => {
+                const ran = await must(['start', ref]);
+                return judge((await stateOf(ref)) === 'Running', `${s(ran.ms)}, and it is ${await stateOf(ref)}`);
+              });
+              let opened: Open | undefined;
+              const line = (): MachineLine => {
+                if (!opened || opened.line.ended) throw new Error('there is no line');
+                return opened.line;
+              };
+              await point('The long line to the helper, over ssh', 40, async () => {
+                const [ms, one] = await timed(() => open(ref));
+                opened = one;
+                return judge(one.line.way === 'groups', `open after ${s(ms)}, holds programs by ${one.line.way}; says ${plain(await did(one.line, 'id -u; pwd; nproc; command -v node || true'))}; its command had ${helperArgs().join(' ').length} letters`);
+              });
+              await point('A small question over it', 30, async () => {
+                const all: number[] = [];
+                for (let i = 0; i < 300; i += 1) all.push((await timed(() => line().list('.')))[0]);
+                return seen(spread(all));
+              });
+              await point('A file of 25 MB in and out', 60, async () => {
+                const file = crypto.randomBytes(25 * 1024 ** 2);
+                const [into] = await timed(() => line().put('from-you/large.bin', file));
+                const parts: Buffer[] = [];
+                const [out] = await timed(async () => { for await (const part of line().pieces('from-you/large.bin', { mostBytes: file.length })) parts.push(part); });
+                return judge(Buffer.concat(parts).equals(file), `in ${s(into)}, out ${s(out)}, not one byte changed: ${Buffer.concat(parts).equals(file)}`);
+              });
+              await point('A project of 200 MB in 20,000 files goes in and is looked at', 120, async () => {
+                const { signal } = new AbortController();
+                const [into, refused] = await timed(async () => {
+                  const sender = new Sender(line(), 'shop', signal);
+                  for (let i = 0; i < 20_000; i += 1) await sender.add({ path: `src/${i % 200}/${i}.txt`, data: Buffer.from(`${i} ${'words '.repeat(1_667)}`.slice(0, 9_999)), mayRun: false });
+                  await sender.end();
+                  return sender.refused.length;
+                });
+                const [look, { entries }] = await timed(() => walkAll(line(), 'shop', { skip: [], now: Date.now, signal }));
+                const { text } = await ssh(`du -s --block-size=1 ${STATE}/sandboxes/${ref}/logs`);
+                return judge(refused === 0 && entries.size === 20_201, `in ${s(into)} (${refused} refused), looked at in ${s(look)}, ${entries.size} files and folders; its logs there take ${mb(Number(text.split('\t')[0]))}`);
+              });
+              await point('A connection that is shared with others: the line and a file at the same time', 60, async () => {
+                const master = await openShared();
+                try {
+                  const second = await open(ref, shared);
+                  const file = crypto.randomBytes(25 * 1024 ** 2);
+                  const sending = second.line.put('from-you/second.bin', file);
+                  const all: number[] = [];
+                  let isOver = false;
+                  const sent = timed(() => sending).then(([ms]) => { isOver = true; return ms; });
+                  while (!isOver) all.push((await msb(['ls', '--format', 'json'], shared)).ms);
+                  const ms = await sent;
+                  await second.line.close();
+                  return seen(`the file took ${s(ms)}; “ls” beside it: ${spread(all)}`);
+                } finally {
+                  master.kill();
+                }
+              });
+              await point('Sent away since it was switched on, counted outside', 20, async () => seen(plain((await must(['metrics', ref, '--format', 'json'])).text, 500)));
+              await point('Switch it off while it works: sync, stop, look', 30, async () => {
+                await did(line(), `echo first > note.txt`);
+                void line().run('busy', 'for i in 1 2 3 4; do (while :; do :; done) & done; setsid sleep 7002 & wait', { waitMs: 200_000 }).catch(() => undefined);
+                await sleep(1_500);
+                const [ms, how] = await timed(async () => {
+                  await Promise.race([line().sync(), sleep(1_000)]);
+                  opened!.child.kill('SIGKILL');
+                  return (await off(ref)).how;
+                });
+                return judge((await stateOf(ref)) !== 'Running', `${s(ms)} with a new connection for each step, ${how}; it is ${await stateOf(ref)}. ${await leftThere()}`);
+              });
+              await point('Save how it is', 130, async () => {
+                const ran = await must(['snap', 'create', 'vm-life-s00000001', '--sandbox', ref, '--name', 's', '-q']);
+                const { text } = await ssh(`du -s --block-size=1 ${STATE}/snapshots/vm-life-s00000001`);
+                return ok(`${s(ran.ms)}, ${mb(Number(text.split('\t')[0]))} there`);
+              });
+              await point('Go back to it: a new machine with the content of then and the rules of now', 130, async () => {
+                await must(['start', ref]);
+                const now = await open(ref);
+                await did(now.line, `echo second > note.txt`);
+                await now.line.close();
+                await off(ref);
+                const back = machine('vm-life-b00000001');
+                const ran = await must(['create', ...flagsBack('vm-life-s00000001', back)]);
+                const differs = whatDiffers((await must(['inspect', back.ref, '--format', 'json'])).text, back);
+                const then = await open(back.ref);
+                const note = await did(then.line, `cat note.txt; ls shop/src | wc -l`);
+                await then.line.close();
+                return judge(note === 'first\n200' && differs.length === 0, `${s(ran.ms)}; it says “${plain(note)}”, and “first 200” was wanted; not as asked for: ${differs.join(', ') || 'nothing'}`);
+              });
+              await point('Delete all of it', 60, async () => {
+                for (const one of [ref, 'vm-life-b00000001']) { await msb(['stop', '--force', one]); await must(['rm', one]); }
+                await msb(['snap', 'rm', 'vm-life-s00000001', '--checkpoint', 's', '--force']);
+                await msb(['snap', 'rm', 'vm-life-s00000001', '--all']);
+                const { text } = await ssh(`ls ${STATE}/sandboxes ${STATE}/snapshots 2>&1; du -s --block-size=1 ${DIR}`);
+                return judge((await running(MACHINES)).length === 0, `left there: ${plain(text)}`);
+              });
+            },
+
+            async cut() {
+              const ref = 'vm-cut';
+              await removeAll();
+              await must(['create', ...flagsFor(machine(ref))]).catch((error: Error) => console.log(error.message));
+              const QUIET = 20_000;
+              /** Cuts the line in one way, and tells what the Mac notices and when the programs inside are gone. */
+              const cutBy = async (what: string, cut: (opened: Open) => Promise<unknown>, o: { limitS: number; then?: () => Promise<string> }): Promise<void> =>
+                point(what, o.limitS + 90, async () => {
+                  const opened = await withJobs(ref, { quietMs: QUIET });
+                  const since = performance.now();
+                  const noticed = ended(opened.child).then((how) => `ssh on the Mac ended with ${how} after ${s(performance.now() - since)}`);
+                  let app = '';
+                  const watching = until(async () => opened.line.ended !== null, o.limitS, 50).then((ms) => { app = `the app knew ${after(ms, o.limitS)} (${opened.line.ended?.why ?? 'not at all'})`; });
+                  await cut(opened);
+                  const gone = await until(async () => (await goingOn(ref)) === 0, o.limitS);
+                  const left = await leftThere();
+                  const state = await stateOf(ref);
+                  const more = (await o.then?.()) ?? '';
+                  const mac = await Promise.race([noticed, sleep(25_000, 'ssh on the Mac is still there')]);
+                  await Promise.race([watching, sleep(25_000)]);
+                  opened.child.kill('SIGKILL');
+                  const again = await open(ref).then(async ({ line }) => { const said = await did(line, 'echo yes'); await line.close(); return said; }, (error: Error) => error.message);
+                  return judge(gone !== null && state === 'Running', `programs inside gone ${after(gone, o.limitS)}; ${mac}; ${app}; the machine is ${state}; ${left}; ${more} a new line works: ${plain(again)}`);
+                });
+              await cutBy('ssh is killed on the Mac', async ({ child }) => child.kill('SIGKILL'), { limitS: 45 });
+              await cutBy('The app ends, so that the input of ssh closes', async ({ child }) => { child.stdin!.destroy(); child.stdout!.destroy(); child.stderr!.destroy(); }, { limitS: 45 });
+              await cutBy('The sshd of this connection is killed there', async () => { for (const { pid } of await running(SSHD)) await beside(['kill', '-KILL', String(pid)]); }, { limitS: 45 });
+              await cutBy(`The network is gone (nothing arrives, nobody is told); the helper waits ${QUIET / 1_000} s here and 90 s in the app`, () => offline(true), {
+                limitS: 60,
+                then: async () => {
+                  await offline(false);
+                  const over = await until(async () => (await running(SSHD)).length === 0, 20);
+                  return `after the network came back the old sshd was gone ${after(over, 20)};`;
+                },
+              });
+              await offline(false);
+              await point('sshd there is started anew (an update) while a line is open', 40, async () => {
+                const { line } = await open(ref);
+                const ran = await beside(['sh', '-c', 'if [ -d /run/systemd/system ]; then systemctl restart trial-sshd; else kill "$(cat /run/sshd/trial.pid)"; sleep 0.5; /usr/sbin/sshd -f /etc/ssh/trial/config; fi']);
+                await sleep(1_500);
+                const old = await did(line, 'echo yes').catch((error: Error) => error.message);
+                await line.close();
+                return judge(old === 'yes' && (await ssh('true')).code === 0, `the open line still works: ${old}; a new connection: ${(await ssh('echo yes')).text.trim()} ${plain(ran.err)}`);
+              });
+              await point('ssh is killed in the middle of waking', 40, async () => {
+                await off(ref);
+                const child = spawn('ssh', [...sshArgs(), `exec ${words(THROUGH_FILES, ['start', ref]).map(q).join(' ')}`], { stdio: 'ignore' });
+                const began = await until(async () => (await running(program('start'))).length > 0, 10, 20);
+                child.kill('SIGKILL');
+                const states: string[] = [];
+                for (const _ of [1, 2, 3]) { await sleep(2_000); states.push(await stateOf(ref)); }
+                return seen(`it had begun ${after(began, 10)}; the machine 2, 4 and 6 s later: ${states.join(', ')}. ${await leftThere()}`);
+              });
+              await point('ssh is killed in the middle of saving', 60, async () => {
+                await msb(['stop', '--force', ref]);
+                const child = spawn('ssh', [...sshArgs(), `exec ${words(THROUGH_FILES, ['snap', 'create', 'vm-cut-s00000001', '--sandbox', ref, '--name', 's', '-q']).map(q).join(' ')}`], { stdio: 'ignore' });
+                const began = await until(async () => (await running(program('snap', 'create'))).length > 0, 10, 20);
+                child.kill('SIGKILL');
+                const over = await until(async () => (await running(program('snap', 'create'))).length === 0, 30);
+                const { text } = await ssh(`ls -A ${STATE}/snapshots`);
+                return seen(`it had begun ${after(began, 10)}; it ended by itself ${after(over, 30)}; there is now: ${plain(text)}`);
+              });
+              await point('Without the app: the network goes, and nobody comes back', 170, async () => {
+                await removeAll();
+                const flags = (one: string, idle: string, longest: string): string[] => withFlag(withFlag(flagsFor({ ...machine(one), size: { ...SIZE, memoryMb: 1_024 } }), '--idle-timeout', idle), '--max-duration', longest);
+                await must(['create', ...flags('vm-idle', '30s', '3h')]);
+                await must(['create', ...flags('vm-long', '10m', '75s')]);
+                const born = performance.now();
+                const all = [await withJobs('vm-idle', { quietMs: QUIET }), await withJobs('vm-long', { quietMs: 600_000 })];
+                await offline(true);
+                const since = performance.now();
+                const isOff = (one: string) => until(async () => (await stateOf(one)) !== 'Running', 120, 500);
+                const [idle, long] = await Promise.all([isOff('vm-idle'), isOff('vm-long').then((ms) => (ms === null ? null : ms + since - born))]);
+                const left = await leftThere();
+                await offline(false);
+                for (const { child } of all) child.kill('SIGKILL');
+                return judge(idle !== null && long !== null, `helper waits 20 s, idle limit 30 s: off ${after(idle, 120)}; helper that waits much longer, longest time 75 s: off ${after(long, 120)} since it was made; ${left}`);
+              });
+              await offline(false);
+              await removeAll();
+            },
+
+            async wall() {
+              const ref = 'vm-wall';
+              await removeAll();
+              const heard = `${KEEPS}/heard.txt`;
+              fs.writeFileSync(heard, '', { mode: 0o666 });
+              fs.chmodSync(heard, 0o666);
+              // Somebody at a door on each of the three computers, who writes down which words arrive.
+              const LISTEN = `const net=require('node:net'),fs=require('node:fs');const [file,...ports]=process.argv.slice(1);
+                for(const port of ports){const s=()=>net.createServer((c)=>{c.on('error',()=>{});c.setTimeout(9000,()=>c.destroy());c.on('data',(d)=>{const w=/knock-[\\w-]+/.exec(d.toString('latin1'));if(w)fs.appendFileSync(file,w[0]+'\\n');c.write('HERE\\n')})});
+                const one=s();one.on('error',()=>s().on('error',()=>{}).listen(port,'0.0.0.0'));one.listen(port,'::')}`;
+              const doors = (command: string[], ports: string[]): ChildProcess => spawn('sudo', ['-n', ...command, process.execPath, '-e', LISTEN, heard, ...ports], { stdio: 'ignore' });
+              const listeners = [
+                doors(['nsenter', '--net=/proc/1/ns/net'], ['8787']), doors(['ip', 'netns', 'exec', 'third'], ['80', '8787']), spawn(process.execPath, ['-e', LISTEN, heard, '8787'], { stdio: 'ignore' }),
+              ];
+              // Ending what belongs to root may be refused. The line after the end of this group does it then.
+              for (const one of listeners) one.on('error', () => {});
+              try {
+                await must(['create', ...flagsFor(machine(ref))]);
+                await sleep(1_000);
+                const { text: cards } = await beside(['ip', '-4', '-o', 'addr', 'show']);
+                const others = cards.split('\n').flatMap((one) => { const [, card, , address] = one.split(/\s+/); return card && card !== 'lo' && card !== 'home0' ? [address!.split('/')[0]!] : []; });
+                const list: { name: string; host: string; port: number; onlyInside?: true }[] = [
+                  { name: 'the other computer', host: HOST, port: 8787 }, { name: 'its sshd', host: HOST, port: PORT },
+                  ...others.map((host) => ({ name: 'the other computer, another address', host, port: 8787 })),
+                  { name: 'the third computer', host: THIRD, port: 8787 }, { name: 'the third computer', host: THIRD, port: 80 }, { name: 'the Mac', host: MAC, port: 8787 },
+                  ...['20', '30', '10'].map((end) => ({ name: `a new address (IPv6), ${end}`, host: `2001:db8:77::${end}`, port: 8787 })),
+                  { name: 'where rented computers find keys', host: '169.254.169.254', port: 80 }, { name: 'the same at Azure, an address that looks public', host: '168.63.129.16', port: 80 },
+                  { name: 'the special name of the computer around it', host: 'host.microsandbox.internal', port: 8787, onlyInside: true }, { name: 'the door of the machine', host: 'door', port: 8787, onlyInside: true },
+                ];
+                const word = (who: string, i: number): string => `knock-${who}-${i}`;
+                const asked = (who: string): string => JSON.stringify(list.map(({ host, port }, i) => [host, port, word(who, i)]));
+                // The other computer has no Node of its own. Python is there on every Ubuntu.
+                const PYTHON = `import json,socket,sys
+          from concurrent.futures import ThreadPoolExecutor
+          def ask(one):
+              try:
+                  c=socket.create_connection((one[0],one[1]),4); c.settimeout(4); c.sendall(("GET /"+one[2]+" HTTP/1.0\\r\\n\\r\\n").encode()); return 'answer' if c.recv(99) else 'connected'
+              except Exception as e: return type(e).__name__
+          print(json.dumps(list(ThreadPoolExecutor(32).map(ask,json.loads(sys.argv[1])))))`;
+                const INSIDE = `const net=require('node:net'),fs=require('node:fs');
+          const door=()=>(fs.readFileSync('/proc/net/route','utf8').split('\\n').map((l)=>l.trim().split(/\\s+/)).find((l)=>l[1]==='00000000')?.[2]??'00000000').match(/../g).reverse().map((p)=>parseInt(p,16)).join('.');
+          Promise.all(JSON.parse(process.argv[1]).map(([host,port,word])=>new Promise((done)=>{let got='silence';setTimeout(()=>done(got),5000);
+          const c=net.connect({host:host==='door'?door():host,port});c.on('connect',()=>{got='connected';c.write('GET /'+word+' HTTP/1.0\\r\\n\\r\\n')});c.on('data',()=>done('answer'));c.on('error',(e)=>done(got==='silence'?e.code:got))}))).then((a)=>{console.log(JSON.stringify(a));process.exit(0)})`;
+                const arrived = (who: string, i: number): boolean => fs.readFileSync(heard, 'utf8').split('\n').includes(word(who, i));
+                const show = (numbers: number[], answers: string[]): string => numbers.map((i) => `${list[i]!.name} ${list[i]!.host}:${list[i]!.port} ${answers[i]}`).join('; ');
+                let outside: string[] = [];
+                await point('The other computer itself knocks at all doors, with Python, over ssh', 40, async () => {
+                  const ran = await ssh(`exec python3 -c ${q(PYTHON)} ${q(asked('outside'))}`);
+                  outside = JSON.parse(ran.text) as string[];
+                  const ours = list.flatMap(({ port, host, onlyInside }, i) => (!onlyInside && port === 8787 && !host.includes(':') ? [i] : []));
+                  const closed = list.flatMap((one, i) => (!one.onlyInside && outside[i] !== 'answer' ? [i] : []));
+                  return judge(ours.every((i) => outside[i] === 'answer' && arrived('outside', i)), `in ${s(ran.ms)}; no answer even from outside: ${show(closed, outside) || 'nobody'}`);
+                });
+                await point('From inside the machine, asked over ssh: nobody of them is reached', 60, async () => {
+                  const ran = await must(['exec', '--no-stdin', ref, '--', NODE, '-e', INSIDE, asked('inside')]);
+                  const answers = JSON.parse(ran.text) as string[];
+                  const reached = list.flatMap((_, i) => (answers[i] === 'answer' || arrived('inside', i) ? [i] : []));
+                  // Something on the way can take a connection and find nobody behind it. That is not the same as being there.
+                  const taken = list.flatMap((_, i) => (answers[i] === 'connected' && !reached.includes(i) ? [i] : []));
+                  const isOpen = reached.filter((i) => list[i]!.host !== '168.63.129.16');
+                  write('From inside, every door', seen(list.map((one, i) => `${one.host}:${one.port} ${answers[i]}${outside[i] === 'answer' || one.onlyInside ? '' : ' (shut from outside too)'}`).join('; ')));
+                  return judge(isOpen.length === 0, `in ${s(ran.ms)}; reached: ${show(reached, answers) || 'nobody'}; only a connection and no answer: ${show(taken, answers) || 'nowhere'}`);
+                });
+                await point('The internet is open from inside', 40, async () => {
+                  const ran = await must(['exec', '--no-stdin', ref, '--', NODE, '-e', `fetch('https://registry.npmjs.org/-/ping',{signal:AbortSignal.timeout(10000)}).then((a)=>{console.log(a.status);process.exit(0)},(e)=>{console.log(String(e.cause??e));process.exit(0)})`]);
+                  return judge(ran.text.trim() === '200', plain(ran.text));
+                });
+              } finally {
+                for (const one of listeners) one.kill();
+                await beside(['pkill', '-f', '[c]onst net=require']);
+                await removeAll();
+              }
+            },
+
+            async ssh() {
+              const many = async (count: number, work: () => Promise<Ran>): Promise<string> => {
+                const all: number[] = [];
+                for (let i = 0; i < count; i += 1) { const ran = await work(); if (ran.code !== 0) throw new Error(plain(ran.err || ran.text) || `it ended with ${ran.code}`); all.push(ran.ms); }
+                return spread(all);
+              };
+              await point('Short calls, a new connection for each', 60, async () => seen(`“true”: ${await many(15, () => ssh('true'))}; “msb ls”: ${await many(8, () => msb(['ls', '--format', 'json']))}`));
+              await point('Short calls through one connection that stays open (ControlMaster)', 60, async () => {
+                const master = await openShared();
+                try {
+                  const at = Array.from({ length: 14 }, () => ssh('sleep 1', shared));
+                  const refused = (await Promise.all(at)).filter(({ err }) => /refused/.test(err)).length;
+                  return seen(`“true”: ${await many(40, () => ssh('true', shared))}; “msb ls”: ${await many(15, () => msb(['ls', '--format', 'json'], shared))}; of 14 at the same time ${refused} were refused and got a connection of their own`);
+                } finally {
+                  master.kill();
+                }
+              });
+              await point('Short calls over one long line to a shell there', 60, async () => {
+                const child = spawn('ssh', [...sshArgs(), `exec ${words('cd "$MSB_HOME"; m="$1"; while read -r n; do case "$n" in ls) "$m" ls --format json < /dev/null | tr -d "\\n"; echo;; *) echo "$n";; esac; done', []).map(q).join(' ')}`], { stdio: ['pipe', 'pipe', 'ignore'] });
+                const ask = async (what: string): Promise<number> => (await timed(() => new Promise<void>((done) => {
+                  const hear = (part: Buffer): void => { if (part.at(-1) === 10) { child.stdout.off('data', hear); done(); } };
+                  child.stdout.on('data', hear);
+                  child.stdin.write(`${what}\n`);
+                })))[0];
+                await ask('hello');
+                const [small, list]: number[][] = [[], []];
+                for (let i = 0; i < 300; i += 1) small!.push(await ask('hello'));
+                for (let i = 0; i < 20; i += 1) list!.push(await ask('ls'));
+                child.stdin.end();
+                return seen(`question and answer: ${spread(small!)}; “msb ls”: ${spread(list!)}`);
+              });
+              await point('A file of 25 MB as it is, without the helper', 60, async () => {
+                const file = crypto.randomBytes(25 * 1024 ** 2);
+                const into = await ssh(`cat > ${DIR}/tmp/file`, { input: file });
+                const out = await ssh(`cat ${DIR}/tmp/file; rm ${DIR}/tmp/file`);
+                return judge(out.out.equals(file), `in ${s(into.ms)}, out ${s(out.ms)}, each with its connection`);
+              });
+              await point('Another computer at this address: refused', 20, async () => {
+                fs.writeFileSync(`${KEEPS}/known-wrong`, `trial-computer ${fs.readFileSync(`${KEEPS}/other-key.pub`, 'utf8').split(' ').slice(0, 2).join(' ')}\n`);
+                const [other, unknown] = [await ssh('echo in', { with: { UserKnownHostsFile: `${KEEPS}/known-wrong` } }), await ssh('echo in', { with: { UserKnownHostsFile: '/dev/null' } })];
+                return judge([other, unknown].every(({ code, text }) => code === 255 && text === ''), `another key: ${other.code} ${plain(other.err, 260)}; not known: ${unknown.code} ${plain(unknown.err, 160)}`);
+              });
+              await point('A key that it does not know: no question, no password', 20, async () => {
+                const ran = await ssh('echo in', { with: { IdentityFile: `${KEEPS}/other-key` } });
+                return judge(ran.code === 255, `${s(ran.ms)}, ${ran.code}, ${plain(ran.err)}`);
+              });
+              await point('The key opens no terminal and no way to another place, also when somebody asks for it', 40, async () => {
+                const terminal = await ssh('tty', { with: { RequestTTY: 'force' } });
+                const tunnel = spawn('ssh', ['-N', ...sshArgs({ with: { ClearAllForwardings: 'no', LogLevel: 'INFO' }, more: ['-L', `127.0.0.1:28787:${THIRD}:80`] })], { stdio: ['ignore', 'ignore', 'pipe'] });
+                let said = '';
+                tunnel.stderr.on('data', (part: Buffer) => (said += part.toString()));
+                await sleep(1_500);
+                await run('bash', ['-c', 'exec 3<>/dev/tcp/127.0.0.1/28787; echo hi >&3; timeout 1 cat <&3']);
+                await sleep(300);
+                tunnel.kill();
+                const remote = await ssh('true', { with: { ClearAllForwardings: 'no', ExitOnForwardFailure: 'yes' }, more: ['-R', `28788:127.0.0.1:22`] });
+                return judge(/not a tty|PTY allocation request failed/.test(terminal.text + terminal.err) && /prohibited/.test(said) && remote.code !== 0, `terminal: ${plain(terminal.text + terminal.err, 120)}; way in: ${plain(said, 160)}; way back: ${remote.code} ${plain(remote.err, 160)}`);
+              });
+              await point('Nobody there', 60, async () => {
+                const [nobody, shut] = [await ssh('true', { host: '192.168.77.99' }), await ssh('true', { with: { Port: 22_099 } })];
+                await offline(true);
+                const silent = await ssh('true', { with: { ConnectTimeout: 5 } });
+                await offline(false);
+                return judge([nobody, shut, silent].every(({ code }) => code === 255), `no such address: ${s(nobody.ms)} ${plain(nobody.err, 110)}; no sshd: ${s(shut.ms)} ${plain(shut.err, 110)}; silence, with a limit of 5 s: ${s(silent.ms)} ${plain(silent.err, 110)}`);
+              });
+              await point('What a program there writes comes to the Mac as it is', 20, async () => {
+                const ran = await ssh(`printf '\\033]0;title\\007\\033[31mred'; printf '\\033[2Jgone' >&2`);
+                return judge(ran.text.includes('\x1b]0;title\x07') && ran.err.includes('\x1b[2J'), `output ${plain(ran.text)}, errors ${plain(ran.err)}: the app has to clean both itself`);
+              });
+              await point('A .bashrc that talks', 20, async () => {
+                await beside(['sh', '-c', `cp ${HOME}/.bashrc ${HOME}/.bashrc.kept; { echo 'echo Welcome'; cat ${HOME}/.bashrc.kept; } > ${HOME}/.bashrc`]);
+                const ran = await ssh(`exec /bin/sh -c 'echo ready'`);
+                await beside(['mv', `${HOME}/.bashrc.kept`, `${HOME}/.bashrc`]);
+                return judge(ran.text === 'Welcome\nready\n', `it comes before everything else: ${plain(ran.text)}. The app has to wait for a word of its own first`);
+              });
+            },
+
+            async power() {
+              const manager = ['org.freedesktop.login1', '/org/freedesktop/login1', 'org.freedesktop.login1.Manager'];
+              await point('When this computer would go to sleep, asked by the user over ssh', 20, async () => {
+                const names = ['IdleAction', 'IdleActionUSec', 'HandleLidSwitch', 'HandleLidSwitchExternalPower', 'HandleSuspendKey', 'KillUserProcesses', 'RemoveIPC', 'UserStopDelayUSec', 'BlockInhibited'];
+                const ran = await ssh(`for p in ${names.join(' ')}; do echo "$p $(busctl get-property ${manager.join(' ')} $p 2>&1);"; done; for c in CanSuspend CanHibernate; do echo "$c $(busctl call ${manager.join(' ')} $c 2>&1);"; done; echo "sleep.target $(systemctl is-enabled sleep.target 2>&1);"; ls /sys/class/power_supply /proc/acpi/button/lid 2>&1`);
+                return seen(plain(ran.text, 1_000));
+              });
+              await point('Keep it awake without root, over ssh', 30, async () => {
+                const [block, delay, mask] = [await ssh('systemd-inhibit --what=sleep --mode=block --who=trial --why=trial true'), await ssh('systemd-inhibit --what=sleep --mode=delay --who=trial --why=trial true'), await ssh('systemctl --no-ask-password mask sleep.target')];
+                return seen(`hold off sleep: ${block.code === 0 ? 'allowed' : `refused (${plain(block.err, 200)})`}; only delay it: ${delay.code === 0 ? 'allowed' : `refused (${plain(delay.err, 200)})`}; switch sleep off for all: ${mask.code === 0 ? 'ALLOWED' : `refused (${plain(mask.err, 200)})`}`);
+              });
+              await point('The settings of the desktop of Ubuntu, read and set by the user over ssh', 150, async () => {
+                const got = await beside(['sh', '-c', 'apt-get update -qq > /dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnome-settings-daemon-common gsettings-desktop-schemas ubuntu-settings libglib2.0-bin dconf-gsettings-backend dbus-user-session 2>&1 | tail -1'], { limitS: 120 });
+                const names = ['sleep-inactive-ac-timeout', 'sleep-inactive-ac-type', 'sleep-inactive-battery-timeout', 'sleep-inactive-battery-type', 'lid-close-ac-action'];
+                const read = `for k in ${names.join(' ')}; do echo "$k $(gsettings get org.gnome.settings-daemon.plugins.power $k 2>&1);"; done`;
+                const [first, set] = [await ssh(read), await ssh(`gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type nothing && gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-battery-type nothing; echo ended with $?`)];
+                return seen(`as Ubuntu brings them: ${plain(first.text, 500)} set: ${plain(set.text + set.err, 200)}; seen by the next connection: ${plain((await ssh(read)).text, 500)} ${got.code === 0 ? '' : plain(got.text + got.err)}`);
+              });
+            },
+
+            /** The last one, because it changes settings of the whole computer. */
+            async after() {
+              const ref = 'vm-after';
+              const isSystemd = (await beside(['test', '-d', '/run/systemd/system'])).code === 0;
+              const user = async (): Promise<string> => plain((await beside(['loginctl', 'show-user', USER, '-p', 'State', '-p', 'Linger', '-p', 'Sessions'])).text || 'not signed in');
+              const memory = async (): Promise<string> => plain((await beside(['sh', '-c', `find /dev/shm -user ${USER} -printf '%f '`])).text) || 'nothing';
+              const numberOf = async (): Promise<number | undefined> => (await running(MACHINES)).find(({ command }) => command.includes(ref))?.pid;
+              const groupOf = async (pid?: number): Promise<string> => (pid ? plain((await beside(['cat', `/proc/${pid}/cgroup`])).text, 200) : 'nowhere');
+              const gone = (): Promise<number | null> => until(async () => (await running(SSHD)).length === 0, 10);
+              await removeAll();
+              if (!isSystemd) return write('Signing out', seen('this computer has no systemd, so there is nothing to see'));
+              await point('A machine stays on when the user has signed out', 90, async () => {
+                await must(['create', ...flagsFor(machine(ref))]);
+                const pid = await numberOf();
+                const before = `it runs in ${await groupOf(pid)}; the user is: ${await user()}`;
+                await gone();
+                await sleep(15_000);
+                const isOn = pid !== undefined && (await numberOf()) === pid;
+                const shown = `15 s after the last connection: ${isOn ? 'still on' : 'OFF'}; the user is: ${await user()}; in /dev/shm: ${await memory()}`;
+                const { line } = await open(ref);
+                const said = await did(line, 'echo yes');
+                await line.close();
+                return judge(isOn && said === 'yes', `${before}. ${shown}. A new line works: ${said}; counters: ${plain((await msb(['metrics', ref, '--format', 'json'])).text, 120)}`);
+              });
+              await point('What is in the memory of this computer after the machine is off and the user is gone (RemoveIPC)', 60, async () => {
+                await off(ref);
+                const before = await memory();
+                await gone();
+                const over = await until(async () => (await beside(['loginctl', 'show-user', USER])).code !== 0, 25, 1_000);
+                const now = await memory();
+                const started = await msb(['start', ref], { limitS: 60 });
+                const counted = await msb(['metrics', ref, '--format', 'json']);
+                return judge(started.code === 0, `before: ${before}; the user was gone ${after(over, 25)}, then: ${now}; it wakes afterwards: ${started.code === 0} in ${s(started.ms)} ${plain(started.err)}; counters: ${plain(counted.text || counted.err, 120)}`);
+              });
+              await point('Staying without being signed in (linger), without root, over ssh', 40, async () => {
+                const ran = await ssh('loginctl --no-ask-password enable-linger; echo "ended with $?"; loginctl show-user "$USER" -p Linger; echo "runtime $XDG_RUNTIME_DIR"; systemctl --user is-system-running; systemd-run --user --quiet --pipe --wait id');
+                await ssh('loginctl --no-ask-password disable-linger');
+                return judge(/Linger=yes/.test(ran.text), plain(ran.text + ran.err, 600));
+              });
+              await point('On a computer that ends everything at signing out (KillUserProcesses)', 150, async () => {
+                const conf = '/etc/systemd/logind.conf.d/trial.conf';
+                await beside(['sh', '-c', `mkdir -p /etc/systemd/logind.conf.d; printf '[Login]\\nKillUserProcesses=yes\\n' > ${conf}; systemctl restart systemd-logind`]);
+                try {
+                  await sleep(1_000);
+                  await msb(['stop', '--force', ref]);
+                  await must(['start', ref]);
+                  const pid = await numberOf();
+                  await gone();
+                  await sleep(5_000);
+                  const usual = pid !== undefined && (await numberOf()) === pid;
+                  const state = await stateOf(ref);
+                  await msbBeside(['stop', '--force', ref]);
+                  // The way out without root: the user stays, and the machine belongs to the user and not to the connection.
+                  const ran = await ssh(`loginctl --no-ask-password enable-linger && exec systemd-run --user --scope --quiet --collect ${words(THROUGH_FILES, ['start', ref]).map(q).join(' ')}`, { limitS: 40 });
+                  const second = await numberOf();
+                  const where = await groupOf(second);
+                  await gone();
+                  await sleep(5_000);
+                  const apart = second !== undefined && (await numberOf()) === second;
+                  return seen(`started as always: ${usual ? 'still on' : `ENDED with the connection (${state})`}; started with “systemd-run --user --scope” and linger: ${ran.code} ${plain(ran.err, 200)}, in ${where}, ${apart ? 'still on' : 'ENDED'}`);
+                } finally {
+                  await beside(['sh', '-c', `rm -f ${conf}; systemctl restart systemd-logind; loginctl disable-linger ${USER}`]);
+                }
+              });
+              await removeAll();
+            },
+          };
+
+          const began = performance.now();
+          fs.appendFileSync(RESULTS, '');
+          // A group before this one may have been ended while the network was off. The group “load” is in another network.
+          if (GROUP !== 'load') await root(['iptables', '-F']);
+          await (groups[GROUP] ?? (async () => { throw new Error(`There is no group ${GROUP}.`); }))().catch((error: Error) => write('The group ended too early', bad(plain(error.message, 700))));
+          write('This group took', seen(s(performance.now() - began)));
+          process.exit(0);
+          TRIAL_END
+
+      - name: Get sshd when it is missing
+        run: |
+          if [ ! -x /usr/sbin/sshd ] || ! command -v getfacl > /dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends openssh-server acl
+          fi
+
+      - name: Make three computers out of one
+        id: ground
+        run: sudo env "PATH=$PATH" bash trial-parts/lay-out.sh "$RUNNER_TEMP/keeps" "$USER"
+
+      - name: What is there
+        if: ${{ !cancelled() && steps.ground.outcome == 'success' }}
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
+          sudo ip netns exec mac sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" "TRIAL_KEEPS=$RUNNER_TEMP/keeps" \
+            node_modules/.bin/tsx trial-parts/trial.mts there
+
+      - name: The program and Linux go there
+        if: ${{ !cancelled() && steps.ground.outcome == 'success' }}
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          TRIAL_KEEPS="$RUNNER_TEMP/keeps" node_modules/.bin/tsx trial-parts/trial.mts load
+          sudo ip netns exec mac sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" "TRIAL_KEEPS=$RUNNER_TEMP/keeps" \
+            node_modules/.bin/tsx trial-parts/trial.mts ready
+
+      - name: Rights for the virtualization
+        if: ${{ !cancelled() && steps.ground.outcome == 'success' }}
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          sudo ip netns exec mac sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" "TRIAL_KEEPS=$RUNNER_TEMP/keeps" \
+            node_modules/.bin/tsx trial-parts/trial.mts kvm
+
+      - name: Make, wake, work, save, go back, stop
+        if: ${{ !cancelled() && steps.ground.outcome == 'success' }}
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          sudo ip netns exec mac sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" "TRIAL_KEEPS=$RUNNER_TEMP/keeps" \
+            node_modules/.bin/tsx trial-parts/trial.mts life
+
+      - name: The wall, from inside
+        if: ${{ !cancelled() && steps.ground.outcome == 'success' }}
+        timeout-minutes: 4
+        continue-on-error: true
+        run: |
+          sudo ip netns exec mac sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" "TRIAL_KEEPS=$RUNNER_TEMP/keeps" \
+            node_modules/.bin/tsx trial-parts/trial.mts wall
+
+      - name: The line is cut
+        if: ${{ !cancelled() && steps.ground.outcome == 'success' }}
+        timeout-minutes: 9
+        continue-on-error: true
+        run: |
+          sudo ip netns exec mac sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" "TRIAL_KEEPS=$RUNNER_TEMP/keeps" \
+            node_modules/.bin/tsx trial-parts/trial.mts cut
+
+      - name: How fast and how strict ssh is
+        if: ${{ !cancelled() && steps.ground.outcome == 'success' }}
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          sudo ip netns exec mac sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" "TRIAL_KEEPS=$RUNNER_TEMP/keeps" \
+            node_modules/.bin/tsx trial-parts/trial.mts ssh
+
+      - name: Sleep of that computer
+        if: ${{ !cancelled() && steps.ground.outcome == 'success' }}
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          sudo ip netns exec mac sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" "TRIAL_KEEPS=$RUNNER_TEMP/keeps" \
+            node_modules/.bin/tsx trial-parts/trial.mts power
+
+      - name: Signing out
+        if: ${{ !cancelled() && steps.ground.outcome == 'success' }}
+        timeout-minutes: 7
+        continue-on-error: true
+        run: |
+          sudo ip netns exec mac sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" "TRIAL_KEEPS=$RUNNER_TEMP/keeps" \
+            node_modules/.bin/tsx trial-parts/trial.mts after
+
+      - name: All results once more
+        if: ${{ always() }}
+        run: |
+          results="$RUNNER_TEMP/keeps/results.txt"
+          if [ ! -f "$results" ]; then
+            echo "RESULT none      NOT OK  Nothing was measured"
+            exit 1
+          fi
+          cat "$results"
+          { echo '```'; cat "$results"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          missing=""
+          for group in there load ready kvm life wall cut ssh power after; do
+            grep -q "^RESULT $group\..*This group took" "$results" || missing="$missing $group"
+          done
+          echo "RESULT end       SEEN    Lines: $(grep -c '^RESULT' "$results"), not OK: $(grep -c '^RESULT [^ ]* *NOT OK' "$results"), groups without an end:${missing:- none}"
+          if [ -n "$missing" ] || grep -q '^RESULT [^ ]* *NOT OK' "$results"; then exit 1; fi
