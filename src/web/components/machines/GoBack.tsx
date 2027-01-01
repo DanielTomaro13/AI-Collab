@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { GoBack, MachineView, Moments } from '../../../shared/machines.js';
 import type { MessageRecord } from '../../../shared/types.js';
@@ -74,6 +74,13 @@ function OneWay({ way, back, label, name, className, isNext }: {
   useEffect(() => {
     if (isGoing) goesRef.current?.focus({ preventScroll: true });
   }, [isGoing]);
+  const isAsked = !isGoing && back.asks === key;
+  // The button to what is further down gives way meanwhile. Safari does not always notice with `:has()` that the box is gone.
+  useLayoutEffect(() => {
+    const feed = isAsked ? boxRef.current?.closest('.feed-container') : null;
+    feed?.setAttribute('data-asks-back', '');
+    return () => feed?.removeAttribute('data-asks-back');
+  }, [isAsked]);
   if (isGoing) {
     return (
       <span ref={goesRef} className="going-back" role="status" tabIndex={-1}>
@@ -81,7 +88,7 @@ function OneWay({ way, back, label, name, className, isNext }: {
       </span>
     );
   }
-  if (back.asks !== key) {
+  if (!isAsked) {
     return (
       <button ref={buttonRef} type="button" className={className} aria-label={name} data-after-back={isNext} disabled={!back.canTap} onClick={() => back.ask(way)}>
         {label}
