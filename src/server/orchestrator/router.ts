@@ -1084,8 +1084,8 @@ async function routeAmong(
   const lastRun = deps.repo.listRuns(input.threadId, 1)[0] ?? null;
   const mayWork = healthyIds.filter((id) => input.oneOf?.includes(id));
   if (mayWork.length > 0 && !healthyIds.some((id) => !mayWork.includes(id) && isNamed(id, input.prompt))) {
-    const { decision } = classifyHeuristic({ prompt: input.prompt, healthy: mayWork, healthById, quality, lastRun, hasAttachments: input.hasAttachments });
-    const agent = decision.provider ?? pickSpecialistForPrompt(input.prompt, taskClass, firstInLine(mayWork, deps.repo), healthById);
+    const { decision } = classifyHeuristic({ prompt: input.prompt, healthy: mayWork, healthById, quality, lastRun, hasAttachments: input.hasAttachments, prefer: input.prefer });
+    const agent = decision.provider ?? pickSpecialistForPrompt(input.prompt, taskClass, firstInLine(preferred(mayWork, input.prefer), deps.repo), healthById);
     const reason = decision.provider ? decision.reason : TASK_CLASS_LABELS[taskClass];
     return steer(decisionFromAgents({ policy: 'auto', agents: [agent], mode: 'parallel', quality, source: 'heuristic', reason, taskClass, confidence: 0.9 }), mayWork);
   }

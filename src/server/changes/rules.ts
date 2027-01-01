@@ -1,18 +1,25 @@
 import path from 'node:path';
-import { CHANGE_LIMITS, type FileProblem, type FileReason } from '../../shared/changes.js';
+import { CHANGE_LIMITS, isLockFile, type FileProblem, type FileReason } from '../../shared/changes.js';
 import { scanForSecrets } from '../hooks/secret-guard.js';
 import { isSecretPath } from '../sandbox/secret-files.js';
 import { hasHidden, newLines } from './lines.js';
+import { hasNewServer } from './servers.js';
 import type { MarksOf, PathProblem, SameName, TextProblem } from './types.js';
 
 /** Folders that tools fill by themselves. */
-const TOOL_FOLDERS = new Set([
+export const TOOL_FOLDERS: ReadonlySet<string> = new Set([
   '.git', '.hg', '.svn', '.jj', 'node_modules', 'bower_components', '.yarn', '.pnpm-store', 'dist', 'build', 'out',
   'coverage', '.nyc_output', 'target', 'vendor', 'venv', '.venv', '__pycache__', '.pytest_cache', '.mypy_cache',
   '.ruff_cache', '.tox', 'pods', 'deriveddata', '.build', '.next', '.nuxt', '.output', '.svelte-kit', '.astro',
   '.angular', '.parcel-cache', '.turbo', '.nx', '.vercel', '.netlify', '.wrangler', '.expo', '.dart_tool', '.cache',
   '.gradle', '.terraform', '.serverless',
 ]);
+
+/** In these editors keep the login of a server. */
+const SERVER_LOGINS = /(?:^|\/)(?:\.ftpconfig|\.ftppass|sftp\.json|sftp-config\.json|\.remote-sync\.json)$/i;
+
+/** Closed to every copy of a project: what no agent may read in a folder, and what needs more care because a copy goes further. */
+export const isClosedToCopies = (name: string): boolean => isSecretPath(name) || SERVER_LOGINS.test(name);
 
 /** Folders and files with which programs of agents are set up. */
 const AGENT_SETTINGS = new Set([
@@ -38,7 +45,8 @@ const BAD_NAME = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\uFFFD\\]|%2e/iu;
 
 const isAscii = (text: string): boolean => !/[^\x00-\x7F]/.test(text);
 
-const samePart = (part: string): string =>
+/** `sameName` for one part of a path. */
+export const samePart = (part: string): string =>
   isAscii(part) ? part.toLowerCase() : part.normalize('NFKC').toLowerCase().normalize('NFKC');
 
 export const sameName: SameName = (name) => name.split('/').map(samePart).join('/');
@@ -112,7 +120,7 @@ export function nameProblem(relative: string, kind: 'file' | 'folder' = 'file'):
   const last = parts.length - 1;
   // An example holds no real values. Agents may add one, but `copyFolder` never copies one.
   const secret = parts[last] === '.env.example' ? parts.slice(0, last).join('/') : relative;
-  if (isSecretPath(secret) || isSecretPath(sameName(secret))) return 'secret_name';
+  if (isClosedToCopies(secret) || isClosedToCopies(sameName(secret))) return 'secret_name';
   // `.git` is a file in a worktree. A file called `build` or `target` is one of the owner's own.
   if (parts.some((part, i) => isToolFolder(part) && (i < last || kind === 'folder' || samePart(part) === '.git'))) {
     return 'tool_folder';
@@ -146,16 +154,23 @@ function clash(wanted: string, there: string): 'same' | 'inside' | 'above' | 'sa
   return samePart(a) === samePart(b) ? 'same_name' : null;
 }
 
-export const pathProblem: PathProblem = (relative, copy) => {
+/** Why agents may not change a file with this name, whatever lies beside it. `isThere`: the project has it already. */
+export function ownProblem(relative: string, isThere: boolean): FileReason | null {
   const byName = nameProblem(relative);
   if (byName) return byName;
   const parts = relative.split('/');
   const last = parts.length - 1;
   if (parts.some((part, i) => part.startsWith('.') && !(i === last && OPEN_DOT_FILES.has(part)))) return 'protected';
-  if (copy.files.has(relative)) return null;
+  if (isThere) return null;
   // Longer names cannot be written, or cannot be sent back when the owner looks at the file.
   if (relative.length > 1024 || parts.some((part) => Buffer.byteLength(part) > 255)) return 'bad_name';
-  if (hasHidden(relative) || parts.some((part) => part !== part.trim())) return 'bad_name';
+  return hasHidden(relative) || parts.some((part) => part !== part.trim()) ? 'bad_name' : null;
+}
+
+export const pathProblem: PathProblem = (relative, copy) => {
+  const isThere = copy.files.has(relative);
+  const own = ownProblem(relative, isThere);
+  if (own || isThere) return own;
   for (const { path: there, why } of copy.notCopied) {
     const how = clash(relative, there);
     if (how === 'same' || how === 'inside') return why;
@@ -186,6 +201,7 @@ export const marksOf: MarksOf = ({ path: relative, before, after, mode }) => {
     ...(STEERS_AGENTS.test(name) ? (['steers_agents'] as const) : []),
     // What the owner had there already is shown as well, but it needs no second look.
     ...(newLines(before, after).some(hasHidden) ? (['hidden_characters'] as const) : []),
+    ...(isLockFile(name) && hasNewServer(name, before, after) ? (['new_address'] as const) : []),
   ];
 };
 

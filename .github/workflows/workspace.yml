@@ -1,18 +1,25 @@
 name: Workspace
 
 # Runs the real program behind the workspaces with the code of this app. On Linux it prepares it, makes a small computer,
-# checks the wall around it in a made-up home, works in it, switches it off, wakes it and deletes it. This needs real
-# virtualization. Without that it fails and does not skip anything. It reads this repository, and it uses no keys.
+# checks the wall around it in a made-up home, works in it, switches it off, wakes it, goes back with a project in it and
+# deletes it. This needs real virtualization. Without that it fails and does not skip anything. It reads this repository, and
+# it uses no keys.
 on:
   push:
     branches: [main, "claude/**"]
     paths:
       - ".github/workflows/workspace.yml"
+      - "src/server/changes/**"
       - "src/server/machines/**"
       - "src/server/sandbox/machine.sb"
       - "src/server/security/private-address.ts"
       - "src/shared/machines.ts"
+      - "tests/going-back.ts"
+      - "tests/machines-engine.ts"
       - "tests/machines-harness.ts"
+      - "tests/machines-holding.ts"
+      - "tests/project-ground.ts"
+      - "tests/project-whole-way.ts"
       - "tests/made-up-home/**"
       - "tests/real-workspace*.ts"
       - "workspace-program.json"
@@ -32,7 +39,7 @@ jobs:
   linux:
     name: A real workspace on Linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Look for real virtualization, and open it to a normal user
         run: |
@@ -66,7 +73,7 @@ jobs:
       - name: Lay out a made-up home around this computer
         run: sudo env "PATH=$PATH" bash tests/made-up-home/lay-out.sh "$RUNNER_TEMP/knocks.txt"
 
-      - name: Prepare, make, check, use, switch off, wake and delete a workspace in it
+      - name: Prepare, make, check, use, switch off, wake, go back and delete a workspace in it
         run: |
           sudo ip netns exec mac sudo -u "$USER" env "PATH=$PATH" "HOME=$HOME" CI=true \
             AI_COLLAB_REAL_WORKSPACE="$RUNNER_TEMP/vm" \

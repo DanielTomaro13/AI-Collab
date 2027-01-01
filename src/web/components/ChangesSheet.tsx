@@ -8,18 +8,19 @@ import {
   describeFinding,
   describeKind,
   groupNotCopied,
+  inGroups,
   inOrder,
   isGood,
   isWaiting,
   MARK_WORDS,
   nameAuthors,
-  needsCloseLook,
   nextWaiting,
   REASON_WORDS,
   shortName,
   type Misfit,
 } from '../lib/changes.js';
 import { useSheet } from '../lib/hooks.js';
+import { sayTried } from '../lib/projects.js';
 import type { LoadRows } from '../lib/use-changes.js';
 import { formatCount } from '../lib/work.js';
 import { ChangeFileView, NO_MAC } from './ChangeFileView.js';
@@ -27,6 +28,7 @@ import { ChangesBlocked, ChangesNote } from './ChangesCard.js';
 import { BrokenPanel, ErrorBoundary } from './ErrorBoundary.js';
 import { BlockedIcon, CheckIcon, ChevronIcon, CloseIcon, WarningIcon } from './Icons.js';
 import { SecondTap } from './SecondTap.js';
+import { Said } from './WithCode.js';
 
 interface ChangesSheetProps {
   /** Null while the sheet is closed. */
@@ -45,7 +47,7 @@ interface ChangesSheetProps {
   onApply: (files: FileRef[]) => Promise<string | null>;
   onThrowAway: () => Promise<string | null>;
   onAskForChange: (file: ChangedFile) => void;
-  onAskAgain: (file: ChangedFile) => void;
+  onAskAgain: (file: ChangedFile) => Promise<string | null>;
 }
 
 /** Everything that agents want to change in a folder, one file after the other. */
@@ -55,7 +57,7 @@ export function ChangesSheet(props: ChangesSheetProps) {
   lastId.current = set?.id ?? lastId.current;
   // Once the changes are applied, their card has other buttons and says how to undo it.
   const dialogRef = useSheet(set !== null, () => document.getElementById(`changes-${lastId.current}`));
-  const ordered = set ? inOrder(set.files) : [];
+  const ordered = set ? inOrder(set.files, set.workspace !== undefined) : [];
   const at = ordered.findIndex((file) => file.path === path);
   const file = ordered[at];
   /** Where the list goes on when the owner comes back from a file. */
@@ -162,8 +164,7 @@ function ChangeList({
   const waiting = ordered.filter(isWaiting);
   const answered = total - waiting.length;
   const next = nextWaiting(ordered, null);
-  const close = ordered.filter(needsCloseLook);
-  const others = ordered.filter((file) => !needsCloseLook(file));
+  const { close, others, byTools } = inGroups(set.files, set.workspace !== undefined);
   const { added, removed } = countLines(ordered);
   const files = formatCount(good.length, 'file');
 
@@ -189,7 +190,12 @@ function ChangeList({
   return (
     <>
       <div className="sheet-body changes-body">
-        {open && <p className="changes-untested">Nobody has run or tested this.</p>}
+        {open && (
+          <p className="changes-untested">
+            {/* What a workspace says about itself is a report. Nobody has proved it, so there is no tick here. */}
+            {set.workspace ? <Said words={sayTried(set.workspace.tried)} /> : 'Nobody has run or tested this.'}
+          </p>
+        )}
         <div className="changes-far">
           <p ref={openedRef} tabIndex={-1}>
             <strong>
@@ -208,16 +214,31 @@ function ChangeList({
         <ChangesNote set={set} />
 
         {close.length > 0 && (
-          <FileList title="Look at these closely" files={close} open={open} online={online} onOpenFile={onOpenFile} />
+          <FileList
+            title="Look at these closely"
+            hint={
+              set.workspace && close.some(({ marks }) => marks.includes('starts_programs'))
+                ? 'These were written by a computer that reads the internet.'
+                : undefined
+            }
+            files={close}
+            open={open}
+            online={online}
+            onOpenFile={onOpenFile}
+          />
         )}
         {others.length > 0 && (
           <FileList
-            title={close.length > 0 ? 'The other files' : 'All files'}
+            title={close.length > 0 || byTools.length > 0 ? 'The other files' : 'All files'}
             files={others}
             open={open}
             online={online}
             onOpenFile={onOpenFile}
           />
+        )}
+
+        {byTools.length > 0 && (
+          <FileList title="Made by tools" files={byTools} open={open} online={online} onOpenFile={onOpenFile} />
         )}
 
         <Misfits misfits={misfits} />
@@ -261,7 +282,9 @@ function ChangeList({
               onNo={notNow}
               onYes={() => act('throw_away', onThrowAway)}
             >
-              They cannot be brought back. Your folder “{set.folder}” stays as it is.
+              {set.workspace
+                ? `In the workspace ${total === 1 ? 'it stays as it is' : 'they stay as they are'}, and so does your folder “${set.folder}”.`
+                : `They cannot be brought back. Your folder “${set.folder}” stays as it is.`}
             </SecondTap>
           ) : (
             <>
@@ -308,12 +331,14 @@ const waitingWords = (count: number) =>
 
 function FileList({
   title,
+  hint,
   files,
   open,
   online,
   onOpenFile,
 }: {
   title: string;
+  hint?: string;
   files: ChangedFile[];
   open: boolean;
   online: boolean;
@@ -322,6 +347,7 @@ function FileList({
   return (
     <section className="change-list" aria-label={title}>
       <h3 className="work-part-title">{title}</h3>
+      {hint && <p className="option-card-desc">{hint}</p>}
       <ul>
         {files.map((file) => (
           <li key={file.path}>

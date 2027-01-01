@@ -50,6 +50,36 @@ export interface MachineFolders {
   outputs: string;
 }
 
+/**
+ * Keeps how a machine is, and makes another one from that. A state is called by the id of its row, which holds that of its
+ * machine. Everything here happens only while the machine is off.
+ */
+export interface PlaceStates {
+  /** Rejects when it was not kept whole, also when `signal` ended it. What is left of it then goes with `drop` or `sweep`. */
+  save(ref: string, state: string, signal: AbortSignal): Promise<void>;
+  /** Rejects where `back` would have to, as far as that can be seen before. Nothing is made for it. */
+  look(o: StateToGoTo): Promise<void>;
+  /**
+   * Gives the reference of a new machine with the content of then and the rules of now, compared from outside and off. The one of
+   * now stays beside it. Rejects where anything is not as it has to be, also when `signal` ended it, and leaves none behind.
+   */
+  back(o: StateToGoTo & { signal?: AbortSignal }): Promise<string>;
+  /** Also one that is not whole, or not there any more. */
+  drop(state: string): Promise<void>;
+  /** All that the program knows of, whatever the database says. */
+  list(): Promise<string[]>;
+  /** The most that it takes on this computer. */
+  bytes(state: string): Promise<number>;
+  /** Deletes what is left on the disk of saving that was ended. `list` does not know of that. `tag`: of this set-up, because others may use the same folder. */
+  sweep(tag: string): Promise<void>;
+}
+/** `id`: of the machine. `size`: how large it was then. */
+export interface StateToGoTo {
+  id: string;
+  state: string;
+  size: MachineSize;
+}
+
 /** One kind of computer for the agents. It only knows how to make, start, stop and delete one. */
 export interface Place {
   readonly kind: MachinePlace;
@@ -83,4 +113,6 @@ export interface Place {
   mayStart?(wall: WallCheck | null): Promise<{ words: string | null; wall: WallCheck | null }>;
   /** Whether the program is still allowed. It asks the internet at most once a day, however often this is called. */
   lookAtVersion?(): Promise<unknown>;
+  /** A place without it has no way back. */
+  states?: PlaceStates;
 }

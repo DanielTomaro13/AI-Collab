@@ -11,9 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **New on 31 December 2026: workspaces**
 - **What it is:** a computer of their own for your agents, inside your Mac and closed off from it. There they run programs, try out what they made, and hand you finished files. You can give them files of any kind, also Word and Excel.
+- **A project in it:** after your yes a copy of a project folder goes in. There they change it and run its tests, and you decide about every changed file. Your folder stays as it is until you apply something.
+- **Go back:** makes a workspace like it was before an answer, and **Undo** takes that back.
 - **Off until you set it up:** `npm run workspaces` on the Mac is the only way, and after that every conversation begins without one. Without a workspace nothing changes. On your Mac itself agents still never run a command.
 - **What it needs:** a Mac with an Apple chip, macOS 14, and 10 GB of free space. It costs nothing.
-- **New. Tried by us on Linux only.** No workspace was started on a real Mac yet, and no real AI has worked in one: the agents' programs were tried with stand-ins for their models. See [workspaces](README.md#workspaces) and [what each wall holds](SECURITY.md#workspaces).
+- **New. Tried by us on Linux only.** No workspace was started on a real Mac yet, also not with a project in it or to go back, and no real AI has worked in one: the agents' programs were tried with stand-ins for their models. See [workspaces](README.md#workspaces) and [what each wall holds](SECURITY.md#workspaces).
 - **The service** gets 30 seconds to stop instead of 20. `npm run deploy:mac` sets that.
 
 **New as well: Your AIs, and what they remember**
@@ -47,9 +49,11 @@ Workspaces
 - **Files of any kind** go in, up to ten per message with 25 MB each, also with a message for later. One with a password or a key is refused, as everywhere.
 - **Let … try it** hands the same files to another agent. **Go on** continues after 60 minutes or a stop.
 - **Your AIs → Workspaces** lists all of them, with their files, **Start fresh**, **Switch off**, and **Delete**. The page of each agent says how long it worked there, and has **Take away**.
-- **Never together** with a project folder or a connection. What your AIs know about you stays out until you tap **Let it in**.
+- **Project in the workspace** puts a copy of a folder from your list in, after a yes with Face ID, Touch ID, or the code of the device. The question before it says how much goes in and what stays out. With **Suggest file changes** the changed text files come back onto a card, with the last test that the workspace reports. **Bring them in** takes along what you changed on the Mac since, and **Take it out** deletes the copy.
+- **Go back** stands below the newest answer, and on the page of a workspace for up to 5 moments of the last 14 days. **Go back and try again** asks the question once more. What was sent out, finished files, and what you applied on your Mac stay.
+- **Never together** with a connection, or with a folder that agents read on your Mac. What your AIs know about you stays out until you tap **Let it in**.
 - **Nothing starts** while something can be reached from inside that has to stay closed, such as your home network, or while nobody could try that. It is tried again when the network, a VPN, or macOS has changed.
-- **Limits:** one is awake at a time, 20 GB for each and 40 GB together, and with less than 5 GB of free space on the Mac it is stopped.
+- **Limits:** one is awake at a time, 20 GB for each with its moments and 40 GB together, and with less than 5 GB of free space on the Mac it is stopped.
 - When you delete a conversation, its workspace goes too. After you go back to a backup all of them are off, and what is in them is in no backup.
 - `npm run doctor` has lines about them once they are set up, the saved text of a conversation has the files and the steps, and a notification says how many files are ready.
 

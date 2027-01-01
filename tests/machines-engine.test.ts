@@ -105,6 +105,17 @@ describe('one AI with a workspace', () => {
     expect(t.areThere()).toEqual([]);
   });
 
+  it('says that all workspaces are switched off, and not that this one may not use it', async () => {
+    const t = await bootMachines();
+    const thread = await t.withMachine();
+    await t.lower({ isOn: false });
+    const asked = await ask(t, thread, 'claude', run('echo one'));
+    await t.finish(asked.id);
+    expect(t.notices(asked.id)).toEqual(['Claude answers without the workspace. Workspaces are switched off.']);
+    // Without a folder in it there is nothing to say at the answer.
+    expect(t.server.repo.getRun(asked.id)!.configSnapshot).not.toHaveProperty('withoutMachine');
+  });
+
   it('is asked again in the same workspace, but never over the paid API', async () => {
     const t = await bootMachines({ env: { ANTHROPIC_API_KEY: ['sk-ant-', 'made-up'].join('') } });
     const thread = await t.withMachine();

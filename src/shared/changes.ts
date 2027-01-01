@@ -73,8 +73,13 @@ export const CHANGE_LIMITS = Object.freeze({
   keepDays: 90,
 });
 
-/** Needs a second look before it is applied. */
-export type ChangeMark = 'starts_programs' | 'steers_agents' | 'hidden_characters';
+const LOCK_FILES =
+  /^(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lock|deno\.lock|cargo\.lock|poetry\.lock|uv\.lock|pdm\.lock|pipfile\.lock|gemfile\.lock|podfile\.lock|composer\.lock|package\.resolved|pubspec\.lock|mix\.lock|flake\.lock|gradle\.lockfile|packages\.lock\.json|go\.sum)$/i;
+/** Written by a tool, and it says from where that loads what a project needs. Such files are long, so they get a group of their own. */
+export const isLockFile = (path: string): boolean => LOCK_FILES.test(path.slice(path.lastIndexOf('/') + 1));
+
+/** Needs a second look before it is applied. `new_address`: a lock file that names a server which was not in it before. */
+export type ChangeMark = 'starts_programs' | 'steers_agents' | 'hidden_characters' | 'new_address';
 
 /** Something a reviewer found. It stays with the file when the file changes. */
 export interface ChangeFinding {
@@ -110,6 +115,20 @@ export interface ChangedFile {
   findings: ChangeFinding[];
 }
 
+/** The last test, build or check that an AI ran in the workspace. From the steps of the app, never from the words of an AI. */
+export interface Tried {
+  command: string;
+  /** `unknown`: the command does not say how the test itself ended, as with `npm test | tail`, or nobody saw the end. */
+  end: 'well' | 'error' | 'unknown';
+  /** Only after an error. */
+  code: number | null;
+  at: number;
+  /** Nothing was changed after it began. False: it says nothing about these files. */
+  isAfter: boolean;
+  /** So many files were changed there as well and are not in this set. */
+  others: number;
+}
+
 export type ChangeSetStatus = 'open' | 'applying' | 'applied' | 'undoing' | 'undone';
 
 export interface ChangeSet {
@@ -133,6 +152,8 @@ export interface ChangeSet {
   note: { what: 'put_back' | 'stuck' | 'given_up'; files: string[] } | null;
   notCopied: NotCopied;
   files: ChangedFile[];
+  /** These come from a workspace, which has the internet. `tried` null: nothing was tried there. Absent: they come from a copy. */
+  workspace?: { tried: Tried | null };
   createdAt: number;
   decidedAt: number | null;
 }

@@ -78,8 +78,11 @@ export interface RunAccessSnapshot {
   agents: AgentMap<RunAgentAccess>;
   /** The connections that were on in the conversation, with their names of then. Missing: none. */
   connections?: { id: string; name: string }[];
-  /** The run works in the workspace of its conversation. `knowsYou`: with what is known about the owner. Missing: without one. */
-  machine?: { knowsYou: boolean };
+  /**
+   * The run works in the workspace of its conversation. `knowsYou`: with what is known about the owner. `project`: whose copy is
+   * in there, and whether changes to it may be suggested. Missing: without one.
+   */
+  machine?: { knowsYou: boolean; project?: { id: string; name: string; suggests: boolean } };
   /** The most the agents may use in this run, whatever is allowed meanwhile. Missing: no such limit. */
   ceiling?: RunCeiling;
 }
@@ -90,6 +93,8 @@ export interface AccessChoice extends Pick<RunAccessSnapshot, 'web' | 'projectId
   connections?: string[];
   /** Only where the conversation still has it switched on. Absent: without the workspace. */
   machine?: true;
+  /** In the workspace, but the project of the conversation does not go in for this run. */
+  withoutProject?: true;
 }
 
 /** The same choice as that of an earlier run, for one that repeats its question. */

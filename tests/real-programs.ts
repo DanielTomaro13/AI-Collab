@@ -6,7 +6,7 @@ import { ClaudeCliAdapter } from '../src/server/adapters/claude.js';
 import { CodexCliAdapter, ensureIsolatedCodexHome } from '../src/server/adapters/codex.js';
 import { GrokCliAdapter } from '../src/server/adapters/grok.js';
 import { loadConfig } from '../src/server/config.js';
-import type { BuiltInId, ProviderAdapter } from '../src/shared/types.js';
+import type { AdapterEvent, BuiltInId, ProviderAdapter } from '../src/shared/types.js';
 import type { ScriptedCall } from './stand-in-models.js';
 
 /**
@@ -26,6 +26,18 @@ export const versionOf = (id: BuiltInId): string =>
   `${id} ${spawnSync(programs[id]!, ['--version'], { encoding: 'utf8' }).stdout?.trim()}`;
 
 export const secondGrok = programs.grok ? /\d+/.exec(versionOf('grok'))?.[0] === '2' : false;
+
+/**
+ * Now and then agy ends as if all were well and keeps the answer of its model to itself. The app asks again by itself only when
+ * no tool was tried. Otherwise it shows an error with Retry. This is that tap, once, and it gives what came from both.
+ */
+export async function askedAgain(ask: () => Promise<AdapterEvent[]>, isAllowed = () => true): Promise<AdapterEvent[]> {
+  const events = await ask();
+  const last = events.at(-1);
+  if (last?.type !== 'error' || !last.message.startsWith('Antigravity finished without an answer') || !isAllowed()) return events;
+  console.log('Antigravity kept its answer to itself, so it is asked again.');
+  return [...events.slice(0, -1), ...(await ask())];
+}
 
 /** How the model of each program calls a tool that the app gives it. `server` is the name of the app there. */
 export const callIn: Record<BuiltInId, (given: string, args: object, server?: string) => ScriptedCall> = {

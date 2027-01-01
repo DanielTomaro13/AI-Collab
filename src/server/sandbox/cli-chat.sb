@@ -267,20 +267,23 @@
 
 ;; 7. The programs that the app runs for connections, the keys of the
 ;;    connections and of linked AIs, the workspaces with the program that runs
-;;    them, and the files that came out of workspaces or go into them, belong to
-;;    no agent. Logs in there hold what others did.
+;;    them, the files that came out of workspaces or go into them, and what is
+;;    kept of projects in workspaces, belong to no agent. Logs in there hold what
+;;    others did.
 (deny file-read* file-read-data file-read-metadata file-read-xattr
   (subpath (param "PROGRAMS_DIR"))
   (subpath (param "MACHINES_DIR"))
   (subpath (string-append (param "APP_DATA_DIR") "/connections"))
   (subpath (string-append (param "APP_DATA_DIR") "/linked"))
-  (subpath (string-append (param "APP_DATA_DIR") "/made")))
+  (subpath (string-append (param "APP_DATA_DIR") "/made"))
+  (subpath (string-append (param "APP_DATA_DIR") "/bases")))
 (deny file-write*
   (subpath (param "PROGRAMS_DIR"))
   (subpath (param "MACHINES_DIR"))
   (subpath (string-append (param "APP_DATA_DIR") "/connections"))
   (subpath (string-append (param "APP_DATA_DIR") "/linked"))
-  (subpath (string-append (param "APP_DATA_DIR") "/made")))
+  (subpath (string-append (param "APP_DATA_DIR") "/made"))
+  (subpath (string-append (param "APP_DATA_DIR") "/bases")))
 
 ;; 8. Prevent provider CLIs from modifying, unlinking, or replacing the files
 ;;    that limit them (last-match-wins).

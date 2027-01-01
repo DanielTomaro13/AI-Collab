@@ -85,7 +85,7 @@ export function shortDir(): string {
   return dir;
 }
 
-export type Fault = Partial<Record<'hang' | 'half' | 'refuse' | 'nothing' | 'other' | 'silent', number | true>> & { deaf?: true | 'very'; only?: string; slowly?: number };
+export type Fault = Partial<Record<'hang' | 'half' | 'refuse' | 'nothing' | 'other' | 'silent' | 'late' | 'full', number | true>> & { deaf?: true | 'very'; only?: string; slowly?: number };
 
 export interface VmHere {
   place: VmPlace;

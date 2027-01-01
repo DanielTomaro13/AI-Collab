@@ -44,7 +44,8 @@ interface ChangeFileViewProps {
   onOutdated: () => void;
   onLook: (file: ChangedFile, keep: boolean) => void;
   onAskForChange: (file: ChangedFile) => void;
-  onAskAgain: (file: ChangedFile) => void;
+  /** Resolves to what went wrong, or null. */
+  onAskAgain: (file: ChangedFile) => Promise<string | null>;
   /** In a set that is only read: to the file before and after this one. */
   onStep: { back: (() => void) | null; on: (() => void) | null };
 }
@@ -66,6 +67,7 @@ export function ChangeFileView({
   const version = `${digest}\n${path}`;
   const headRef = useRef<HTMLHeadingElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [again, setAgain] = useState<{ busy: boolean; problem: string | null }>({ busy: false, problem: null });
   const { rows, next, loading, failed, loadMore } = useRows(set.id, file, loadRows, onOutdated);
 
   const [whole, setWhole] = useState<{ version: string; shown: ReadonlySet<DiffRow> }>({ version, shown: new Set() });
@@ -207,6 +209,11 @@ export function ChangeFileView({
                 Good means that you want the file like this. Nothing is written to your folder yet.
               </p>
             )}
+            {again.problem && (
+              <p className="changes-problem" role="alert">
+                {again.problem}
+              </p>
+            )}
             <div className="change-answers">
               <button
                 type="button"
@@ -223,7 +230,15 @@ export function ChangeFileView({
                 </button>
               )}
               {clash && file.problem === 'same_lines' && (
-                <button type="button" className="btn-primary" onClick={() => onAskAgain(file)}>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={again.busy}
+                  onClick={() => {
+                    setAgain({ busy: true, problem: null });
+                    void onAskAgain(file).then((problem) => setAgain({ busy: false, problem }));
+                  }}
+                >
                   Ask {nameAuthors({ by: file.by.slice(-1) }) || 'again'} to do it again
                 </button>
               )}

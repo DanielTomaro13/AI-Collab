@@ -34,6 +34,10 @@ export interface LibrarySheetState {
   making: boolean;
   editing: EditedItem | null;
   show: (tab?: LibraryTab) => void;
+  /** Opens the tab "Connections" where this device is set up for a yes. */
+  showYes: () => void;
+  /** It was opened with `showYes`. */
+  isForYes: boolean;
   /** Opens the sheet at the page of a thing. */
   showAbout: (id: string) => void;
   /** Goes on from the list to the page of a thing. */
@@ -57,7 +61,9 @@ export function useLibrarySheet(): LibrarySheetState {
   const [about, setAbout] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
   const [editing, setEditing] = useState<EditedItem | null>(null);
-  const begin = (at: { tab?: LibraryTab; about?: string }) => {
+  const [isForYes, setIsForYes] = useState(false);
+  const begin = (at: { tab?: LibraryTab; about?: string; isForYes?: boolean }) => {
+    setIsForYes(at.isForYes === true);
     setTab(at.tab ?? 'ready');
     setAbout(at.about ?? null);
     setMaking(false);
@@ -77,6 +83,8 @@ export function useLibrarySheet(): LibrarySheetState {
     making,
     editing,
     show: (next) => begin({ tab: next }),
+    showYes: () => begin({ tab: 'connections', isForYes: true }),
+    isForYes,
     showAbout: (id) => begin({ about: id }),
     openAbout: setAbout,
     closeAbout,

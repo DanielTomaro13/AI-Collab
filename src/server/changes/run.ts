@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ToolActivity } from '../../shared/access.js';
 import { CHANGE_LIMITS, type FileProblem, type FileRef } from '../../shared/changes.js';
 import { TURN_MARKS } from '../../shared/file-name.js';
 import type { ProviderId } from '../../shared/types.js';
@@ -12,6 +11,7 @@ import { diffText, digestOf } from './lines.js';
 import { buildFollowUp, buildMaterial, canTryAgain } from './material.js';
 import { placeBlocks } from './place.js';
 import { fileMeant, filesNamed, mayName, pathProblem, textProblem } from './rules.js';
+import { authorsOf, isTooMuch, nothingPlaced, placedResult, rowFor, saveRows } from './rows.js';
 import type { ChangeStore, StoredFile, StoredSet } from './store.js';
 import type {
   Block,
@@ -25,7 +25,7 @@ import type {
   Placed,
   PlacedFile,
 } from './types.js';
-import { isInCopy, versionOf } from './versions.js';
+import { isInCopy } from './versions.js';
 
 type TurnOptions = Parameters<ChangeRun['startTurn']>[0];
 
@@ -46,9 +46,6 @@ export interface CopyHost {
 
 /** Counts names as one when they differ only in how accents are stored. */
 const keyOf = (name: string): string => name.normalize('NFC');
-
-const bytesOf = ({ before, after }: Pick<StoredFile, 'before' | 'after'>): number =>
-  Math.max(Buffer.byteLength(before ?? ''), Buffer.byteLength(after ?? ''));
 
 /** The copy of one run, with the changes that wait in its conversation. */
 export class ProjectCopy implements ChangeRun {
@@ -266,13 +263,7 @@ export class ProjectCopy implements ChangeRun {
       files.push(file);
     }
     if (files.length === 0) return nothing(null, failed);
-    const waiting = [...rows.values()].filter((file) => !file.leftOut);
-    if (
-      waiting.length > CHANGE_LIMITS.files ||
-      waiting.reduce((sum, file) => sum + bytesOf(file), 0) > CHANGE_LIMITS.textBytes
-    ) {
-      return nothing('too_many');
-    }
+    if (isTooMuch(rows.values())) return nothing('too_many');
 
     const earlier = files.map((file) => ({ path: file.path, text: file.before }));
     const put: typeof earlier = [];
@@ -306,40 +297,33 @@ export class ProjectCopy implements ChangeRun {
   /** Null when the file is again as it is in the folder. */
   private rowFor({ path: file, before, after, about }: PlacedFile, known: StoredFile | undefined, o: TurnOptions): StoredFile | null {
     // What the owner left out, and what could not be joined, is not in the copy: this starts anew.
-    const goesOn = known !== undefined && isInCopy(known);
-    const old = goesOn ? known.before : before;
+    const goesOn = known !== undefined && isInCopy(known) ? known : null;
+    const old = goesOn ? goesOn.before : before;
     if (after === old) return null;
-    const mode = goesOn ? known.mode : old === null ? null : (this.real.files.get(file)?.mode ?? null);
-    const others = goesOn ? known.by.filter((by) => by.agent !== o.agent) : [];
-    const mine = goesOn ? known.by.find((by) => by.agent === o.agent) : undefined;
-    return {
-      ...versionOf(file, old, after, mode),
-      seenDigest: goesOn ? known.seenDigest : null,
-      leftOut: false,
-      state: goesOn ? known.state : 'ok',
-      problem: null,
-      by: [...others, { agent: o.agent, about: about || (mine?.about ?? ''), messageId: o.messageId }],
-      checks: goesOn ? known.checks : [],
-      findings: known?.findings ?? [],
-    };
+    const mode = goesOn ? goesOn.mode : old === null ? null : (this.real.files.get(file)?.mode ?? null);
+    return rowFor(
+      { path: file, before: old, after, mode },
+      { by: authorsOf([{ agent: o.agent, about, messageId: o.messageId }], goesOn), goesOn, findings: known?.findings ?? [] },
+    );
   }
 
-  private saveRows(set: StoredSet | null, changes: ReadonlyArray<{ path: string; row: StoredFile | null }>, empty: boolean): void {
-    const { store } = this.host;
-    if (empty) {
-      if (set) store.dropSet(set.id);
-      return;
-    }
-    const notCopied = shortList(this.real.notCopied);
+  private saveRows(set: StoredSet | null, changes: ReadonlyArray<{ path: string; row: StoredFile | null }>, isEmpty: boolean): void {
     const { threadId, runId, project } = this;
-    const id =
-      set?.id ??
-      store.createSet({ threadId, runId, folderPath: project.path, folderName: project.name, notCopied, now: Date.now() });
-    if (set) store.saveSet({ ...set, runId, notCopied, note: null });
-    for (const { path: file, row } of changes) {
-      if (row) store.saveFile(id, row);
-      else store.dropFile(id, file);
-    }
+    const tried = set?.workspace?.tried;
+    saveRows(
+      this.host.store,
+      set,
+      {
+        threadId,
+        runId,
+        folderPath: project.path,
+        folderName: project.name,
+        notCopied: shortList(this.real.notCopied),
+        // What was tried in a workspace was tried without this change.
+        workspace: tried ? { tried: { ...tried, isAfter: false } } : (set?.workspace ?? null),
+      },
+      { changes, isEmpty },
+    );
   }
 }
 
@@ -442,28 +426,17 @@ class CopyTurn implements ChangeTurn {
   }
 
   async commit(): Promise<ChangeResult> {
-    const nothing = (problem: ChangeResult['problem']): ChangeResult => ({ changed: [], failed: [], activity: [], problem });
-    if (this.problem !== null) return nothing(this.problem);
-    if (this.blocks.length === 0 && this.failed.size === 0) return nothing(null);
+    if (this.problem !== null) return nothingPlaced(this.problem);
+    if (this.blocks.length === 0 && this.failed.size === 0) return nothingPlaced(null);
     let result: Omit<ChangeResult, 'activity'>;
     try {
       result = this.copy.commit(this.o, this.blocks, this.since);
     } catch (err) {
       this.copy.trouble(err);
-      return nothing('failed');
+      return nothingPlaced('failed');
     }
-    if (result.problem !== null) return nothing(result.problem);
+    if (result.problem !== null) return nothingPlaced(result.problem);
     for (const problem of result.failed) this.failed.set(keyOf(problem.path), problem);
-    const failed = [...this.failed.values()];
-    const activity = (files: readonly string[], outcome: ToolActivity['outcome']): ToolActivity[] =>
-      files.map((file) => ({ kind: 'change_file', ...(file ? { detail: file.slice(0, 300) } : {}), outcome }));
-    return {
-      changed: result.changed,
-      failed,
-      activity: [...activity(namesOf(failed), 'failed'), ...activity(result.changed, 'used')],
-      problem: null,
-    };
+    return placedResult(result.changed, [...this.failed.values()]);
   }
 }
-
-const namesOf = (files: ReadonlyArray<{ path: string }>): string[] => [...new Set(files.map((file) => file.path))];

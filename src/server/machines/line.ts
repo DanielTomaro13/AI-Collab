@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { LINE_END_WORDS, MACHINE_LIMITS, REFUSALS, REFUSAL_WORDS, type LineEnd, type RefusalCode } from '../../shared/machines.js';
 import { byLine } from '../connections/json-rpc.js';
 import type { MachineFolders } from './places/types.js';
+import type { FillFile, LineForProjects } from './project/types.js';
 
 /**
  * The app's end of the line to the helper in a machine. The AI is root there and can put anything in the place of the helper.
@@ -103,14 +104,32 @@ const Part = z.strictObject({
 /** One name, and no way to another place. What a true helper finds in a folder always looks like this. */
 const isOneName = (name: string): boolean =>
   name !== '' && name !== '.' && name !== '..' && !/[/\0]/.test(name) && isText(name) && name.length <= 255;
-const Entry = z.strictObject({
-  name: z.string().refine(isOneName),
+const SEEN = {
   kind: z.enum(['file', 'folder', 'link', 'other']),
   bytes: count,
   /** What Node takes for a date. */
   changedAt: count.max(8.64e15),
-});
+};
+const Entry = z.strictObject({ name: z.string().refine(isOneName), ...SEEN });
 const Listed = z.strictObject({ entries: z.array(Entry).max(MACHINE_LIMITS.listed), next: count.nullable() });
+
+/** The longest path that Linux opens, and one more name. */
+const MAX_PATH_CHARS = 4_096 + 256;
+/** The way from a folder to something in it or further down, and never out of it. */
+const isBelow = (path: string): boolean => path.length <= MAX_PATH_CHARS && path.split('/').every(isOneName);
+/** By this, everything in a folder comes right after the folder itself. */
+const orderOf = (path: string): string => path.replaceAll('/', '\0');
+const Walked = z.strictObject({
+  entries: z.array(
+    z.strictObject({ path: z.string().refine(isBelow), ...SEEN, mayRun: z.boolean(), digest: z.string().regex(/^[0-9a-f]{64}$/).nullable() })
+      .refine(({ kind, bytes, mayRun, digest }) =>
+        kind === 'file' ? (digest !== null) === (bytes <= MACHINE_LIMITS.mediaFileBytes) : bytes === 0 && !mayRun && digest === null),
+  ).max(MACHINE_LIMITS.listed),
+  isAll: z.boolean(),
+  now: SEEN.changedAt,
+});
+/** Which ones did not work, by their number in what was asked. */
+const Filled = z.strictObject({ no: z.array(z.tuple([count, z.enum(REFUSALS)])).max(MACHINE_LIMITS.fillFiles) });
 
 const MAX_PIECE_CHARS = Math.ceil(MACHINE_LIMITS.pieceBytes / 3) * 4;
 const Piece = z.strictObject({
@@ -131,6 +150,7 @@ export type JobLook = Look & {
 };
 export type TextPart = z.infer<typeof Part>;
 export type FolderEntry = z.infer<typeof Entry>;
+export type Walk = z.infer<typeof Walked>;
 export type DiskOfMachine = z.infer<typeof Disk>;
 
 interface Waiting {
@@ -138,7 +158,7 @@ interface Waiting {
   fail(why: Error): void;
 }
 
-export class MachineLine {
+export class MachineLine implements LineForProjects {
   /** Why it ended, or null while it is open. */
   ended: LineEnded | null = null;
   /** `marks`: Linux made no groups for the helper, so a program that wants to hide from it can. */
@@ -182,9 +202,9 @@ export class MachineLine {
     const line = new MachineLine(child, folders, options);
     const quietMs = options.quietMs ?? MACHINE_LIMITS.quietMs;
     try {
-      const { jobsAtOnce, headChars, tailChars, outputBytes, outputsBytes, outputsMs, readBytes, pieceBytes, listed, answerMs } = MACHINE_LIMITS;
+      const { jobsAtOnce, headChars, tailChars, outputBytes, outputsBytes, outputsMs, readBytes, pieceBytes, listed, walkedBytes, mediaFileBytes, answerMs } = MACHINE_LIMITS;
       const limits = {
-        jobs: jobsAtOnce, headChars, tailChars, outputsMs, readBytes, pieceBytes, listed, quietMs,
+        jobs: jobsAtOnce, headChars, tailChars, outputsMs, readBytes, pieceBytes, listed, walkedBytes, mediaFileBytes, quietMs,
         jobMs: options.jobMs ?? answerMs, outputBytes: options.outputBytes ?? outputBytes, outputsBytes: options.outputsBytes ?? outputsBytes,
       };
       const { way } = await line.ask('hello', { folder: folders.work, outputs: folders.outputs, limits }, Hello);
@@ -358,6 +378,42 @@ export class MachineLine {
       rest = rest.subarray(start);
     }
     await send(rest, true);
+  }
+
+  /**
+   * Many small files at once below `base`, which is made if it is not there. Each gets its name only when all of it is there,
+   * and those that `isGone` are taken away. Gives the ones that were refused.
+   */
+  async fill(base: string, files: readonly FillFile[], { signal }: { signal?: AbortSignal } = {}): Promise<{ path: string; why: RefusalCode }[]> {
+    if (!files.every(({ path }) => isBelow(path))) throw new Error('This is no way to a file in this folder.');
+    const bytes = files.reduce((sum, file) => sum + ('data' in file ? file.data.length : 0), 0);
+    if (files.length > MACHINE_LIMITS.fillFiles || bytes > MACHINE_LIMITS.fillBytes) throw new Refused('too_big');
+    const sent = files.map((file) => {
+      if (!('data' in file)) return file;
+      const { buffer, byteOffset, length } = file.data;
+      return { ...file, data: Buffer.from(buffer, byteOffset, length).toString('base64') };
+    });
+    const { no } = await this.ask('fill', { path: base, files: sent }, Filled, { signal });
+    if (no.some(([at], i) => at >= files.length || (i > 0 && at <= no[i - 1]![0]))) this.odd();
+    return no.map(([at, why]) => ({ path: files[at]!.path, why }));
+  }
+
+  /**
+   * What is in `base` and in the folders below it, by the order of the names, part by part. `other` is also what cannot be
+   * opened there. How the names in `skip` are written, large or small, does not matter. Every answer goes further than the
+   * one before, but a helper that lies has names without end: whoever asks counts them up to `walkedNames`.
+   */
+  async walk(base: string, { skip, after, signal }: { skip: readonly string[]; after?: string; signal?: AbortSignal }): Promise<Walk> {
+    if (after !== undefined && !isBelow(after)) throw new Error('This is no way to a file in this folder.');
+    const walk = await this.ask('walk', { path: base, skip: skip.map((name) => name.toLowerCase()), after }, Walked, { signal });
+    let last = orderOf(after ?? '');
+    for (const { path } of walk.entries) {
+      const here = orderOf(path);
+      if (here <= last) this.odd();
+      last = here;
+    }
+    if (!walk.isAll && walk.entries.length === 0) this.odd();
+    return walk;
   }
 
   /**

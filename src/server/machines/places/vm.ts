@@ -12,7 +12,7 @@ import { Msb, MsbFailed, type MsbOptions } from '../msb.js';
 import { freeBytes, LINUX, MSB_VERSION, NEEDED_BYTES, prepare, systemOf, thisComputer, whatIsMissing, type Computer, type PrepareOptions } from '../prepare.js';
 import { bringUp, bytesOnDisk, isItself, machineDir, programFile, readPrepared, removeFolder, removeTree, vmFolder, type Prepared, type VmFolder } from '../vm-folder.js';
 import { checkedFor, networkNow, tryWall, wallCheck, type NetworkNow, type WallOptions } from '../wall-check.js';
-import { PlaceTrouble, type MachineSettings, type MakeStep, type Place } from './types.js';
+import { PlaceTrouble, type MachineSettings, type MakeStep, type Place, type PlaceStates, type StateToGoTo } from './types.js';
 
 /**
  * A small computer inside this one, with a kernel of its own, run by microsandbox. Whatever that program says about itself
@@ -47,10 +47,17 @@ export interface NewMachine {
  * How every machine is made, and the only place that says so. Never in here: folders of this computer, ports, sockets,
  * keys, a proxy, a look into encrypted traffic, rules by name, and whatever the program itself calls dangerous.
  */
-export function flagsFor({ ref, image, size }: NewMachine): string[] {
+export const flagsFor = ({ ref, image, size }: NewMachine): string[] => [image, '--name', ref, ...wallFlags(size)];
+
+/** The name of the only one in a group. Each state has a group of its own, so that each can be deleted for itself. */
+const MEMBER = 's';
+/** For one that is made from a state. The program would take what is missing here from the state, so nothing is missing. */
+export const flagsBack = (group: string, { ref, size }: NewMachine): string[] =>
+  ['--from-snapshot', group, '--checkpoint', MEMBER, '--name', ref, ...wallFlags(size)];
+
+/** The same for all of them, wherever their disk comes from. */
+function wallFlags(size: MachineSize): string[] {
   return [
-    image,
-    '--name', ref,
     // What "Prepare" has not loaded is not loaded now.
     '--pull', 'never',
     '--cpus', String(size.processors),
@@ -154,6 +161,22 @@ const OFF = ['Stopped', 'Crashed', 'Created'];
 /** Those of conversations. The others are tried and deleted within a minute. */
 const OWN = /^vm-[A-Za-z0-9][\w.-]{0,79}$/;
 const TRIED = /^try-(\d+)-[0-9a-f]{8}$/;
+/** What a state is called here: `<machine>-s<8 letters>`, and its group like a machine. */
+const STATE = /^([A-Za-z0-9][\w.-]{0,68})-s[0-9a-f]{8}$/;
+const groupOf = (state: string): string => {
+  if (!STATE.test(state)) throw new Error('This is no state of a workspace.');
+  return `vm-${state}`;
+};
+/** Left where saving was ended. The program works in these until a state is whole, and never comes back to them. */
+const LEFT = /^\.(?:capture|group-new)-/;
+const GroupsSchema = z.array(z.object({ name: z.string() }));
+const KeptSchema = z.tuple([
+  z.object({
+    name: z.literal(MEMBER), scope: z.literal('disk'), availability: z.literal('ready'), image_ref: z.string(), size_bytes: count,
+    snapshot_id: z.string().regex(/^snap_[0-9a-f]+$/),
+  }),
+]);
+type Kept = z.infer<typeof KeptSchema>[0];
 
 function isRunning(pid: number): boolean {
   try {
@@ -262,9 +285,9 @@ export function vmPlace(options: VmOptions): VmPlace {
   const find = async (msb: Msb, name: string) => (await listAll(msb)).find((one) => one.name === name);
 
   /** Makes one that is on, and only when it is exactly as it was asked for. */
-  async function create(msb: Msb, machine: NewMachine, signal?: AbortSignal): Promise<void> {
+  async function create(msb: Msb, machine: NewMachine, signal?: AbortSignal, flags = flagsFor(machine)): Promise<void> {
     try {
-      await msb.must(['create', ...flagsFor(machine)], within(MAKE_MS, signal));
+      await msb.must(['create', ...flags], within(MAKE_MS, signal));
       if (!(await find(msb, machine.ref))?.isOn) throw new MsbFailed('create', 'it says that all is well, and there is no machine that is on');
       const differs = whatDiffers(await msb.must(['inspect', machine.ref, '--format', 'json'], within(LOOK_MS, signal)), machine);
       if (differs.length > 0) throw new MsbFailed('create', `not as it was asked for: ${differs.join(', ')}`);
@@ -275,10 +298,13 @@ export function vmPlace(options: VmOptions): VmPlace {
     }
   }
 
+  /** One line for each program that runs on this computer now: its number and its command. */
+  const commandsNow = async (): Promise<string[]> =>
+    (await promisify(execFile)('/bin/ps', ['-axww', '-o', 'pid=,command='], { maxBuffer: 16 * 1024 ** 2 })).stdout.split('\n');
+
   /** The processes that are machines. Their path and their name stand in their command. */
   async function processesOf(ref: string | null): Promise<number[]> {
-    const { stdout } = await promisify(execFile)('/bin/ps', ['-axww', '-o', 'pid=,command='], { maxBuffer: 16 * 1024 ** 2 });
-    return stdout.split('\n').flatMap((line) => {
+    return (await commandsNow()).flatMap((line) => {
       const [, pid, command = ''] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
       const isMachine = command.startsWith(`${programFile(folder)} machine `) && (ref === null || ` ${command} `.includes(` --name ${ref} `));
       return pid && isMachine ? [Number(pid)] : [];
@@ -380,6 +406,101 @@ export function vmPlace(options: VmOptions): VmPlace {
   };
   const inspect = (msb: Msb, ref: string): Promise<string> => msb.must(['inspect', ref, '--format', 'json'], within(LOOK_MS));
 
+  // States
+
+  const snapshots = path.join(folder.state, 'snapshots');
+  const groups = async (msb: Msb): Promise<string[]> =>
+    GroupsSchema.parse(JSON.parse(await msb.must(['snap', 'ls', '--format', 'json'], within(LOOK_MS)))).map(({ name }) => name);
+  /** What the program says about the one in a group. Rejects when there is none, or when it is not whole. */
+  const keptIn = async (msb: Msb, group: string, ms = LOOK_MS): Promise<Kept> =>
+    KeptSchema.parse(JSON.parse(await msb.must(['snap', 'ls', group, '--format', 'json'], within(ms))))[0];
+
+  /** The program does not delete what it has not finished. Only folders of its own, and never what lies behind a link. */
+  async function removeKept(name: string): Promise<void> {
+    const at = path.join(snapshots, name);
+    if (isItself(at)) await removeTree(at);
+  }
+
+  async function mayReturn(msb: Msb, { id, state, size }: StateToGoTo): Promise<{ group: string; machine: NewMachine }> {
+    const group = groupOf(state);
+    const machine: NewMachine = { ref: `vm-${id}-b${randomBytes(4).toString('hex')}`, image: ready().image, size };
+    if (STATE.exec(state)![1] !== id || !OWN.test(machine.ref)) throw new Error('This is no state of that workspace.');
+    if (!(await groups(msb)).includes(group)) throw new PlaceTrouble('gone', 'This is not kept any more.');
+    const kept = await keptIn(msb, group);
+    if (kept.image_ref !== machine.image) throw new PlaceTrouble('old_rules', 'This was kept with an older version of the workspace.');
+    if (kept.size_bytes !== size.diskGb * GB) throw new MsbFailed('snap ls', `its disk has ${kept.size_bytes} bytes, and not ${size.diskGb} GB`);
+    const parts = (await fs.promises.readdir(path.join(snapshots, group, kept.snapshot_id, 'layers'))).length;
+    if (parts >= MACHINE_LIMITS.mostLayers) throw new MsbFailed('snap ls', `its disk is put together from ${parts} parts`);
+    return { group, machine };
+  }
+
+  const states: PlaceStates = {
+    async save(ref, state, signal) {
+      const group = groupOf(state);
+      const of = `vm-${STATE.exec(state)![1]}`;
+      if (ref !== of && !(ref.startsWith(`${of}-b`) && /^[0-9a-f]{8}$/.test(ref.slice(of.length + 2)))) throw new Error('This is no state of that workspace.');
+      const msb = msbNow();
+      // It would work as well, but each time its disk would get one more part.
+      if ((await known(msb, ref)).isOn) throw new Error('A workspace is kept only while it is off.');
+      signal.throwIfAborted();
+      const { err } = await msb.run(['snap', 'create', group, '--sandbox', ref, '--name', MEMBER, '-q'], within(MAKE_MS, signal));
+      // It can be whole although the program was ended. How that ended says nothing, only what is there now.
+      const isKept = await keptIn(msb, group, signal.aborted ? SHORT_LOOK_MS : LOOK_MS).then(() => true, () => false);
+      if (isKept) return;
+      signal.throwIfAborted();
+      throw new MsbFailed('snap create', err);
+    },
+
+    look: async (o) => void (await mayReturn(msbNow(), o)),
+
+    async back(o) {
+      const { signal } = o;
+      assertAllowed();
+      const msb = msbNow();
+      const { group, machine } = await mayReturn(msb, o);
+      signal?.throwIfAborted();
+      await create(msb, machine, signal, flagsBack(group, machine));
+      try {
+        await switchOff(msb, machine.ref);
+      } catch (error) {
+        await destroy(msb, machine.ref).catch(() => undefined);
+        throw error;
+      }
+      return machine.ref;
+    },
+
+    async drop(state) {
+      const group = groupOf(state);
+      const msb = msbNow();
+      if ((await groups(msb)).includes(group)) {
+        // Newer ones may have grown from it. They are whole without it. With `-q` nobody would hear why it refuses.
+        const one = await msb.run(['snap', 'rm', group, '--checkpoint', MEMBER, '--force'], within(LOOK_MS));
+        const all = await msb.run(['snap', 'rm', group, '--all'], within(LOOK_MS));
+        if ((await groups(msb)).includes(group)) {
+          throw new PlaceTrouble('stays_on', 'What was kept of the workspace could not be deleted.', new MsbFailed('snap rm', `${one.err} ${all.err}`));
+        }
+      }
+      await removeKept(group);
+    },
+
+    async list() {
+      if (!readPrepared(folder)) return [];
+      return (await groups(msbNow())).map((name) => name.slice('vm-'.length)).filter((state, i, all) => STATE.test(state) && all.indexOf(state) === i);
+    },
+
+    bytes: (state) => bytesOnDisk(path.join(snapshots, groupOf(state))),
+
+    async sweep(tag) {
+      if (!readPrepared(folder) || !isItself(snapshots)) return;
+      const isOurs = (name: string): boolean => name.startsWith(`vm-${tag}-`) && STATE.test(name.slice('vm-'.length));
+      const found = (await fs.promises.readdir(snapshots)).filter((name) => LEFT.test(name) || isOurs(name));
+      // What lies there while nobody saves belongs to nobody. Another AI-Collab may use the same folder, and be saving now.
+      if (found.length === 0 || (await commandsNow()).some((command) => command.includes(`${programFile(folder)} snap create `))) return;
+      const whole = await groups(msbNow());
+      for (const name of found) if (!whole.includes(name)) await removeKept(name);
+    },
+  };
+
   /** So much of the disk as this computer has to give. */
   function fitted(size: MachineSize): MachineSize {
     const room = Math.floor((free() - MACHINE_LIMITS.leastFreeBytes) / GB);
@@ -396,6 +517,7 @@ export function vmPlace(options: VmOptions): VmPlace {
   const place: VmPlace = {
     kind: 'vm',
     folder,
+    states,
     prepared: () => readPrepared(folder),
     isReady: () => readyNow() !== null,
 

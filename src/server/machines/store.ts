@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { MACHINE_LIMITS, type GivenFile, type MachineEnd, type MachineSize, type MachineStep, type MachineTool, type MadeFile, type StepState, type ThreadMachine } from '../../shared/machines.js';
+import { MACHINE_LIMITS, type AnswerProject, type GivenFile, type MachineEnd, type MachineSize, type MachineStep, type MachineTool, type MadeFile, type StepState, type ThreadMachine } from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
 import type { DbClient } from '../db/client.js';
+import type { UnseenAnswer } from './project/types.js';
 
 /** The machine of one conversation. */
 export interface MachineRecord {
@@ -72,6 +73,10 @@ export interface NewAnswer {
   runId: string;
   messageId: string;
   agent: ProviderId;
+  /** How the machine was right before the question: a state, `empty`, or why nobody can say. */
+  before?: string | null;
+  /** The project that is in the machine. */
+  project?: AnswerProject | null;
 }
 
 interface AnswerRow {
@@ -79,6 +84,20 @@ interface AnswerRow {
   sentBytes: number | null;
   endedBy: MachineEnd | null;
   moreMade: number;
+  project: AnswerProject | null;
+}
+
+/** What going back has to know of an answer. */
+export interface AnswerPlace {
+  messageId: string;
+  machineId: string;
+  runId: string;
+  agent: ProviderId;
+  /** How the machine was before its question: a state, `empty`, or why nobody can say. Null: nobody kept anything then. */
+  before: string | null;
+  takenBackAt: number | null;
+  isRelay: boolean;
+  hadSteps: boolean;
 }
 
 type MachineRow = Omit<MachineRecord, 'size'> & { size: string | null };
@@ -88,6 +107,11 @@ const MACHINE = `SELECT m.id, m.thread_id AS threadId, COALESCE(t.title, '') AS 
   m.sent_bytes AS sentBytes, m.made_at AS madeAt, m.used_at AS usedAt FROM machines m LEFT JOIN threads t ON t.id = m.thread_id`;
 const STEP = `SELECT id, message_id AS messageId, agent_id AS agent, tool, why, command, state, exit_code AS exitCode, tail,
   started_at AS startedAt, ended_at AS endedAt FROM machine_steps`;
+const ANSWER_PLACE = `SELECT a.message_id AS messageId, a.machine_id AS machineId, a.run_id AS runId, a.agent_id AS agent, a.before_state AS before,
+    a.taken_back_at AS takenBackAt, COALESCE(r.mode = 'relay', 0) AS isRelay, EXISTS (SELECT 1 FROM machine_steps s WHERE s.message_id = a.message_id) AS hadSteps
+  FROM machine_answers a LEFT JOIN runs r ON r.id = a.run_id`;
+const toPlace = (row: Omit<AnswerPlace, 'isRelay' | 'hadSteps'> & { isRelay: number; hadSteps: number }): AnswerPlace =>
+  ({ ...row, isRelay: row.isRelay === 1, hadSteps: row.hadSteps === 1 });
 const MADE = `SELECT id, thread_id AS threadId, message_id AS messageId, name, bytes, stored, made_at AS madeAt FROM made_files`;
 
 /** A message can wait for days, and its files wait with it. */
@@ -142,20 +166,36 @@ export class MachineStore {
     });
   }
 
+  /** A new one, and nothing is in it. The way back to how it was before that stays, and with it what has left it until then. */
   made(id: string, ref: string, size: MachineSize, now: number): void {
     this.db.transaction(() => {
       this.db.run('DELETE FROM machine_files WHERE machine_id = ?', id);
       this.db.run('DELETE FROM machine_results WHERE machine_id = ?', id);
       this.db.run(
-        'UPDATE machines SET ref = ?, size_json = ?, bytes = 0, sent_bytes = 0, made_at = ?, used_at = ? WHERE id = ?',
+        `UPDATE machines SET ref = ?, size_json = ?, bytes = 0, sent_bytes = CASE WHEN undo_state IS NULL THEN 0 ELSE sent_bytes END,
+           made_at = ?, used_at = ?, same_state = 'empty' WHERE id = ?`,
         ref, JSON.stringify(size), now, now, id,
       );
     });
   }
 
-  /** It is gone, and the conversation gets a new one with its next question. */
+  /** It is gone, and the conversation gets a new one with its next question. What the owner did before with going back is over with it. */
   unmade(id: string): void {
-    this.db.run('UPDATE machines SET ref = NULL, size_json = NULL, bytes = 0, sent_bytes = 0 WHERE id = ?', id);
+    this.db.run(
+      `UPDATE machines SET ref = NULL, size_json = NULL, bytes = 0, sent_bytes = 0,
+         same_state = 'empty', undo_state = NULL, went_back_at = NULL, last_answer = NULL WHERE id = ?`,
+      id,
+    );
+  }
+
+  /** Its place calls it something else than the row says, as after a restore. No state is known to be what is in it. */
+  moved(id: string, ref: string): void {
+    this.db.run('UPDATE machines SET ref = ?, same_state = NULL, undo_state = NULL, went_back_at = NULL WHERE id = ?', ref, id);
+  }
+
+  /** Before everything that writes into it, from an AI or from the app: from now on it is like none of its states. */
+  touched(id: string): void {
+    this.db.run('UPDATE machines SET same_state = NULL WHERE id = ?', id);
   }
 
   forget(id: string): void {
@@ -194,13 +234,27 @@ export class MachineStore {
 
   // Answers
 
-  /** A second try of the same message goes on with the same row. */
+  /**
+   * A second try of the same message goes on with the same row, and still knows how it was before the first one. All answers of a
+   * run lead back to before its question, so later ones take that over, also when nobody can say how it was.
+   */
   answerBegins(o: NewAnswer, now: number): void {
-    this.db.run(
-      `INSERT INTO machine_answers (message_id, thread_id, run_id, machine_id, agent_id, started_at) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (message_id) DO UPDATE SET machine_id = excluded.machine_id, agent_id = excluded.agent_id, ended_at = NULL, ended_by = NULL`,
-      o.messageId, o.threadId, o.runId, o.machineId, o.agent, now,
-    );
+    this.db.transaction(() => {
+      const first = this.db.get<{ before: string | null }>(
+        `SELECT before_state AS before FROM machine_answers WHERE run_id = ? AND machine_id = ? AND taken_back_at IS NULL
+         ORDER BY started_at, rowid LIMIT 1`, o.runId, o.machineId,
+      );
+      const told = this.db.get<{ json: string | null }>('SELECT project_json AS json FROM machine_answers WHERE message_id = ?', o.messageId)?.json;
+      const notes = told ? (JSON.parse(told) as AnswerProject).notes : [];
+      const project = o.project ? JSON.stringify({ ...o.project, notes: [...new Set([...notes, ...o.project.notes])] }) : null;
+      this.db.run(
+        `INSERT INTO machine_answers (message_id, thread_id, run_id, machine_id, agent_id, started_at, before_state, builds_on, project_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT last_answer FROM machines WHERE id = ?), ?)
+         ON CONFLICT (message_id) DO UPDATE SET machine_id = excluded.machine_id, agent_id = excluded.agent_id, ended_at = NULL, ended_by = NULL,
+           project_json = COALESCE(excluded.project_json, project_json)`,
+        o.messageId, o.threadId, o.runId, o.machineId, o.agent, now, first ? first.before : (o.before ?? null), o.machineId, project,
+      );
+    });
   }
 
   /** `by`: why the machine ended before the answer did. `more`: finished files that nobody will see a row of. */
@@ -215,22 +269,69 @@ export class MachineStore {
 
   /** Null: this answer had no workspace. */
   answer(messageId: string): AnswerRow | null {
-    return this.db.get<AnswerRow>(
-      `SELECT thread_id AS threadId, sent_bytes AS sentBytes, ended_by AS endedBy, more_made AS moreMade FROM machine_answers WHERE message_id = ?`,
+    const row = this.db.get<Omit<AnswerRow, 'project'> & { project: string | null }>(
+      `SELECT thread_id AS threadId, sent_bytes AS sentBytes, ended_by AS endedBy, more_made AS moreMade, project_json AS project
+       FROM machine_answers WHERE message_id = ?`,
       messageId,
-    ) ?? null;
+    );
+    return row ? { ...row, project: row.project ? (JSON.parse(row.project) as AnswerProject) : null } : null;
+  }
+
+  /** Null: this answer had no workspace. */
+  placeOf(messageId: string): AnswerPlace | null {
+    const row = this.db.get<Parameters<typeof toPlace>[0]>(`${ANSWER_PLACE} WHERE a.message_id = ?`, messageId);
+    return row ? toPlace(row) : null;
+  }
+
+  /** The answers that a machine still has in it, the oldest first. */
+  standing(machineId: string): AnswerPlace[] {
+    return this.db.all<Parameters<typeof toPlace>[0]>(
+      `${ANSWER_PLACE} WHERE a.machine_id = ? AND a.taken_back_at IS NULL ORDER BY a.started_at, a.rowid`, machineId,
+    ).map(toPlace);
+  }
+
+  /** The newest of those that were taken back at this time. */
+  lastTakenBack(machineId: string, at: number): string | null {
+    return this.db.get<{ id: string }>(
+      'SELECT message_id AS id FROM machine_answers WHERE machine_id = ? AND taken_back_at = ? ORDER BY started_at DESC, rowid DESC LIMIT 1', machineId, at,
+    )?.id ?? null;
+  }
+
+  /** The newest question of its conversation, when one AI has answered it and nobody is at it any more. */
+  canAskAgain(runId: string): boolean {
+    return this.db.get(
+      `SELECT 1 FROM runs r JOIN messages q ON q.id = r.trigger_msg_id
+       WHERE r.id = ? AND r.mode = 'parallel' AND json_array_length(r.selected_agents) = 1
+         AND r.status NOT IN ('queued', 'running', 'waiting_steer', 'paused_on_error')
+         AND r.id = (SELECT id FROM runs WHERE thread_id = r.thread_id ORDER BY started_at DESC, rowid DESC LIMIT 1)`, runId,
+    ) !== undefined;
   }
 
   // Steps
 
+  /**
+   * Written down before anything is done. In the same moment the machine is like none of its states, its last work is that of this
+   * answer, and what the answer changes in a project there is still to be looked at, also when nobody sees its end.
+   */
   startStep(o: NewStep, now: number): MachineStep {
     const id = newId('w');
-    this.db.run(
-      `INSERT INTO machine_steps (id, machine_id, thread_id, run_id, message_id, agent_id, tool, why, command, state, started_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)`,
-      id, o.machineId, o.threadId, o.runId, o.messageId, o.agent, o.tool, o.why.slice(0, MACHINE_LIMITS.whyChars),
-      cut(o.command, MACHINE_LIMITS.stepTailBytes, 'start'), now,
-    );
+    const unseen: UnseenAnswer = { runId: o.runId, messageId: o.messageId, agent: o.agent };
+    this.db.transaction(() => {
+      this.touched(o.machineId);
+      this.db.run('UPDATE machines SET last_answer = ? WHERE id = ?', o.messageId, o.machineId);
+      this.db.run(
+        `UPDATE machine_projects SET unseen_json = json_insert(unseen_json, '$[#]', json(?))
+         WHERE thread_id = ? AND state = 'in' AND made_at = (SELECT made_at FROM machines WHERE id = ?)
+           AND NOT EXISTS (SELECT 1 FROM json_each(unseen_json) WHERE json_extract(value, '$.messageId') = ?)`,
+        JSON.stringify(unseen), o.threadId, o.machineId, o.messageId,
+      );
+      this.db.run(
+        `INSERT INTO machine_steps (id, machine_id, thread_id, run_id, message_id, agent_id, tool, why, command, state, started_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)`,
+        id, o.machineId, o.threadId, o.runId, o.messageId, o.agent, o.tool, o.why.slice(0, MACHINE_LIMITS.whyChars),
+        cut(o.command, MACHINE_LIMITS.stepTailBytes, 'start'), now,
+      );
+    });
     return this.step(id)!;
   }
 
@@ -256,10 +357,12 @@ export class MachineStore {
     return this.db.all<MachineStep>(`${STEP} WHERE machine_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?`, machineId, most);
   }
 
-  /** The newest first, without those before `since`. */
+  /** The newest first, without those before `since` and those that were taken back by going back. */
   lastCommands(machineId: string, since: number, most: number): MachineStep[] {
     return this.db.all<MachineStep>(
-      `${STEP} WHERE machine_id = ? AND started_at >= ? AND tool = 'workspace_run' ORDER BY started_at DESC, rowid DESC LIMIT ?`, machineId, since, most,
+      `${STEP} AS s WHERE machine_id = ? AND started_at >= ? AND tool = 'workspace_run'
+         AND NOT EXISTS (SELECT 1 FROM machine_answers a WHERE a.message_id = s.message_id AND a.taken_back_at >= s.started_at)
+       ORDER BY started_at DESC, rowid DESC LIMIT ?`, machineId, since, most,
     );
   }
 
@@ -318,6 +421,10 @@ export class MachineStore {
   /** The message that a run answers. */
   questionOf(runId: string): string | null {
     return this.db.get<{ id: string | null }>('SELECT trigger_msg_id AS id FROM runs WHERE id = ?', runId)?.id ?? null;
+  }
+  /** What the owner wrote there. Empty when it was only a picture or a file. */
+  textOf(runId: string): string {
+    return this.db.get<{ text: string }>('SELECT q.content AS text FROM runs r JOIN messages q ON q.id = r.trigger_msg_id WHERE r.id = ?', runId)?.text ?? '';
   }
 
   /** What each of them is called in the machine, as far as it is there. */

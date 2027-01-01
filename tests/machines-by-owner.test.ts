@@ -112,6 +112,114 @@ describe('the end of everything', () => {
   }, 20_000);
 });
 
+describe('the one of a conversation', () => {
+  /** A workspace that was gone back with, with two moments and with a project in it. */
+  async function withMoments(w: Awaited<ReturnType<typeof world>>, title: string) {
+    const one = await w.used(title);
+    const states = w.vm.place.states!;
+    const ids = [`${one.id}-s00000001`, `${one.id}-s00000002`];
+    for (const id of ids) {
+      await states.save(one.ref, id, new AbortController().signal);
+      w.g.db.run(`INSERT INTO machine_states (id, machine_id, saved_at, bytes, made_at, size_json, files_json, results_json) VALUES (?, ?, 1, 1, 1, '{}', '[]', '[]')`, id, one.id);
+    }
+    w.g.db.run(
+      `INSERT INTO machine_projects (thread_id, project_id, folder_path, folder_name, state, yes_at, made_at) VALUES (?, 'p1', '/shop', 'shop', 'in', 1, 1)`, one.threadId,
+    );
+    const base = path.join(w.config.dataDir, 'bases', one.threadId);
+    fs.mkdirSync(base, { recursive: true });
+    fs.writeFileSync(path.join(base, 'x.pack'), 'x');
+    return { ...one, ids, base };
+  }
+
+  it('says which project is in it, and whether there is anything to go back to', async () => {
+    const w = await world();
+    await w.vm.place.prepare();
+    w.setUp();
+    const mine = await withMoments(w, 'Mine');
+    const other = await w.used('Other');
+    const all = new Map((await w.own.list()).map((one) => [one.id, one]));
+    expect(all.get(mine.id)).toMatchObject({ project: 'shop', hasMoments: true });
+    expect(all.get(other.id)).toMatchObject({ project: null, hasMoments: false });
+    // A project that is chosen and not in there yet is not in it, nor one that was in another machine.
+    w.g.db.run('UPDATE machine_projects SET made_at = 5');
+    expect((await w.own.list()).find(({ id }) => id === mine.id)).toMatchObject({ project: null });
+  }, 60_000);
+
+  it('is still there after it went back to the beginning, and can be deleted with its moments', async () => {
+    const w = await world();
+    const { vm, g, own } = w;
+    await vm.place.prepare();
+    w.setUp();
+    const mine = await withMoments(w, 'Mine');
+    const other = await w.used('Other');
+    for (const { id, ref } of [mine, other]) {
+      await vm.place.remove(ref);
+      g.store.unmade(id);
+    }
+    const all = await own.list();
+    // The other one has nothing in it and nothing to go back to.
+    expect(all.map(({ id }) => id)).toEqual([mine.id]);
+    expect(all[0]).toMatchObject({ isOn: false, hasMoments: true, project: null });
+    await own.remove(all[0]!);
+    expect(await vm.place.states!.list()).toEqual([]);
+    expect(await own.list()).toEqual([]);
+  }, 60_000);
+
+  it('goes with its moments, with every machine that holds its name, and with what is kept of its project', async () => {
+    const w = await world();
+    const { vm, g, own } = w;
+    await vm.place.prepare();
+    w.setUp();
+    const mine = await withMoments(w, 'Mine');
+    const other = await withMoments(w, 'Other');
+    // As when the app is just going back with it.
+    await vm.place.states!.back({ id: mine.id, state: mine.ids[0]!, size: SIZE });
+    await own.remove(mine);
+    expect((await vm.place.list()).map(({ ref }) => ref)).toEqual([other.ref]);
+    expect((await vm.place.states!.list()).sort()).toEqual(other.ids);
+    expect(g.store.list().map(({ id }) => id)).toEqual([other.id]);
+    expect(g.db.all('SELECT thread_id AS id FROM machine_projects')).toEqual([{ id: other.threadId }]);
+    expect([mine.base, other.base].map((dir) => fs.existsSync(dir))).toEqual([false, true]);
+    expect(g.store.switchOf(mine.threadId)).toMatchObject({ isOn: false });
+  }, 60_000);
+
+  it('stays known while the program does not answer, and one part that does not go does not hold up the others', async () => {
+    const w = await world();
+    const { vm, g, own } = w;
+    await vm.place.prepare();
+    w.setUp();
+    const mine = await withMoments(w, 'Mine');
+    const place: VmPlace = { ...vm.place, list: () => Promise.reject(new Error('it does not answer')), isReady: () => false };
+    await expect(new OwnMachines(g.db, w.config, place).remove(mine)).rejects.toThrow('it does not answer');
+    expect(g.store.get(mine.id)).not.toBeNull();
+    vm.goesWrong({ 'snap rm': { nothing: 2 } });
+    await expect(own.remove(mine)).rejects.toMatchObject({ why: 'stays_on' });
+    expect(await vm.place.list()).toEqual([]);
+    expect(await vm.place.states!.list()).toHaveLength(1);
+    await own.remove(mine);
+    expect(await vm.place.states!.list()).toEqual([]);
+  }, 60_000);
+
+  it('with all of them go all moments, but not those of another AI-Collab in the same folder', async () => {
+    const w = await world();
+    const { vm, g, own, config } = w;
+    await vm.place.prepare();
+    w.setUp();
+    const mine = await withMoments(w, 'Mine');
+    const otherPath = path.join(g.root, 'other.db');
+    const other = new DbClient(otherPath);
+    later(() => other.close());
+    const theirs = writeSetup(other, { ...config, paths: { ...config.paths, dbPath: otherPath } }, { place: 'vm', agents: ['claude'], size: SIZE, wall: GOOD }, 1);
+    const id = `${theirs.tag}-one`;
+    await vm.place.states!.save(await vm.place.make({ id, size: SIZE }), `${id}-s00000001`, new AbortController().signal);
+    await own.removeAll();
+    expect(await vm.place.states!.list()).toEqual([`${id}-s00000001`]);
+    expect((await vm.place.list()).map(({ ref }) => ref)).toEqual([`vm-${id}`]);
+    expect(g.db.all('SELECT * FROM machine_projects')).toEqual([]);
+    expect(fs.existsSync(mine.base)).toBe(false);
+  }, 60_000);
+});
+
 describe('making it', () => {
   it('leaves nothing when it is stopped while it looks at the wall, and keeps what was there before', async () => {
     const { vm, g, config, setUp } = await world();

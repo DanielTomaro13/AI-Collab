@@ -1,11 +1,14 @@
+import fs from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isClosedOff, needsYes, WALL_WAYS, type MachineSize, type WallCheck } from '../../shared/machines.js';
 import type { ProviderId } from '../../shared/types.js';
 import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
+import { madeDirOf } from './keeper.js';
 import { PlaceTrouble, type MakeStep } from './places/types.js';
 import type { VmPlace } from './places/vm.js';
 import { forgetSetup, isElsewhere, isShared, lowerSetup, readSetup, writeSetup, writeWall, type SetupRecord } from './setup.js';
+import { StateRows } from './states.js';
 import { MachineStore, type MachineRecord } from './store.js';
 import { isOurs, isSetUp } from './vm-folder.js';
 
@@ -15,10 +18,14 @@ import { isOurs, isSetUp } from './vm-folder.js';
  * was taken away.
  */
 
-/** Of one that is made. `isOn` is null while the program that would know it is not there. */
+/** Of one that is made, or was and can come back. `isOn` is null while the program that would know it is not there. */
 export interface OwnMachine extends MachineRecord {
   threadId: string;
   isOn: boolean | null;
+  /** The name of the project whose copy is in it. */
+  project: string | null;
+  /** The owner can go back to how it was before a question. That goes with it. */
+  hasMoments: boolean;
 }
 
 export type MakingStep = MakeStep | { at: 'wall' };
@@ -145,12 +152,22 @@ export class OwnMachines {
 
   // The workspaces of the conversations
 
-  /** The last used first. One that is not made yet takes nothing and is not here. */
+  /** The last used first. One that is not made yet takes nothing and is not here, unless it only went back to how it was before that. */
   async list(): Promise<OwnMachine[]> {
     const there = this.setup() ? this.store.list() : [];
     const isOn = new Map(this.place.isReady() ? (await this.place.list()).map((one) => [one.ref, one.isOn]) : []);
+    const withMoments = new Set(new StateRows(this.db).list().map(({ machineId }) => machineId));
     return there.flatMap((one) =>
-      one.threadId === null || one.ref === null ? [] : [{ ...one, threadId: one.threadId, isOn: this.place.isReady() ? (isOn.get(one.ref) ?? false) : null }]);
+      one.threadId === null || (one.ref === null && !withMoments.has(one.id)) ? [] : [{
+        ...one, threadId: one.threadId, isOn: this.place.isReady() ? (one.ref !== null && isOn.get(one.ref) === true) : null,
+        project: one.ref === null ? null : this.projectIn(one.threadId, one.madeAt), hasMoments: withMoments.has(one.id),
+      }]);
+  }
+
+  private projectIn(threadId: string, madeAt: number): string | null {
+    return this.db.get<{ name: string }>(
+      `SELECT folder_name AS name FROM machine_projects WHERE thread_id = ? AND made_at = ? AND state = 'in'`, threadId, madeAt,
+    )?.name ?? null;
   }
 
   /** Nobody may use one any more, and what is on goes off. */
@@ -168,11 +185,37 @@ export class OwnMachines {
     if (ref !== null && this.place.isReady()) await this.end((one) => one === ref);
   }
 
-  /** With everything in it. */
+  /**
+   * With everything in it, and with every moment to go back to. The rows go first: when the app is just going back with it, it
+   * finds that out and leaves nothing behind either.
+   */
   async remove(machine: Pick<OwnMachine, 'id' | 'threadId' | 'ref'>): Promise<void> {
     await this.offIn(machine);
-    if ((await this.place.list()).some(({ ref }) => ref === machine.ref)) await this.place.remove(machine.ref!);
+    // Where the program does not answer, nothing is forgotten either.
+    await this.place.list();
     this.store.forget(machine.id);
+    this.forgetProjects([machine.threadId]);
+    await this.deleteAll((name) => name.includes(machine.id));
+  }
+
+  /** Whatever the program knows by such a name. One that does not go does not hold up the others. */
+  private async deleteAll(isMeant: (name: string) => boolean): Promise<void> {
+    const { place } = this;
+    const failed: unknown[] = [];
+    const all = [
+      ...((await place.states?.list()) ?? []).filter(isMeant).map((state) => () => place.states!.drop(state)),
+      ...(await place.list()).filter(({ ref }) => isMeant(ref)).map(({ ref }) => () => place.remove(ref)),
+    ];
+    for (const remove of all) await remove().catch((error: unknown) => failed.push(error));
+    if (failed.length > 0) throw failed[0];
+  }
+
+  /** The permission for a project, and what the app keeps to compare its copy. The folder of the owner stays as it is. */
+  private forgetProjects(threadIds: readonly string[]): void {
+    for (const threadId of threadIds) {
+      this.db.run('DELETE FROM machine_projects WHERE thread_id = ?', threadId);
+      fs.rmSync(madeDirOf(this.config.paths.basesDir, threadId), { recursive: true, force: true, maxRetries: 3 });
+    }
   }
 
   private async end(isMeant: (ref: string) => boolean, appMs = APP_MS): Promise<void> {
@@ -196,12 +239,13 @@ export class OwnMachines {
     if (!setup && !this.hasLeftover()) return;
     if (setup && this.isShared()) {
       await this.off();
-      for (const { ref } of await place.list()) if (ref.includes(setup.tag)) await place.remove(ref);
+      await this.deleteAll((name) => name.includes(setup.tag));
     } else {
       // The program may be broken. The place then ends them without it.
       if (setup) await this.off().catch(() => undefined);
       await place.removeAll();
     }
+    this.forgetProjects(db.all<{ id: string }>('SELECT thread_id AS id FROM machine_projects').map(({ id }) => id));
     if (setup) forgetSetup(db, setup);
   }
 }

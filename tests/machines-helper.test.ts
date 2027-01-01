@@ -208,6 +208,27 @@ for (const way of ['groups', 'marks'] as const) {
       for (const job of ['w_1', 'w_2', 'w_4']) expect(await m.line.look(job)).toMatchObject({ state: 'stopped' });
     });
 
+    it('waits for the output of a command that has ended, also when the computer is too busy to hand it on', async () => {
+      const m = await open();
+      const at = tempDir();
+      // What hands the output on is stopped for a while, as if it had no turn.
+      const stop = (job: string) => [
+        `own="$(ps -o pgid= -p $$ | tr -d ' ')"`,
+        `number="$(ps -ax -o pid= -o pgid= -o comm= | awk -v own="$own" '$2 == own && $3 ~ /(^|\\/)cat$/ { print $1 }')"`,
+        `kill -STOP "$number" && echo "$number" > '${at}/new-${job}' && mv '${at}/new-${job}' '${at}/${job}.pid'; echo ${job}`,
+      ].join('\n');
+      // Several, because the moment in which it goes on and ends is short.
+      const jobs = ['w_1', 'w_2', 'w_3', 'w_4'];
+      const answers = Promise.all(jobs.map((job) => m.line.run(job, stop(job))));
+      const numbers = Object.values(await numbersIn(at, jobs));
+      await sleep(600);
+      for (const number of numbers) {
+        process.kill(number, 'SIGCONT');
+        await sleep(30);
+      }
+      expect(await answers).toMatchObject(jobs.map((job) => ({ state: 'ended', code: 0, head: `${job}\n`, goesOn: false })));
+    });
+
     it('answers thousands of quick commands, each with its own output, and keeps nothing of them', { timeout: 180_000 }, async () => {
       const m = await open();
       const opened = (): number => fs.readdirSync(`/proc/${m.child.pid}/fd`).length;

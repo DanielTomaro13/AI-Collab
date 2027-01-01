@@ -66,7 +66,8 @@ export interface ToolCallDetail extends ToolCallView { args: [string, string][];
 export type OwnerAct =
   | { do: 'use'; thread: string | null; connection: string }   // null: the next conversation this device starts
   | { do: 'answer'; call: string; digest: string; answer: 'once' | 'always' }
-  | { do: 'schedule_on'; task: string; digest: string };       // Library: a task that uses a connection; digest of its ceiling
+  | { do: 'schedule_on'; task: string; digest: string }        // Library: a task that uses a connection; digest of its ceiling
+  | { do: 'project_in'; thread: string | null; project: string; media: boolean };   // a copy into the workspace; media: with pictures, fonts and sounds; null as above
 export interface OwnerProof { clientData: string; authData: string; signature: string }                  // base64url
 export type AnswerBody = { answer: 'no'; why?: string } | { answer: 'once' | 'always'; digest: string; proof: OwnerProof };
 export type AnswerResult = 'taken' | 'already' | 'over' | 'other' | 'proof_old' | 'proof_wrong' | 'no_key';

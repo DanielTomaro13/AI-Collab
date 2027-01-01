@@ -12,6 +12,7 @@ import { AiWorkspace } from '../src/web/components/machines/AiWorkspace.js';
 import { GivenFiles } from '../src/web/components/machines/GivenFiles.js';
 import { openMade } from '../src/web/lib/open-made.js';
 import { WorkspaceDone, WorkspaceEnded } from '../src/web/components/machines/WorkspaceAnswer.js';
+import { WorkspaceFiles } from '../src/web/components/machines/WorkspaceFiles.js';
 import { WorkspaceList } from '../src/web/components/machines/WorkspaceList.js';
 import { MessageCard } from '../src/web/components/MessageCard.js';
 import { api } from '../src/web/lib/api.js';
@@ -265,7 +266,7 @@ describe('below an answer', () => {
   it('draws no answer again while the owner types, where nothing changed in the workspace', async () => {
     let drawn = 0;
     const seen = { ...message, get status() { return (drawn += 1), message.status; } };
-    const turns = { runs: new Set<string>(), given: [] };
+    const turns = { runs: new Set<string>(), without: new Map(), given: [] };
     const card = createElement('div', null, createElement(MessageCard, { message: seen, onToast: () => {} }), createElement(GivenFiles, { messageId: 'm' }));
     // What is around it is new each time, as in the app.
     const draw = (runs = turns) =>
@@ -274,7 +275,7 @@ describe('below an answer', () => {
     const first = drawn;
     await draw();
     expect([first > 0, drawn]).toEqual([true, first]);
-    await draw({ runs: new Set([message.runId!]), given: [] });
+    await draw({ ...turns, runs: new Set([message.runId!]) });
     expect(drawn).toBeGreaterThan(first);
   });
 
@@ -354,6 +355,32 @@ describe('the list of workspaces', () => {
     machines.setup = { ...SETUP, wall, isOn: false };
     await list();
     expect(button('Check again')).toBeUndefined();
+  });
+});
+
+describe('the files of a workspace', () => {
+  const files = async (names: string[], state: 'awake' | 'waking' | 'asleep', online = true) => {
+    const look = vi.spyOn(machinesApi, 'look').mockResolvedValue({
+      kind: 'folder', entries: names.map((name) => ({ name, kind: 'file' as const, bytes: 1, changedAt: 1 })), next: null,
+    } as never);
+    await show(createElement(WorkspaceFiles, {
+      id: 'm', path: '', overview: { machines: [{ id: 'm', state }] } as never, online, act: (async () => true) as never, onOpenFiles: () => {}, onToast: () => {},
+    }), {});
+    return look;
+  };
+
+  it('stay on screen while a question gets it ready, and are read again after sleep and when the phone is back', async () => {
+    await files(['one.txt'], 'awake');
+    expect(place.textContent).toContain('one.txt');
+    for (const state of ['waking', 'awake'] as const) await files(['two.txt'], state);
+    expect(place.textContent).not.toContain('two.txt');
+    await files(['two.txt'], 'asleep');
+    expect(place.textContent).toContain('two.txt');
+    await files(['three.txt'], 'asleep', false);
+    await files(['three.txt'], 'awake', false);
+    expect(place.textContent).not.toContain('three.txt');
+    await files(['three.txt'], 'awake');
+    expect(place.textContent).toContain('three.txt');
   });
 });
 

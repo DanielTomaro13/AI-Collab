@@ -1,4 +1,6 @@
-import type { ProviderId } from './types.js';
+import { CHANGE_LIMITS, type FileReason, type NotCopied } from './changes.js';
+import type { OwnerProof } from './connections.js';
+import type { ProviderId, RunRecord } from './types.js';
 
 /**
  * A machine is a computer of its own for the AIs of one conversation. On the screen it is called a workspace. In the code
@@ -9,7 +11,8 @@ const KB = 1024;
 const MB = 1024 * KB;
 const GB = 1024 * MB;
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 /** How much there may be of each. None of these numbers has been measured with real work yet, so they all stand here. */
 export const MACHINE_LIMITS = Object.freeze({
@@ -75,6 +78,37 @@ export const MACHINE_LIMITS = Object.freeze({
   /** Below this much free space on the Mac nothing is started, and what runs is stopped. Looked at every so often. */
   leastFreeBytes: 5 * GB,
   lookAtSpaceMs: 10_000,
+
+  // The copy of a project in it. For files and texts the limits of every other copy count: `CHANGE_LIMITS`
+  /** So long an answer waits to hear what has changed on the Mac since. Later it does without. */
+  lookAtMacMs: 2_000,
+  /** Pictures, fonts and sounds: each of them, and all together. */
+  mediaFileBytes: 25 * MB,
+  mediaBytes: 100 * MB,
+  /** Small files that go in with one request. */
+  fillFiles: 500,
+  fillBytes: 512 * KB,
+  /** Content that the helper counts for one answer, so that it still answers in time. Names in one answer: `listed`. */
+  walkedBytes: 64 * MB,
+  walkedNames: 100_000,
+  gitMs: 4 * MINUTE,
+  /** More than so many files gone, and more than half of all: then nothing counts as deleted, on either side. */
+  goneFiles: 20,
+
+  // Going back
+  /** For each workspace, the newest ones, and for so long. */
+  statesKept: 5,
+  stateDays: 14,
+  /** Keeping one ends by itself after this, because a question may be waiting. */
+  saveMs: 30_000,
+  /** After it failed, it is not tried again for so long. */
+  saveAgainMs: HOUR,
+  /** What is larger cannot go back. */
+  stateBytes: 10 * GB,
+  /** Going back again and again puts the disk together from ever more parts. */
+  mostLayers: 100,
+  /** One workspace together with its states. Each state counts in full. */
+  workspaceBytes: 20 * GB,
 
   // What the app keeps about a step
   keepStepsDays: 90,
@@ -258,6 +292,8 @@ export interface MachineView {
   usedAt: number;
   /** It was not used for a long time. */
   offersDelete: boolean;
+  /** There is nothing in it: it was not made yet, or it was started fresh. */
+  isEmpty?: true;
 }
 
 /** A question that waits, because one answer at a time uses a workspace. */
@@ -281,10 +317,192 @@ export interface MachinesOverview {
   bytes: number;
 }
 
+// A project in the workspace
+
+/** What the owner says yes to. `media`: also to its pictures, fonts and sounds, into which the app cannot look. */
+export interface ProjectChoice {
+  project: string;
+  media: boolean;
+  suggests: boolean;
+}
+/** Body of `POST /api/threads/:id/project`, and of `POST /api/new-thread/project` for a conversation that has not begun. */
+export type ChooseProject = ProjectChoice & { proof: OwnerProof };
+
+/** Body of `PATCH /api/threads/:id/project`. Nothing goes in or comes back by it alone: it says what the next question or look does. */
+export interface ChangeProject {
+  suggests?: boolean;
+  /** What has changed on the Mac goes in with the next question. False: not after all. */
+  bring?: boolean;
+  /** Changed on both sides: of these the one from the Mac goes in, and what an AI did in them is gone. */
+  over?: string[];
+  /** Folders out of `ProjectLook.tooMany`. The looks after it compare only these, until everything fits again. */
+  part?: string[];
+  /** A new copy with the next question, after the workspace was lost or most of the project is gone there. */
+  putAgain?: true;
+  /** What the owner did not want is offered by the next look once more. */
+  again?: true;
+}
+
+/** A folder as it would go in now. Nothing was sent anywhere yet. */
+export interface ProjectOffer {
+  project: string;
+  name: string;
+  files: number;
+  bytes: number;
+  /** Goes in only with a yes for it, so it counts neither above nor below. */
+  media: { files: number; bytes: number };
+  /** Stays out either way. */
+  leftOut: NotCopied;
+  /** Goes in, although the Finder does not show it, because its name or that of a folder around it begins with a dot. */
+  dotted?: { files: number; some: string[] };
+  /** May use the workspace, but may not read files. They answer without the workspace then. */
+  without: ProviderId[];
+  /** Why it cannot go in. `nothing`: every single file stays out. `gone`: the folder is not where it was. */
+  no?: 'too_large' | 'nothing' | 'gone';
+  /** To sign for `{ do: 'project_in' }`, without and with `media`. Null: this device cannot say yes, or it cannot go in at all. */
+  challenges: { text: string; media: string } | null;
+}
+
+/** The project of a conversation, for the screen. */
+export interface ProjectHere {
+  project: string;
+  name: string;
+  /**
+   * `wanted`: goes in with the next question. `lost`: the workspace in which it was is gone. `out`: taken out, or to be chosen
+   * again after a restore. That is told only as long as the workspace in which it was is there, because some may not work in that.
+   */
+  state: 'wanted' | 'in' | 'out' | 'lost';
+  suggests: boolean;
+  /** Its folder in the folder of the workspace. Another name than on the Mac, where that one cannot be used. */
+  inside?: string;
+  putIn?: { at: number; files: number };
+  /**
+   * Since it went in or was brought in. `changed`: so many can be brought in. `both`: there and in the workspace, so these stay as
+   * they are and do not count among the others. Absent: nothing.
+   */
+  onMac?: { changed: number; both: string[] };
+  /** Taps that count with the next question. */
+  wish?: { bring: boolean; over: string[] };
+  /** Something was done in the workspace, and nobody has looked yet what changed. */
+  isUnseen: boolean;
+  /** What the last look found, apart from what is on the card. Absent: nothing to say. */
+  look?: ProjectLook;
+  /** On the Mac, to compare with. */
+  keptBytes: number;
+}
+
+export interface ProjectLook {
+  /** Changed in the workspace and cannot come back, each with its reason. At most `CHANGE_LIMITS.notCopiedListed`. */
+  stays: { path: string; why: FileReason; isNew: boolean }[];
+  /** So many more. */
+  moreStay: number;
+  /** New ones that Git ignores there. */
+  ignored: number;
+  /** Not suggested. `agent`: that AI may not. `off`: `suggests` is. `closed`: the folder is closed for changes on the Mac. */
+  held: { agent: ProviderId; files: number; why: 'agent' | 'off' | 'closed' }[];
+  /** The owner did not take them, and they are still there. */
+  notTaken: number;
+  /** Nothing was fetched, because it is too much for one look. An empty `folder`: the files at the top. */
+  tooMany?: {
+    files: number;
+    groups: { folder: string; files: number }[];
+    /** So many more folders, which have their turn later. */
+    moreGroups?: number;
+    /** What was chosen did not fit beside so many files that wait on the card. */
+    waiting?: number;
+  };
+  /** Most of it is gone in the workspace, so nothing is suggested. */
+  isMostGone: boolean;
+}
+
+/** Answer of `POST /api/threads/:id/project/find`. False: nothing new to look at. What is new comes with the changes. */
+export interface ProjectFound {
+  isNew: boolean;
+}
+
+/** What the owner is told of the project at one answer. It stays there. */
+export interface AnswerProject {
+  name: string;
+  files: number;
+  /** What went in for this answer, and what did not. */
+  notes: string[];
+}
+
+// Going back
+
+/** Where a tap on "Go back" leads. */
+export interface BackTo {
+  /** The workspace will be as it was then. */
+  at: number;
+  /** What is taken back by it. */
+  answers: number;
+  steps: number;
+  /** A Relay goes back to before its question, because its answers belong together. */
+  isRelay?: true;
+  /** What was applied to this one stays. `isAnew`: it is not in that moment, so it goes in with the next question. */
+  project?: { name: string; isAnew: boolean };
+  /** A copy that is in that moment, although the owner has taken it out since. It is deleted before the next answer. */
+  deletes?: string;
+}
+/** At an answer. `why`: there is no way back to before it. `gone`: there was one. */
+export type BackHere = (BackTo & { canTryAgain: boolean }) | { why: 'no_room' | 'too_large' | 'failed' | 'gone' };
+
+/** One line on the page of a workspace. `title`: of the question before which it was so. `agent`: who worked there after it first. */
+export interface Moment extends BackTo {
+  /** The message to go back to before. */
+  to: string;
+  title: string;
+  agent: ProviderId;
+}
+export interface UndoBack {
+  /** How it was then comes back: right before the owner went back. */
+  at: number;
+  /** What was done since, and is taken back by it. */
+  answers: number;
+}
+export interface Moments {
+  /** The newest first. */
+  list: Moment[];
+  wentBackAt?: number;
+  undo?: UndoBack;
+  /** The most that they take on the Mac. */
+  bytes: number;
+}
+
+export const MOMENTS_GO_TOO = 'The moments you can go back to go too.';
+/**
+ * What else goes when a workspace is deleted, for the question before it: in the app, on the page on the Mac and in the Terminal.
+ * `projects`: the names of those whose copies are in it, or in all that are deleted together. Empty: nothing else.
+ */
+export function deletedToo({ projects, hasMoments }: { projects: readonly string[]; hasMoments: boolean }): string {
+  const names = [...new Set(projects)];
+  const copies = names.length > 1
+    ? 'The copies of your projects go too. Your folders on the Mac stay as they are.'
+    : names.map((name) => `The copy of “${name}” goes too. Your folder on the Mac stays as it is.`).join('');
+  return [copies, hasMoments ? MOMENTS_GO_TOO : ''].filter(Boolean).join(' ');
+}
+
+/** Body of `POST /api/machines/:id/back`. `to`: a message, to before its answer. `again`: its question is asked again after that. */
+export type GoBack = { to: string; again?: true } | { undo: true };
+/** Answer to it. `run`: only with `again`. Null: it went back, but the question was not asked. */
+export interface WentBack {
+  at: number;
+  run?: RunRecord | null;
+}
+
 /** Comes as `machine.updated` to a conversation each time it stands differently with its workspace. */
 export interface MachineNews {
   machine: MachineView | null;
   wait: MachineWait | null;
+  /** Absent: no project was chosen here. */
+  project?: ProjectHere;
+  /** There are moments to go back to, and a copy of the project can be in them. */
+  hasMoments?: true;
+  /**
+   * `Moments.wentBackAt`. Absent: never. When it is another one than before, other answers are taken back now, so a screen asks for
+   * what it shows of them once more. That is how a second device hears of it.
+   */
+  wentBackAt?: number;
 }
 
 /** The page of one workspace. */
@@ -297,6 +515,9 @@ export interface MachineDetail extends MachineView {
   lines: string;
   /** The newest first. */
   steps: MachineStep[];
+  project?: ProjectHere;
+  /** Absent: where it runs there is no going back. */
+  moments?: Moments;
 }
 
 /** What an answer did in a workspace. */
@@ -309,6 +530,14 @@ export interface MachineAnswer {
   sentBytes: number | null;
   /** The workspace ended before the answer did. After `time` a tap goes on: `goOnText`. */
   endedBy?: MachineEnd;
+  /** The project that was in it. */
+  project?: AnswerProject;
+  /** Before this answer. Absent: nothing to say about it. */
+  back?: BackHere;
+  /** What it did there is not there any more, because the owner went back. */
+  takenBackAt?: number;
+  /** At the newest one that was taken back, as long as that can be undone. */
+  undo?: UndoBack;
 }
 
 /** What only takes away. Whatever gives more is done on the Mac. */
@@ -404,13 +633,17 @@ export const LINE_END_WORDS: Record<LineEnd, string> = {
  * Why a workspace could not start, or why it ended before the answer did. `stopped`: by the owner. `taken`: the owner does not
  * want it to be used any more, by this AI or here. `time`: an answer may use it only for so long. `mac_full`, `all_full`: no room on the Mac, or not for more workspaces. `away`: it does not
  * answer. `closed`: something on the Mac has to be looked at first, and the words say what. `app`: the app itself ends.
+ * `project`: the copy of the project did not go in or is not there any more, so nothing was asked. The words say why: `projectMissingWords`.
  */
-export type MachineEnd = 'stopped' | 'taken' | 'time' | 'mac_full' | 'all_full' | 'away' | 'closed' | 'app';
+export type MachineEnd = 'stopped' | 'taken' | 'time' | 'mac_full' | 'all_full' | 'away' | 'closed' | 'app' | 'project';
 
 /** What a tap on "Go on" sends, to the AI that began. */
 export const GO_ON = 'Go on';
 
-const FILES_STAY = 'The files are still there.';
+/** Behind most reasons why a workspace ended. It is not true any more once the owner went back to before that answer. */
+export const FILES_STAY = 'The files are still there.';
+/** Whatever the reason, an answer that ended because of the project ends with this. By it the screen knows such an answer. */
+export const NOTHING_ASKED = 'Nothing was asked.';
 /** Read by the owner. */
 export const MACHINE_END_WORDS: Record<MachineEnd, string> = {
   stopped: `You stopped the workspace. ${FILES_STAY}`,
@@ -421,6 +654,22 @@ export const MACHINE_END_WORDS: Record<MachineEnd, string> = {
   away: `The workspace does not answer. ${FILES_STAY}`,
   closed: `The workspace stays closed until you have looked at it on your Mac: ${MACHINES_COMMAND}`,
   app: `The workspace was switched off, because AI-Collab stopped on your Mac. ${FILES_STAY}`,
+  project: `The project is not in the workspace. ${NOTHING_ASKED}`,
 };
+
+/** `lost`: the workspace is a new one. `gone`: the folder is not on the Mac. `full`: no room in the workspace. */
+export type ProjectMissing = 'lost' | 'too_many_files' | 'too_much_data' | 'gone' | 'full' | 'failed';
+/** Read by the owner, in the place of an answer. */
+export function projectMissingWords(name: string, why: ProjectMissing): string {
+  const words: Record<ProjectMissing, string> = {
+    lost: `The workspace is new, so “${name}” is not in it any more.`,
+    too_many_files: `“${name}” did not go in. It has more than ${CHANGE_LIMITS.copyFiles.toLocaleString('en-US')} files now.`,
+    too_much_data: `“${name}” did not go in. It has more than ${CHANGE_LIMITS.copyBytes / 1_000_000} MB now.`,
+    gone: `“${name}” was not found on your Mac, so it did not go in.`,
+    full: `The workspace is full, so “${name}” did not go in.`,
+    failed: `“${name}” could not be put in.`,
+  };
+  return `${words[why]} ${NOTHING_ASKED}`;
+}
 export const macFullWords = (freeBytes: number): string =>
   `Your Mac has ${Math.max(0, Math.floor(freeBytes / GB))} GB left. The workspace needs ${MACHINE_LIMITS.leastFreeBytes / GB}.`;

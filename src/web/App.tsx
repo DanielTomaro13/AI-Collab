@@ -147,6 +147,8 @@ import { MemoryHere, ShowAi } from './lib/ais-context.js';
 import { useAisSheet } from './lib/use-ais-sheet.js';
 import { useMemory } from './lib/use-memory.js';
 import { useSchedules } from './lib/use-schedules.js';
+import { findStopped, mayWorkThere, whyWithout } from './lib/projects.js';
+import { choiceOf, projectState, type NewProject } from './lib/use-project.js';
 import { useWorkspaces, whatHappened, WorkspaceHere, WorkspaceOfTurns, type WorkspaceHereState } from './lib/use-workspaces.js';
 import { agentsAtLimit, intentOf as intentOfMessage } from './lib/waiting.js';
 import { countWorking, describeChange, describeWorkElsewhere } from './lib/work.js';
@@ -198,6 +200,7 @@ import { ConnectionSwitches } from './components/connections/ConnectionSwitches.
 import { QuestionBar } from './components/connections/QuestionBar.js';
 import { ToolCallsHere } from './components/connections/UsedCalls.js';
 import { ChosenLine } from './components/library/ChosenLine.js';
+import { ProjectOnMac } from './components/machines/ProjectOnMac.js';
 import { AisSheet } from './components/ais/AisSheet.js';
 import { LibrarySheet } from './components/library/LibrarySheet.js';
 import { ScheduleSheet, type EditedSchedule } from './components/schedules/ScheduleSheet.js';
@@ -404,7 +407,7 @@ export function App() {
   const [waiting, setWaiting] = useState<WaitingMessage | null>(null);
   const waitingAskRef = useRef(0);
   /** The workspace of a conversation that does not exist yet. */
-  const [newMachine, setNewMachine] = useState<ThreadMachine | null>(null);
+  const [newMachine, setNewMachine] = useState<(ThreadMachine & { project?: NewProject }) | null>(null);
   /** Files that are on the Mac already, so that a message tried again does not send them twice. */
   const givenRef = useRef(new WeakMap<File, { threadId: string; file: GivenFile }>());
   const [extras, setExtras] = useState<ConversationExtras>(NO_EXTRAS);
@@ -1121,6 +1124,16 @@ export function App() {
     void refreshAccess();
   }, [canUseLiveSession, accessSheetOpen, aisSheet.open, editedSchedule, refreshAccess]);
 
+  // It says what to allow on the Mac first, and whoever comes back from there finds it as it is now.
+  useEffect(() => {
+    if (!canUseLiveSession || !accessSheetOpen) return;
+    const look = () => {
+      if (document.visibilityState === 'visible') void refreshAccess();
+    };
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
+  }, [canUseLiveSession, accessSheetOpen, refreshAccess]);
+
   // So are other AIs, while this page may stand open beside it.
   const showsAgents = modeSheetOpen || teamsSheet.open || aisSheet.open || editedSchedule !== null;
   useEffect(() => {
@@ -1744,8 +1757,10 @@ export function App() {
         }
 
         case 'machine.updated': {
-          const { machine = null, wait = null } = p as Partial<MachineNews>;
-          onWorkspaceNews(ev.threadId, { machine, wait });
+          const { machine = null, wait = null, project, hasMoments, wentBackAt } = p as Partial<MachineNews>;
+          onWorkspaceNews(ev.threadId, {
+            machine, wait, ...(project ? { project } : {}), ...(hasMoments ? { hasMoments } : {}), ...(wentBackAt === undefined ? {} : { wentBackAt }),
+          });
           break;
         }
 
@@ -2134,6 +2149,12 @@ export function App() {
     document.addEventListener('visibilitychange', look);
     return () => document.removeEventListener('visibilitychange', look);
   }, [canUseLiveSession, hasChanges, agentsWork, reloadChangesSoon]);
+  // The list of the folders is asked for more often, and says first that one is there again.
+  const waitsForFolder = changes.sets.some(({ blocked }) => blocked === 'folder_missing' || blocked === 'folder_closed');
+  const folders = JSON.stringify(access?.projects);
+  useEffect(() => {
+    if (canUseLiveSession && waitsForFolder) reloadChangesSoon();
+  }, [canUseLiveSession, waitsForFolder, folders, reloadChangesSoon]);
 
   // Messages at the bottom of the screen float above the prompt box, however tall that is.
   const dockRef = useRef<HTMLElement | null>(null);
@@ -2179,7 +2200,7 @@ export function App() {
   const newServices = {
     // One of the two at most, and the workspace is what was switched on last.
     ...(newMachine?.isOn
-      ? { machine: { knowsYou: newMachine.knowsYou } }
+      ? { machine: { knowsYou: newMachine.knowsYou, ...(newMachine.project ? { project: choiceOf(newMachine.project) } : {}) } }
       : services?.forNewThread.length
         ? { connections: services.forNewThread }
         : {}),
@@ -2229,8 +2250,20 @@ export function App() {
   /** What the Mac has not said counts as it was. Where workspaces are off, the switch of a conversation does nothing. */
   const hasWorkspace = machineHere?.isOn === true && (workspaces.overview === null || workspaces.overview.setup?.isOn === true);
   const { given: filesGiven } = workspaces;
-  const inWorkspace = useMemo(() => ({ runs: new Set(runs.filter(isInWorkspace).map(({ id }) => id)), given: filesGiven }), [runs, filesGiven]);
+  const inWorkspace = useMemo(
+    () => ({ runs: new Set(runs.filter(isInWorkspace).map(({ id }) => id)), without: whyWithout(runs), given: filesGiven }),
+    [runs, filesGiven],
+  );
   const { runs: workspaceRuns } = inWorkspace;
+  /** The copy of a folder in the workspace, here or in the next conversation. */
+  const project = projectState({
+    threadId: draftThreadId,
+    workspaces,
+    isNew: newMachine?.project ?? null,
+    onNew: (chosen) => setNewMachine((prev) => prev && { isOn: prev.isOn, knowsYou: prev.knowsYou, ...(chosen ? { project: chosen } : {}) }),
+    credentialId: services?.overview?.yesKey?.credentialId ?? null,
+  });
+  const projectHere = hasWorkspace ? project.here : null;
   /** Neither a folder nor a connection is read here any more. */
   const isApart = machineHere?.isOn === true || (draftThreadId !== null && machineHere !== null && workspaceRuns.size > 0);
   const teamNow = draftThreadId ? (currentThread?.team ?? null) : newTeam;
@@ -2316,7 +2349,7 @@ export function App() {
   /** Switches the workspace of the open conversation, or of the next one. What never goes together with it goes off. */
   const changeMachine = (isOn: boolean, knowsYou = machineHere?.knowsYou ?? false) => {
     if (!draftThreadId) {
-      setNewMachine(isOn ? { isOn, knowsYou } : null);
+      setNewMachine((prev) => (isOn ? { ...prev, isOn, knowsYou } : null));
       if (!isOn) return;
       setNewChoices((prev) => ({ ...prev, workspaceId: null, changeFiles: false }));
       for (const { id } of servicesOn) void services?.switchOff(id);
@@ -2461,7 +2494,8 @@ export function App() {
   const goesInWorkspace =
     hasWorkspace &&
     asksWorkspace &&
-    (workspaces.overview === null || nextAgents.some((id) => workspaceBlock(id, workspaces.overview!, providers) === null));
+    (workspaces.overview === null ||
+      nextAgents.some((id) => workspaceBlock(id, workspaces.overview!, providers) === null && mayWorkThere(id, projectHere, access)));
   const accessIneffective =
     !goesInWorkspace &&
     access !== null &&
@@ -2601,6 +2635,13 @@ export function App() {
     return thread;
   };
 
+  /** What the owner said yes to for the next conversation, when that began too late. It has to be chosen again. */
+  const yesIsOver = (err: unknown) => {
+    if (!(err instanceof ApiClientError) || err.problem !== 'switch_on_again') return;
+    void services?.refresh();
+    project.onNotBegun();
+  };
+
   /** What was used in a conversation stays in it, so whoever wants the other thing goes on in a new one. */
   const goOnInNew = async (withWorkspace: boolean) => {
     try {
@@ -2646,6 +2687,7 @@ export function App() {
       await refreshThreads();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not start a conversation. Try again.');
+      yesIsOver(err);
     }
   };
 
@@ -2802,6 +2844,7 @@ export function App() {
         durationMs: 6000,
       });
       if (err instanceof ApiClientError && err.problem === 'gone') void library.refresh();
+      yesIsOver(err);
       return false;
     }
   };
@@ -2847,16 +2890,22 @@ export function App() {
         pushToast(err instanceof Error ? err.message : 'Could not ask that agent. Try again.')
       );
 
-  /** Tries a run again, or asks its question of one other agent. */
-  const handleAskAgain = async (runId: string, agentId?: ProviderId) => {
+  /** A question that was asked again. False: another conversation is open now. */
+  const showRun = (raw: RunRecord): boolean => {
+    const run = normalizeRunRecord(raw);
+    if (activeThreadIdRef.current !== run.threadId) return false;
+    setRuns((prev) =>
+      prev.some((r) => r.id === run.id)
+        ? prev.map((r) => (r.id === run.id ? { ...r, ...run } : r))
+        : [...prev, run]
+    );
+    return true;
+  };
+
+  /** Tries a run again, or asks its question of one other agent. `withoutProject`: without the one in the workspace. */
+  const handleAskAgain = async (runId: string, agentId?: ProviderId, withoutProject = false) => {
     try {
-      const run = normalizeRunRecord((await api.askAgain(runId, agentId)).run);
-      if (activeThreadIdRef.current !== run.threadId) return;
-      setRuns((prev) =>
-        prev.some((r) => r.id === run.id)
-          ? prev.map((r) => (r.id === run.id ? { ...r, ...run } : r))
-          : [...prev, run]
-      );
+      if (!showRun((await api.askAgain(runId, agentId, withoutProject)).run)) return;
       pushToast(agentId ? `Asking ${agentName(agentId)}…` : 'Trying again…');
     } catch (err) {
       pushToast(
@@ -3009,7 +3058,7 @@ export function App() {
         pushToast(err.message, { durationMs: 6000 });
         // The line above the box says what of it is not there any more.
         if (err.problem === 'gone') void library.refresh();
-        if (err.problem === 'switch_on_again') void services?.refresh();
+        yesIsOver(err);
       } else if (err instanceof ApiClientError && err.status === 404 && targetThreadId) {
         handleThreadGone(targetThreadId);
       } else if (files.length > 0 && err instanceof ApiClientError && err.status === 409 && err.code !== ERROR_CODES.RUN_CONFLICT) {
@@ -3446,7 +3495,7 @@ export function App() {
 
   /** What stands behind the tab "Connections". */
   const connections = services && (
-    <ConnectionsPane connections={services} tasks={schedules.overview?.tasks} onToast={pushToast} onLowered={() => void schedules.refresh()} />
+    <ConnectionsPane connections={services} tasks={schedules.overview?.tasks} onToast={pushToast} onLowered={() => void schedules.refresh()} isForYes={librarySheet.isForYes} />
   );
 
   const openChanges = (setId: string) => {
@@ -3467,12 +3516,16 @@ export function App() {
     }, 0);
   };
   /** What the answers of this conversation say about the workspace, and the pages about all of them. */
-  const lastRunMessage = lastRun && !isRunActive(lastRun.status) ? messages.findLast((m) => m.runId === lastRun.id && m.agentId) : undefined;
+  const lastAnswers = lastRun && !isRunActive(lastRun.status) ? messages.filter((m) => m.runId === lastRun.id && m.agentId).map(({ id }) => id).reverse() : [];
   const workspaceHere: WorkspaceHereState = {
     ...workspaces,
     online: canUseLiveSession && online,
     switched: machineHere,
-    tryAfter: lastRunMessage?.id ?? null,
+    tryAfter: lastAnswers[0] ?? null,
+    lastAnswers,
+    triesAgain: workspaces.news?.project ? findStopped(runs, messages) : null,
+    project,
+    access,
     providers,
     ready: listReadyProviders(providers),
     onOpen: (id) => {
@@ -3501,6 +3554,13 @@ export function App() {
         return whatHappened(err);
       }
     },
+    onGoBack: async (machineId, to) => {
+      const went = await workspaces.goBack(machineId, to);
+      if (typeof went !== 'string' && went.run) showRun(went.run);
+      return went;
+    },
+    onAskWithoutProject: (runId) => handleAskAgain(runId, undefined, true),
+    onOpenAis: () => aisSheet.show(),
     onThread: (thread) => {
       showThread(thread);
       void refreshThreads();
@@ -3518,6 +3578,11 @@ export function App() {
 
   const showSwUpdateToast = Boolean((waitingSw || shellUpdateAvailable) && !atWork);
 
+  /** What was said while the workspace got ready stays below the answer, so nothing has to lie on the screen for it. */
+  const standsAtAnswer = (notice: string) =>
+    messages.some(({ id, runId, agentId, status }) =>
+      status !== 'streaming' && agentId !== null &&
+      (workspaces.answers[id]?.project?.notes.includes(notice) || inWorkspace.without.get(runId ?? '')?.[agentId] === notice));
   const notifications = (
     <div className="toast-stack" role="region" aria-live="polite" aria-label="Notifications">
       {showSwUpdateToast && (
@@ -3539,9 +3604,11 @@ export function App() {
           </button>
         </div>
       )}
-      {notices.map((message) => (
+      {notices.filter((message) => !standsAtAnswer(message)).map((message) => (
         <div key={message} className="toast-item">
-          <span>{message}</span>
+          <span>
+            <WithCode text={message} />
+          </span>
         </div>
       ))}
       {toasts.map((t) => (
@@ -3691,7 +3758,7 @@ export function App() {
           changeSets={changes.sets}
           toolCalls={toolCalls.calls}
           onAnswerCall={toolCalls.answer}
-          onSetUpYes={() => librarySheet.show('connections')}
+          onSetUpYes={librarySheet.showYes}
           changesOnline={canDecideChanges}
           onOpenChanges={openChanges}
           onUndoChanges={async (setId) => {
@@ -3865,6 +3932,15 @@ export function App() {
                 onToast={pushToast}
               />
             )}
+            {projectHere && !gone && !readOnly && (
+              <ProjectOnMac
+                key={draftThreadId}
+                here={projectHere}
+                online={canDecideChanges}
+                onChange={project.change}
+                onMore={() => setAccessSheetOpen(true)}
+              />
+            )}
             <ChosenLine
               entries={library.entries}
               chosen={library.chosen}
@@ -3969,6 +4045,7 @@ export function App() {
                   project={chosenProject}
                   services={hasWorkspace ? [] : services?.namesOn}
                   hasWorkspace={hasWorkspace}
+                  inWorkspace={projectHere && projectHere.state !== 'out' ? projectHere.name : undefined}
                   ineffective={accessIneffective}
                   loading={choicesLoading}
                   onOpen={() => setAccessSheetOpen(true)}
@@ -4164,6 +4241,13 @@ export function App() {
           online: canDecideChanges,
           onSwitch: (isOn) => changeMachine(isOn),
           onLetIn: (knowsYou) => changeMachine(true, knowsYou),
+          project,
+          isAnswering: isInWorkspace(activeRun),
+          onSetUpYes: () => {
+            setAccessSheetOpen(false);
+            librarySheet.showYes();
+          },
+          onToast: pushToast,
           onNew: goOnInNew,
         }}
         onChange={changeChoices}
@@ -4329,7 +4413,14 @@ export function App() {
           return null;
         }}
         onAskForChange={(file) => writeAboutChange(`${file.path}: `)}
-        onAskAgain={(file) => writeAboutChange(askAgainText(file))}
+        onAskAgain={async (file) => {
+          const here = openSet?.workspace !== undefined && projectHere?.state === 'in' ? projectHere : null;
+          const over = here?.wish?.over ?? [];
+          // The one of the Mac is not in the workspace, so it has to go in before anybody can look at it.
+          const problem = here && !over.includes(file.path) ? await project.change({ over: [...over, file.path] }) : null;
+          if (problem === null) writeAboutChange(askAgainText(file));
+          return problem;
+        }}
       />
 
       <WorkSheet

@@ -15,7 +15,7 @@ import { nextTimes, type ProblemFacts, type ScheduledTask } from '../src/shared/
 import { keepAisOff, readAis } from './restored-ais.js';
 import { keepConnectionsLow } from './restored-connections.js';
 import { keepLimitsLow, readLimits } from './restored-limits.js';
-import { keepMachinesOff, readMachines } from './restored-machines.js';
+import { keepMachinesOff, keepProjectsOut, readMachines, readProjects } from './restored-machines.js';
 import { keepMemory, readMemory } from './restored-memory.js';
 
 /** What was there before an older backup was restored. */
@@ -362,6 +362,15 @@ function keepProjectFiles(backup: DbClient): void {
   });
 }
 
+/** The restored data knows nothing of these texts any more, and the next yes to a project begins with new ones. */
+function forgetBases(basesDir: string): void {
+  try {
+    fs.rmSync(basesDir, { recursive: true, force: true, maxRetries: 3 });
+  } catch (err) {
+    process.stdout.write(`These copies of project files are not needed any more and could not be deleted: ${basesDir} (${(err as Error).message})\n`);
+  }
+}
+
 function unlinkIfExists(filePath: string): void {
   try {
     fs.unlinkSync(filePath);
@@ -454,6 +463,8 @@ async function main(): Promise<void> {
       const [limitsNow, aisNow] = isTakenBack(sourcePath) ? [null, null] : [askCurrent(dbPath, readLimits), askCurrent(dbPath, readAis)];
       notes.push(...keepLimitsLow(sourceClient, limitsNow), ...keepAisOff(sourceClient, aisNow));
       notes.push(...keepMachinesOff(sourceClient, isTakenBack(sourcePath) ? null : askCurrent(dbPath, readMachines)));
+      // What is in a workspace now is there also when a restore is taken back.
+      notes.push(...keepProjectsOut(sourceClient, fs.existsSync(dbPath) ? askCurrent(dbPath, readProjects) : []));
       if (!isTakenBack(sourcePath)) notes.push(...keepMemory(sourceClient, askCurrent(dbPath, readMemory)));
       keepProjectFiles(sourceClient);
       backupDatabase(sourceClient.db, restoredTmp);
@@ -464,6 +475,7 @@ async function main(): Promise<void> {
     keepAttachmentsAfterRestore(config.paths.attachmentsDir);
     cleanupSqliteSidecars(dbPath);
     fs.renameSync(restoredTmp, dbPath);
+    forgetBases(config.paths.basesDir);
 
     process.stdout.write(`Database restored from ${sourcePath} -> ${dbPath} (mode 0600)\n`);
     if (!endedAccess) {

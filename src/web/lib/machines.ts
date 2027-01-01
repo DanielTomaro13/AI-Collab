@@ -1,7 +1,7 @@
 import type { RunAccessSnapshot } from '../../shared/access.js';
 import { showHidden } from '../../shared/hidden-signs.js';
 import {
-  GO_ON, isClosedOff, MACHINE_END_WORDS, MACHINE_STATE_WORDS, MACHINES_COMMAND, whyClosed,
+  GO_ON, isClosedOff, MACHINE_END_WORDS, MACHINE_STATE_WORDS, MACHINES_COMMAND, NOTHING_ASKED, whyClosed,
   type MachineEnd, type MachineNews, type MachineSetup, type MachinesOverview, type MachineStep, type MachineTool, type MachineView, type MadeFile, type WallCheck,
 } from '../../shared/machines.js';
 import { inOrder, isBuiltIn, type MessageRecord, type ProviderHealth, type ProviderId, type RunRecord } from '../../shared/types.js';
@@ -122,6 +122,9 @@ export const whyStaysClosed = (setup: MachineSetup | null | undefined): string |
 
 // Why an answer had to stop
 
+/** The project, while the answer worked with it. */
+const TAKEN_OUT = /^You took “.*” out of the workspace\.$/s;
+
 /** From the words that came with it, where the Mac does not say it otherwise. Null: another reason. */
 export function endOf(words: string | null | undefined): MachineEnd | null {
   if (!words) return null;
@@ -129,6 +132,8 @@ export function endOf(words: string | null | undefined): MachineEnd | null {
   if (known) return known;
   if (words.startsWith('Your Mac has ')) return 'mac_full';
   if (words.startsWith('Your workspaces take up ')) return 'all_full';
+  if (words.endsWith(NOTHING_ASKED)) return 'project';
+  if (TAKEN_OUT.test(words)) return 'taken';
   return words.includes(MACHINES_COMMAND) || /stays closed|update first|reach the internet|in no network/.test(words) ? 'closed' : null;
 }
 

@@ -70,7 +70,7 @@ test('it is switched on, and what goes off with it is said at once', async ({ pa
 
   await expect(access.getByText('What they know about you stays out.')).toBeVisible();
   await expect(access.getByText('What was already said here goes along.')).toBeVisible();
-  await expect(access.getByText('Project folder and connections')).toBeVisible();
+  await expect(access.getByText('Connections', { exact: true })).toBeVisible();
   await expect(access.getByText('Not together with the workspace.')).toBeVisible();
   await expect(access.getByRole('radio')).toHaveCount(0);
   const gets = access.getByRole('region', { name: 'What each agent gets' });
@@ -392,6 +392,38 @@ test('all of them in one list, and what can be done with one', async ({ page }) 
   await expect(sheet.getByRole('heading', { name: 'Workspaces', level: 2 })).toBeVisible();
   await expect(aiRow(page, 'A price list as a PDF')).toHaveCount(0);
   expect(machines.machines.map(({ id }) => id)).toEqual(['m-2', 'm-3']);
+});
+
+test('a text that is read there stays on screen while the next question gets the workspace ready', async ({ page }) => {
+  const conversation = askedInWorkspace();
+  const machines = new FakeMachines(conversation).switchOn({}, { state: 'awake' });
+  const machine = machines.machines[0]!;
+  machines.files['notes.txt'] = Array.from({ length: 300 }, (_, i) => `Line ${i + 1}`).join('\n');
+  await machines.serve(page);
+  await openFake(page, conversation);
+  await openAis(page);
+  for (const name of ['Workspaces', 'A price list as a PDF', 'Files', 'notes.txt']) await aiRow(page, name).click();
+  const text = aisSheet(page).locator('.machine-file');
+  await expect(text).toContainText('Line 300');
+  // How far down it is, whatever it is that scrolls.
+  const top = () => text.evaluate((one) => Math.round(one.getBoundingClientRect().top - one.scrollTop));
+  const before = await top();
+  await text.evaluate((one) => {
+    for (let at: Element | null = one; at; at = at.parentElement) if (at.scrollHeight > at.clientHeight + 200) at.scrollTop = 3_000;
+  });
+  const read = await top();
+  expect(read).toBeLessThan(before - 500);
+  for (const state of ['waking', 'working'] as const) {
+    machine.state = state;
+    // The page asks how it stands, and has drawn that.
+    await Promise.all([page.waitForResponse(/\/api\/machines$/), page.evaluate(() => window.dispatchEvent(new Event('online')))]);
+    await page.waitForTimeout(300);
+    await expect(text).toContainText('Line 300');
+    expect(await top()).toBe(read);
+  }
+  // Asleep for longer, it says so.
+  machine.state = 'asleep';
+  await expect(text).toHaveCount(0);
 });
 
 test('a conversation takes its workspace along when it is deleted, and says so', async ({ page }) => {

@@ -1,5 +1,5 @@
 import { nameAgents } from '../src/shared/wording.js';
-import { isClosedOff, isGood, MACHINES_COMMAND, wallWords, whyClosed, type WallCheck } from '../src/shared/machines.js';
+import { deletedToo, isClosedOff, isGood, MACHINES_COMMAND, wallWords, whyClosed, type WallCheck } from '../src/shared/machines.js';
 import { loadConfig } from '../src/server/config.js';
 import { DbClient } from '../src/server/db/client.js';
 import { createLogger } from '../src/server/logger.js';
@@ -89,12 +89,19 @@ async function off(own: OwnMachines, wanted: string): Promise<string> {
   return `The workspace of "${machine.name}" is off. You can switch it on again in the conversation.\n`;
 }
 
+/** What else goes with these, behind what goes in any case. */
+function goesAlong(all: readonly OwnMachine[]): string {
+  const words = deletedToo({ projects: all.flatMap(({ project }) => (project === null ? [] : [plain(project)])), hasMoments: all.some(({ hasMoments }) => hasMoments) });
+  return words && ` ${words}`;
+}
+
 async function remove(own: OwnMachines, wanted: string, isSure: boolean): Promise<string> {
   if (wanted === 'all') {
     const isLeftover = own.hasLeftover();
     if (!isLeftover) assertSetUp(own);
-    const count = (await own.list()).length;
-    const goes = `${isLeftover ? 'What is still here from before goes, with every workspace in it. ' : count === 0 ? 'No conversation has a workspace. ' : `The ${count === 1 ? 'workspace of one conversation goes' : `workspaces of ${count} conversations go`}, with everything in ${count === 1 ? 'it' : 'them'}. `}`
+    const all = await own.list();
+    const count = all.length;
+    const goes = `${isLeftover ? 'What is still here from before goes, with every workspace in it. ' : count === 0 ? 'No conversation has a workspace. ' : `The ${count === 1 ? 'workspace of one conversation goes' : `workspaces of ${count} conversations go`}, with everything in ${count === 1 ? 'it' : 'them'}.${goesAlong(all)} `}`
       + (own.isShared() ? 'The program and Linux stay, because another AI-Collab on this Mac uses them.' : `The program and Linux go too. Together that is ${inGb(await bytesOnDisk(own.place.folder.dir))}.`);
     if (!isSure) throw new Error(`${goes} This cannot be undone. To do it: ${MACHINES_COMMAND} -- delete all --yes`);
     await own.removeAll();
@@ -102,7 +109,7 @@ async function remove(own: OwnMachines, wanted: string, isSure: boolean): Promis
   }
   assertSetUp(own);
   const machine = await one(own, wanted);
-  if (!isSure) throw new Error(`Everything in the workspace of "${machine.name}" goes. This cannot be undone. To do it: ${MACHINES_COMMAND} -- delete "${wanted}" --yes`);
+  if (!isSure) throw new Error(`Everything in the workspace of "${machine.name}" goes.${goesAlong([machine])} This cannot be undone. To do it: ${MACHINES_COMMAND} -- delete "${wanted}" --yes`);
   await own.remove(machine);
   return `The workspace of "${machine.name}" was deleted.\n`;
 }

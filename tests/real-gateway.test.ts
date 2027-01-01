@@ -11,7 +11,7 @@ import { ERROR_CODES } from '../src/shared/errors.js';
 import type { AdapterEvent, AdapterTurnRequest, ProviderAdapter } from '../src/shared/types.js';
 import { bootConnected } from './connected-engine.js';
 import { closeAll } from './engine-harness.js';
-import { callIn, PROGRAMS, programs, realAdapters, versionOf } from './real-programs.js';
+import { askedAgain, callIn, PROGRAMS, programs, realAdapters, versionOf } from './real-programs.js';
 import { argumentsFor, startStandInGemini, type DeclaredTool } from './stand-in-gemini.js';
 import { startStandInModels, type ScriptedCall } from './stand-in-models.js';
 
@@ -90,7 +90,7 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  async function turn(adapter: ProviderAdapter, gateway: TurnGateway | undefined, more: Partial<AdapterTurnRequest> = {}) {
+  async function ask(adapter: ProviderAdapter, gateway: TurnGateway | undefined, more: Partial<AdapterTurnRequest>) {
     const events: AdapterEvent[] = [];
     for await (const event of adapter.streamTurn({
       runId: 'run',
@@ -107,6 +107,9 @@ describe.runIf(Object.values(programs).some(Boolean))('the real programs and the
     }
     return events;
   }
+  /** Not a second time when one of the tools was used: every call of them is counted here. */
+  const turn = (adapter: ProviderAdapter, gateway: TurnGateway | undefined, more: Partial<AdapterTurnRequest> = {}) =>
+    askedAgain(() => ask(adapter, gateway, more), () => !gateway?.used());
   const answerOf = (events: AdapterEvent[]) => {
     const last = events.at(-1);
     return last?.type === 'done' ? last.fullText.trim() : null;

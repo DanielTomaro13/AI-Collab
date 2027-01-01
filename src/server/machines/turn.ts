@@ -5,6 +5,7 @@ import type { CallWatch, GatewayTool, ToolAnswer, TurnParts } from '../connectio
 import { MachineEnded } from './ended.js';
 import type { Hold, Woken } from './holder.js';
 import { LineEnded, patience, Refused, type JobLook } from './line.js';
+import type { ToldProject } from './project/types.js';
 import type { MachineStore } from './store.js';
 import { MACHINE_TOOL_DEFS, type MachineToolDef, type StepResult } from './tools.js';
 
@@ -18,6 +19,8 @@ export interface TurnDeps {
   /** For tests, which want to see the end of a long answer. */
   answerMs?: number;
   tools?: readonly MachineToolDef[];
+  /** The project that is in the workspace during this answer. */
+  project?: Pick<ToldProject, 'suggests' | 'staysThere'> | null;
 }
 
 export interface TurnOf {
@@ -97,7 +100,7 @@ export class MachineTurn implements TurnParts {
     }
     try {
       const result = await def.run(args, {
-        id, signal, agent: this.of.agent, line: this.woken.line, folders: this.woken.folders, jobs: this.started,
+        id, signal, agent: this.of.agent, line: this.woken.line, folders: this.woken.folders, jobs: this.started, project: this.deps.project,
       });
       this.note(id, result);
       return { text: result.text, isError: result.isError === true };
@@ -148,6 +151,11 @@ export class MachineTurn implements TurnParts {
     }
   }
 
+  /** A command that has ended can have left something that goes on. It would work into the answer of somebody else. */
+  private async stopRest(): Promise<void> {
+    if (this.started.size > 0) await this.woken.line.stopAll().catch(() => undefined);
+  }
+
   /** The answer is over. What it started ends, and what comes too late reaches nothing. `isStopped`: the machine goes off right after this. */
   async close(isStopped = false): Promise<void> {
     if (this.isOver) return;
@@ -156,7 +164,7 @@ export class MachineTurn implements TurnParts {
     if (this.woken.line.ended === null && !isStopped) {
       const limit = new AbortController();
       await Promise.race([
-        Promise.all([...this.running].map((id) => this.stopJob(id))),
+        Promise.all([...this.running].map((id) => this.stopJob(id))).then(() => this.stopRest()),
         sleep(END_MS, undefined, { ref: false, signal: limit.signal }).catch(() => undefined),
       ]);
       limit.abort();

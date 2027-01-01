@@ -356,3 +356,198 @@
     animation: none;
   }
 }
+
+/* ---- Going back ----------------------------------------------------------- */
+
+.machine-next:empty,
+.way-back-in-box:empty {
+  display: none;
+}
+
+/* What is said before it has the whole width, wherever its button stood. */
+.way-back,
+.way-back-in-box:has(> .way-back) {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+/* It would lie on the button that says yes. */
+.feed-container[data-asks-back] .live-updates-pill {
+  display: none;
+}
+
+.going-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: calc(13.5 * var(--px));
+  color: var(--text-secondary);
+}
+
+.going-back:focus,
+.machine-buttons > p:focus {
+  outline: none;
+}
+
+.taken-back {
+  margin: 6px 0;
+  font-size: calc(13.5 * var(--px));
+}
+
+.taken-back > p,
+.machine-fold-body > .machine-buttons > p {
+  flex: 1 1 calc(180 * var(--px));
+  min-width: 0;
+  margin: 0;
+}
+
+.moment-list {
+  gap: 0;
+}
+
+.moment-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+
+/* ---- A project in the workspace ------------------------------------------- */
+
+.project-choice h3,
+.project-choice p,
+.project-on-mac p,
+.project-found p,
+.project-notes p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-out:focus {
+  outline: none;
+}
+
+.project-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.project-offer.is-asking {
+  padding: 12px;
+  border: 2px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+}
+
+.project-offer .choice-row {
+  background: var(--bg-surface);
+}
+
+.project-offer .choice-row:has(input:checked) {
+  background: var(--accent-soft);
+}
+
+.project-stays-out {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.project-stays-out .changes-more ul {
+  padding: 0;
+  list-style: none;
+}
+
+.project-here {
+  flex-wrap: wrap;
+}
+
+/* The buttons go below the name before that has to break. */
+.project-here > .switch-row-text {
+  flex-basis: calc(130 * var(--px));
+}
+
+.project-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+.project-line > p {
+  flex: 1 1 calc(170 * var(--px));
+  min-width: 0;
+}
+
+.project-on-mac {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  font-size: calc(13 * var(--px));
+  line-height: 1.35;
+}
+
+/* Above the message box. With large text something of the conversation has to stay on screen. */
+.dock-inner > .project-on-mac {
+  max-height: 34dvh;
+  overflow-y: auto;
+}
+
+.project-found {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  font-size: calc(13.5 * var(--px));
+}
+
+.project-found legend {
+  padding: 0 0 8px;
+}
+
+/* It stays in the page, so that a screen reader hears what is put into it. */
+.project-found .project-said:empty {
+  margin-top: -10px;
+}
+
+.project-stays {
+  gap: 6px;
+}
+
+.project-stays > li {
+  overflow-wrap: anywhere;
+}
+
+.project-stays > li:focus {
+  outline: none;
+}
+
+.project-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+p.project-notes {
+  margin-bottom: 0;
+}
+
+:is(.project-offer, .project-line, .project-on-mac, .project-found, .project-notes) code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
