@@ -894,7 +894,11 @@ const FeedView = memo(function FeedView({
     const card = filesToLookAt > 0 ? el?.querySelector('.turn-block:last-of-type .changes-card.waiting') : null;
     if (!el || !card || typeof IntersectionObserver === 'undefined') return setFilesBelow(false);
     const observer = new IntersectionObserver(
-      ([entry]) => setFilesBelow(!entry!.isIntersecting && entry!.boundingClientRect.top > el.getBoundingClientRect().top),
+      // A busy browser tells of several places at once, and only the last one is where the card is now.
+      (entries) => {
+        const last = entries.at(-1)!;
+        setFilesBelow(!last.isIntersecting && last.boundingClientRect.top > el.getBoundingClientRect().top);
+      },
       // Its title has to be on screen, not only its edge.
       { root: el, rootMargin: '0px 0px -48px 0px' },
     );

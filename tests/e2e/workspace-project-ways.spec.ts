@@ -212,6 +212,48 @@ test('the button to what is new gives way while a yes to going back is asked for
   await expect(next).toBeVisible();
 });
 
+test('the button to what is new comes also when the browser tells of two places at once', async ({ page }) => {
+  // A busy phone reports late, and then everything since the last time, the oldest first.
+  await page.addInitScript(() => {
+    const Real = window.IntersectionObserver;
+    window.IntersectionObserver = class extends Real {
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        let waiting: IntersectionObserverEntry[] = [];
+        super((entries, observer) => {
+          if (waiting.length === 0) {
+            setTimeout(() => {
+              const all = waiting;
+              waiting = [];
+              callback(all, observer);
+            }, 400);
+          }
+          waiting.push(...entries);
+        }, options);
+      }
+    };
+  });
+  await page.setViewportSize({ width: 390, height: 560 });
+  const changes = new FakeChanges([changed('README.md')], { workspace: { tried: null } });
+  const conversation = changes.conversation(askedInWorkspace({ run: withShop(), message: { content: 'A long text.\n\n'.repeat(40) } }));
+  const all = around(conversation);
+  all.project = projectHere();
+  await changes.serve(page);
+  await openWith(page, all, conversation);
+  const next = button(page, /1 file to look at$/);
+  await page.locator('.feed-container').evaluate((feed) => feed.scrollTo(0, 0));
+  await expect(next).toBeVisible();
+  // To the card and back again, each on screen for a moment.
+  await page.locator('.feed-container').evaluate(async (feed) => {
+    const drawn = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    feed.scrollTo(0, feed.scrollHeight);
+    await drawn();
+    feed.scrollTo(0, 0);
+    await drawn();
+  });
+  await page.waitForTimeout(600);
+  await expect(next).toBeVisible();
+});
+
 test('the card finds a folder that is on the list again', async ({ page }) => {
   const changes = new FakeChanges([changed('README.md')], { workspace: { tried: null }, blocked: 'folder_missing' });
   const conversation = changes.conversation(askedInWorkspace({ run: withShop() }));
