@@ -1,0 +1,2131 @@
+name: Another computer, a third trial
+
+# A trial, not a test of this repository: does the driver of the workspaces, built as one file, work on another computer that
+# is reached only with the program `ssh`? Each job is a computer of GitHub that is thrown away afterwards, and the jobs run
+# side by side. In the first six one computer is three: the Mac, the other one with an sshd of its own, and a third one in the
+# same home network. In the last four the other computer is a fresh Linux in a container. Each finding is one line that begins
+# with RESULT. Every job prints its lines once more at its end, and the last job prints all of them. A part goes on when a point
+# fails. It reads this repository, uses no keys but the ones that it makes itself, and nothing of it stays.
+on:
+  push:
+    branches: ["claude/determined-hopper-az8e4o"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: life, image: "" }
+          - { part: idle, image: "" }
+          - { part: cut, image: "" }
+          - { part: wall, image: "" }
+          - { part: distance, image: "" }
+          - { part: clock, image: "" }
+          - { part: ubuntu22, image: "ubuntu:22.04" }
+          - { part: ubuntu24, image: "ubuntu:24.04" }
+          - { part: ubuntu26, image: "ubuntu:26.04" }
+          - { part: debian12, image: "debian:12" }
+    outputs:
+      life: ${{ steps.end.outputs.life }}
+      idle: ${{ steps.end.outputs.idle }}
+      cut: ${{ steps.end.outputs.cut }}
+      wall: ${{ steps.end.outputs.wall }}
+      distance: ${{ steps.end.outputs.distance }}
+      clock: ${{ steps.end.outputs.clock }}
+      ubuntu22: ${{ steps.end.outputs.ubuntu22 }}
+      ubuntu24: ${{ steps.end.outputs.ubuntu24 }}
+      ubuntu26: ${{ steps.end.outputs.ubuntu26 }}
+      debian12: ${{ steps.end.outputs.debian12 }}
+    env:
+      TRIAL_PART: ${{ matrix.part }}
+      TRIAL_IMAGE: ${{ matrix.image }}
+    steps:
+      - name: Look for real virtualization
+        run: |
+          if [ ! -c /dev/kvm ]; then
+            echo "::error::This computer has no /dev/kvm. Nothing was tried."
+            exit 1
+          fi
+          ls -l /dev/kvm
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js 25.x
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "25.x"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Write down the scripts
+        run: |
+          mkdir trial-parts
+          cat > trial-parts/lay-out.sh <<'LAY_OUT_SH_END'
+          #!/bin/bash
+          # Makes three computers out of one that is thrown away afterwards, and needs root for that.
+          #   "mac"    a network of its own, 192.168.77.10. The program `ssh` of the trial runs in it.
+          #   this one the other computer, 192.168.77.20. Its owner is made up, called anna, and has a password. Its sshd is a real one with PAM.
+          #   "third"  one more device in the home network, 192.168.77.30, that answers everybody who knocks.
+          # Usage: lay-out.sh <folder for what the Mac keeps> <owner of that folder> <part of the trial>
+          set -euo pipefail
+          keeps="$1"
+          owner="$2"
+          part="$3"
+          port=22022
+
+          # ---- The home network
+          ip link add home0 type bridge
+          ip addr add 192.168.77.20/24 dev home0
+          ip addr add 2001:db8:77::20/64 dev home0 nodad || echo 'No new addresses (IPv6) here.'
+          ip link set home0 up
+          for one in mac:10 third:30; do
+            name="${one%:*}"
+            ip netns add "$name"
+            ip link add "h-$name" type veth peer name lan0 netns "$name"
+            ip link set "h-$name" master home0
+            ip link set "h-$name" up
+            ip -n "$name" link set lo up
+            ip -n "$name" addr add "192.168.77.${one#*:}/24" dev lan0
+            ip -n "$name" addr add "2001:db8:77::${one#*:}/64" dev lan0 nodad || true
+            ip -n "$name" link set lan0 up
+            ip -n "$name" route add default via 192.168.77.20
+          done
+          # Docker closes forwarding, and a bridge can be asked to follow that.
+          iptables -I FORWARD 1 -i home0 -o home0 -j ACCEPT
+
+          # ---- Like a rented computer: one more card, with an address that looks public and that nobody outside ever sees
+          if [ "$part" = wall ]; then
+            # One without a wire. Where Linux has no such cards, a bridge that leads nowhere does the same.
+            ip link add card1 type dummy || ip link add card1 type bridge
+            ip addr add 44.128.77.20/24 dev card1
+            ip link set card1 up
+            # Where a provider has its helper nobody is asked here. At this one door of that address somebody of the trial answers.
+            iptables -t nat -I OUTPUT 1 -p tcp -d 168.63.129.16 --dport 8787 -j REDIRECT --to-ports 8787
+          fi
+
+          # ---- What makes a way longer. The Linux of GitHub has it in a package of its own.
+          if [ "$part" = cut ] || [ "$part" = distance ]; then
+            if ! modprobe sch_netem 2> /dev/null; then
+              { apt-get update -qq && DEBIAN_FRONTEND=noninteractive timeout 240 apt-get install -y -qq --no-install-recommends "linux-modules-extra-$(uname -r)"; } > /tmp/extra.log 2>&1 || tail -3 /tmp/extra.log
+              modprobe sch_netem || echo 'This Linux cannot make a way longer. A program of the trial does it then.'
+            fi
+          fi
+
+          # ---- The owner of the other computer, as the installer makes one: a password, and `sudo` asks for it
+          getent group sudo > /dev/null || groupadd --system sudo
+          useradd --create-home --shell /bin/bash --groups sudo anna
+          word="$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+          echo "anna:$word" | chpasswd
+          echo 'anna ALL=(ALL:ALL) ALL' > /etc/sudoers.d/trial-anna
+          chmod 0440 /etc/sudoers.d/trial-anna
+
+          # ---- A folder above all homes that hands down rights by name, as some firms and home servers have it
+          stat -c '%A %U %n' / /home
+          chmod go-w / /home
+          setfacl -d -m "u:$owner:rwx" /home
+          getfacl -cp /home | tr '\n' ' '; echo
+
+          # ---- What the Mac keeps: two pairs of keys, the key of the other computer, and here also the password of the made-up owner
+          mkdir -p "$keeps/c"
+          chmod 0700 "$keeps" "$keeps/c"
+          ssh-keygen -q -t ed25519 -N '' -C ai-collab -f "$keeps/c/key"
+          ssh-keygen -q -t ed25519 -N '' -C ai-collab -f "$keeps/c/first"
+          echo "$word" > "$keeps/word"
+
+          # ---- Its sshd, with the settings that Ubuntu brings, but on a port of its own
+          mkdir -p /etc/ssh/trial /run/sshd
+          ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/trial/host
+          cat > /etc/ssh/trial/config <<END
+          Port $port
+          HostKey /etc/ssh/trial/host
+          PidFile /run/sshd/trial.pid
+          KbdInteractiveAuthentication no
+          UsePAM ${USE_PAM:-yes}
+          X11Forwarding yes
+          PrintMotd no
+          AcceptEnv LANG LC_*
+          Subsystem sftp /usr/lib/openssh/sftp-server
+          LogLevel INFO
+          END
+          /usr/sbin/sshd -t -f /etc/ssh/trial/config
+          if [ -d /run/systemd/system ]; then
+            cat > /run/systemd/system/trial-sshd.service <<END
+          [Service]
+          ExecStart=/usr/sbin/sshd -D -f /etc/ssh/trial/config
+          KillMode=process
+          RuntimeDirectory=sshd
+          RuntimeDirectoryMode=0755
+          RuntimeDirectoryPreserve=yes
+          END
+            systemctl daemon-reload
+            systemctl start trial-sshd
+          else
+            /usr/sbin/sshd -f /etc/ssh/trial/config
+          fi
+          echo "old-pc,ai-collab-3f9a21bc $(cut -d' ' -f1,2 /etc/ssh/trial/host.pub)" > "$keeps/c/known"
+          chmod 0600 "$keeps/c/known" "$keeps/word"
+          chown -R "$owner" "$keeps"
+          for _ in $(seq 50); do
+            if ss -Hltn "sport = :$port" | grep -q .; then exit 0; fi
+            sleep 0.1
+          done
+          echo 'The sshd of the trial does not listen.' >&2
+          exit 1
+          LAY_OUT_SH_END
+          cat > trial-parts/fresh.sh <<'FRESH_SH_END'
+          #!/bin/bash
+          # Makes a fresh computer with another Linux, in a container of Docker: its owner is made up, called anna, and sshd, sudo and PAM
+          # are the ones of that Linux. Usage: fresh.sh <folder for what the Mac keeps> <image>
+          set -euo pipefail
+          keeps="$1"
+          image="$2"
+          mkdir -p "$keeps/c"
+          chmod 0700 "$keeps" "$keeps/c"
+          got=
+          for from in "$image" "public.ecr.aws/docker/library/$image"; do
+            if timeout 240 docker pull -q "$from"; then got="$from"; break; fi
+          done
+          [ -n "$got" ] || { echo "There is no $image."; exit 1; }
+          docker run -d --name old-pc --hostname old-pc --shm-size 1g --device /dev/kvm --security-opt seccomp=unconfined --security-opt apparmor=unconfined "$got" sleep infinity > /dev/null
+          there() { docker exec -i -e DEBIAN_FRONTEND=noninteractive old-pc "$@"; }
+
+          # Before anything is put on it: what comes with that Linux.
+          there sh -c '. /etc/os-release; echo "$PRETTY_NAME; $(getconf GNU_LIBC_VERSION); libstdc++6 $(dpkg-query -W -f "\${Version}" libstdc++6 2>/dev/null || echo is not there); already there:$(for p in curl wget ps awk sudo runuser useradd base64 tar sha256sum; do command -v $p >/dev/null && printf " %s" $p; done)"' > "$keeps/bare"
+          cat "$keeps/bare"
+          # What its installer would have put on it. Node asks for nothing of this.
+          there sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-server sudo wget ca-certificates procps acl $(apt-cache show sudo-rs > /dev/null 2>&1 && . /etc/os-release && [ "${VERSION_ID%%.*}" -ge 26 ] && echo sudo-rs) > /tmp/apt.log 2>&1 || { tail -20 /tmp/apt.log; exit 1; }'
+
+          word="$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+          echo "$word" > "$keeps/word"
+          there sh -c 'useradd --create-home --shell /bin/bash --groups sudo anna; useradd --create-home --shell /bin/bash bob; useradd --create-home --shell /bin/bash ubuntu 2>/dev/null
+            chpasswd; echo "ubuntu ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-trial; chmod 0440 /etc/sudoers.d/90-trial; mkdir -p /run/sshd; exec /usr/sbin/sshd' <<END
+          anna:$word
+          bob:$word
+          END
+          ssh-keygen -q -t ed25519 -N '' -C ai-collab -f "$keeps/c/key"
+          ssh-keygen -q -t ed25519 -N '' -C ai-collab -f "$keeps/c/first"
+          docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' old-pc > "$keeps/host"
+          echo "It is at $(cat "$keeps/host")."
+          FRESH_SH_END
+          cat > trial-parts/person.py <<'PERSON_PY_END'
+          # A made-up person at a made-up Terminal. `ssh` has the Terminal as its input and asks its own question there. What it gives out
+          # comes into pipes, as it comes to the app. Usage: person.py <plan as JSON> ssh ...
+          # The plan: "ssh" and "sudo" are what is typed at the first, second ... question of each, "early" is typed so many seconds after
+          # the first password without waiting for a question, "stop" is pressed when nothing more is planned. What was typed is never shown.
+          import fcntl, json, os, pty, select, subprocess, sys, termios, time
+          plan = json.loads(sys.argv[1]); args = sys.argv[2:]
+          m, s = pty.openpty(); r, w = os.pipe(); er, ew = os.pipe()
+          before = termios.tcgetattr(s)
+          # As the app does it before ssh starts: nothing that is typed is sent back.
+          quiet = termios.tcgetattr(s); quiet[3] &= ~termios.ECHO; termios.tcsetattr(s, termios.TCSANOW, quiet)
+          def own_terminal():
+              os.setsid(); fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+          began = time.monotonic(); at = lambda: round(time.monotonic() - began, 2)
+          p = subprocess.Popen(args, stdin=s, stdout=w, stderr=ew, preexec_fn=own_terminal, close_fds=True, cwd=plan['dir'], env={'PATH': '/usr/bin:/bin', 'LANG': 'C', 'HOME': '/var/empty'})
+          os.close(w); os.close(ew)
+          seen = {m: b'', r: b'', er: b''}; open_ = {m, r, er}
+          typed = {'ssh': 0, 'sudo': 0}; asked = {'ssh': 0, 'sudo': 0}; when = {'ssh': [], 'sudo': []}; early = plan.get('early'); first = None; gone = None
+          def type_(text): os.write(m, text.encode() + b'\n')
+          while time.monotonic() - began < plan.get('limit', 90):
+              ready, _, _ = select.select(list(open_), [], [], 0.03)
+              for fd in ready:
+                  try: part = os.read(fd, 65536)
+                  except OSError: part = b''
+                  if part: seen[fd] += part
+                  else: open_.discard(fd)
+              for who, count in (('ssh', seen[m].count(b'password:')), ('sudo', seen[r].count(b'AIC-ASK'))):
+                  while asked[who] < count: asked[who] += 1; when[who].append(at())
+                  if typed[who] < asked[who]:
+                      words = plan.get(who, [])
+                      time.sleep(0.15)
+                      if typed[who] < len(words): type_(words[typed[who]])
+                      elif not plan.get('wait'): os.write(m, b'\x03')
+                      typed[who] += 1
+                      if first is None: first = time.monotonic()
+              if early and first is not None and time.monotonic() - first >= early['after']: type_(early['text']); early = None
+              if p.poll() is not None:
+                  gone = gone or time.monotonic()
+                  if not ready and time.monotonic() - gone > 0.2: break
+          late = p.poll() is None
+          if late: p.kill(); p.wait()
+          termios.tcsetattr(s, termios.TCSANOW, before)
+          words = [one for one in plan.get('ssh', []) + plan.get('sudo', []) if one]
+          print(json.dumps({'code': p.returncode, 'late': late, 's': at(), 'asked': asked, 'when': when,
+              'out': seen[r].decode('latin1'), 'err': seen[er].decode('latin1'), 'terminal': seen[m].decode('latin1'),
+              'leaked': sum(seen[fd].count(one.encode()) for one in words for fd in (r, er, m))}))
+          PERSON_PY_END
+          cat > trial-parts/make.sh <<'MAKE_SH_END'
+          # Runs on the other computer, as the account that its owner signs in with. Above it stand N (the new account), I (the mark of this
+          # app), K (the public key), A (how the rights are asked for) and R (the part that needs them). First it only looks.
+          PATH=/usr/sbin:/usr/bin:/sbin:/bin; LC_ALL=C; export PATH LC_ALL
+          say() { printf '\036AIC %s\n' "$*"; }
+          has() { command -v "$1" > /dev/null 2>&1; }
+          say ready
+          why=
+          c=$(uname -m); g=$(getconf GNU_LIBC_VERSION 2> /dev/null); g=${g#glibc }
+          m=$(while read -r a b d; do [ "$a" != MemTotal: ] || echo $((b / 1024)); done < /proc/meminfo)
+          f=$(df -Pk /home 2> /dev/null | { read -r a; read -r a b d e a; echo $((e / 1048576)); })
+          p=$(grep -cE '^(vmx|svm)|^flags.* (vmx|svm)( |$)' /proc/cpuinfo 2> /dev/null)
+          if has curl; then l=curl; elif has wget; then l=wget; else l=none; fi
+          say "is $(uname -s) $c glibc=${g:-none} memory=${m:-0} free=${f:-0} flags=${p:-0} loader=$l"
+          case "$c" in x86_64|aarch64) ;; *) why="chip $c" ;; esac
+          [ "$(uname -s)" = Linux ] && [ -n "$g" ] && has useradd && has runuser || why="system"
+          [ "${m:-0}" -ge 3500 ] || why="memory ${m:-0}"
+          [ "${f:-0}" -ge 10 ] || why="space ${f:-0}"
+          [ "$l" != none ] || why=loader
+          [ -c /dev/kvm ] || why=kvm
+          if [ -n "$why" ]; then say "no $why"; exit 0; fi
+          if [ "$(id -u)" = 0 ]; then A=; fi
+          $A /bin/sh -c "eval \"\$(echo $R | base64 -d)\""
+          say "over $?"
+          MAKE_SH_END
+          cat > trial-parts/make-root.sh <<'MAKE_ROOT_SH_END'
+          # The part of it that needs the rights. Above it stand N, I and K.
+          PATH=/usr/sbin:/usr/bin:/sbin:/bin; LC_ALL=C; export PATH LC_ALL
+          umask 077
+          say() { printf '\036AIC %s\n' "$*"; }
+          say rights
+          if e=$(getent passwd "$N"); then
+            [ "$(echo "$e" | cut -d: -f5)" = "ai-collab $I" ] || { say no taken; exit 1; }
+          else
+            useradd --system --create-home --home-dir "/home/$N" --shell /bin/sh --password '*' --user-group --comment "ai-collab $I" "$N" || { say no account; exit 1; }
+          fi
+          getent group kvm > /dev/null || groupadd --system kvm
+          usermod -aG kvm "$N" && chmod 700 "/home/$N" || { say no account; exit 1; }
+          # Everything in its home folder is done as that account, and never with more rights than it has.
+          runuser -u "$N" -- /bin/sh -c 'umask 077; cd "$1" || exit 1
+            if [ -L .ssh ] || [ ! -d .ssh ]; then rm -rf .ssh; mkdir -m 700 .ssh || exit 1; fi
+            chmod 700 .ssh && rm -rf .ssh/authorized_keys .ssh/fresh && printf "restrict %s\n" "$2" > .ssh/fresh && chmod 600 .ssh/fresh && mv .ssh/fresh .ssh/authorized_keys' sh "/home/$N" "$K" || { say no key; exit 1; }
+          o=$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)
+          if runuser -u "$N" -- /bin/sh -c 'ls -A "$1"' sh "$o" > /dev/null 2>&1; then say "sees $o"; fi
+          say made
+          MAKE_ROOT_SH_END
+          cat > trial-parts/bring.sh <<'BRING_SH_END'
+          # Runs on the other computer as the account of the app. Above it stand I (the mark of this app), V (the version of Node), B (from
+          # where) and W (its fingerprints, one for each kind of chip).
+          PATH=/usr/bin:/bin:/usr/sbin:/sbin; LC_ALL=C; export PATH LC_ALL
+          umask 077
+          trap '' PIPE
+          say() { printf '\036AIC %s\n' "$*"; }
+          d="$HOME/.ai-collab-$I"
+          chmod 700 "$HOME" || { say no folder; exit 1; }
+          for one in "$d" "$d/node"; do
+            [ -d "$one" ] && [ ! -L "$one" ] || { rm -rf "$one"; mkdir -m 700 "$one"; }
+            chmod 700 "$one"
+            # Where a folder above hands down rights by name, only what is there afterwards counts.
+            [ "$(stat -c '%a %u' "$one")" = "700 $(id -u)" ] || { say no folder; exit 1; }
+          done
+          cd "$d/node" || { say no folder; exit 1; }
+          if [ -x "$V/node" ]; then say have; exit 0; fi
+          case "$(uname -m)" in aarch64) s=arm64; w=${W#* } ;; *) s=x64; w=${W%% *} ;; esac
+          rm -rf part-*
+          p="part-$$"; mkdir -m 700 "$p"
+          n="node-$V-linux-$s"; u="$B/$V/$n.tar.gz"
+          case "$B" in https:*) a='--proto =https'; b=--https-only ;; *) a=; b= ;; esac
+          if command -v curl > /dev/null 2>&1; then curl $a -fsSL --connect-timeout 20 --speed-limit 1000 --speed-time 30 -o "$p/a" "$u" &
+          elif command -v wget > /dev/null 2>&1; then wget $b -q --timeout=30 --tries=2 -O "$p/a" "$u" &
+          else say no loader; rm -rf "$p"; exit 1; fi
+          j=$!
+          trap 'kill $j 2> /dev/null; rm -rf "$d/node/$p"' EXIT
+          trap 'exit 1' HUP TERM INT
+          while kill -0 $j 2> /dev/null; do
+            # Nobody reads any more: then nothing is loaded either.
+            say bytes "$(wc -c < "$p/a" 2> /dev/null || echo 0)" 2> /dev/null || exit 1
+            sleep 1
+          done
+          wait $j || { say no download; exit 1; }
+          g=$(sha256sum "$p/a")
+          [ "${g%% *}" = "$w" ] || { say no match; exit 1; }
+          tar -xzf "$p/a" -C "$p" --strip-components=2 "$n/bin/node" || { say no space; exit 1; }
+          rm -rf "$V"; mkdir -m 700 "$V" && mv "$p/node" "$V/node" && say brought
+          BRING_SH_END
+          cat > trial-parts/run.sh <<'RUN_SH_END'
+          # Starts our program there. Above it stand I, V, L (the few lines that take it in), S (its bytes and its fingerprint), O (how
+          # long it waits) and X (who asks).
+          n="$HOME/.ai-collab-$I/node/$V/node"
+          if [ ! -x "$n" ]; then printf '\036AIC no node\n'; exit 3; fi
+          exec /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=C "$n" -e "$L" $S "$O" "$I" "$X"
+          RUN_SH_END
+          cat > trial-parts/loader.js <<'LOADER_JS_END'
+          const[n,h]=process.argv.slice(1);let b=Buffer.alloc(0);const s=process.stdin;const f=()=>{let d;while((d=s.read())!==null){b=Buffer.concat([b,d]);if(b.length>=+n){s.off("readable",f);const g=b.subarray(0,+n);const r=b.subarray(+n);if(require("crypto").createHash("sha256").update(g).digest("hex")!==h)process.exit(9);if(r.length)s.unshift(r);require("vm").compileFunction(require("zlib").gunzipSync(g).toString(),["require","exports","module"],{filename:"there"})(require,{},{});return}}};s.on("readable",f);s.on("end",()=>{if(b.length<+n)process.exit(8)});console.log("\x1eAIC go")
+          LOADER_JS_END
+          cat > trial-parts/leave.sh <<'LEAVE_SH_END'
+          # The very last act there. Above it stand I and K.
+          umask 077
+          chmod -R u+rwX "$HOME/.ai-collab-$I" 2> /dev/null
+          rm -rf "$HOME/.ai-collab-$I"
+          f="$HOME/.ssh/authorized_keys"
+          grep -vF "$K" "$f" > "$f.fresh"; chmod 600 "$f.fresh" && mv "$f.fresh" "$f"
+          printf '\036AIC left\n'
+          LEAVE_SH_END
+          cat > trial-parts/first.ts <<'FIRST_TS_END'
+          import os from 'node:os';
+          import { isPrivateAddress } from '../src/server/security/private-address.js';
+
+          /**
+           * Before the driver is there: what only another computer closes too. Its own addresses in the internet, as far as they are on
+           * one of its cards, and the one where a provider has its helper.
+           */
+          export interface Options { beatMs: number; quietMs: number; sshPort: number; tests?: { home: string; standIn: string; node: string } }
+          export const [options, id, asker] = ((all) => [JSON.parse(all[3]!) as Options, all[4]!, all[5]!] as const)(process.argv);
+
+          const own = Object.values(os.networkInterfaces()).flatMap((all) => all ?? [])
+            .filter(({ family, internal, address }) => family === 'IPv4' && !internal && !isPrivateAddress(address)).map(({ address }) => address);
+          // The program writes a single address down as a range of one. So it is given as one, and what is found again is the same.
+          export const closedToo = [...new Set(own)].sort().concat('168.63.129.16').map((address) => `deny@${address}/32`);
+          Object.assign(globalThis, { closedToo, sshPort: options.sshPort });
+          FIRST_TS_END
+          cat > trial-parts/there.ts <<'THERE_TS_END'
+          // The program on the other computer: the same driver as on the Mac, asked over its input. It comes with every connection.
+          import { asker, closedToo, id, options } from './first.js';
+          import { execFileSync } from 'node:child_process';
+          import crypto from 'node:crypto';
+          import fs from 'node:fs';
+          import os from 'node:os';
+          import path from 'node:path';
+          import { vmPlace, type VmTestOptions } from '../src/server/machines/places/vm.js';
+          import { freeBytes, LINUX_IMAGES } from '../src/server/machines/prepare.js';
+          import type { MachineSettings, Place } from '../src/server/machines/places/types.js';
+
+          process.umask(0o077);
+          const DIR = path.join(os.homedir(), `.ai-collab-${id}`);
+          const MB = 1024 ** 2;
+          const MOST_WAITING = 4 * MB;
+          const MOST_HEAD = 64 * 1024;
+          const MOST_RAW = 128 * 1024;
+          const LEAVE_MS = 60_000;
+
+          /** Only for the trial: what happened here and when, by the clock that goes on without jumps and is the same for all programs. */
+          const note = (what: string): void => fs.appendFileSync(path.join(DIR, 'notes'), `${Math.round(Number(process.hrtime.bigint() / 1_000_000n))} ${process.pid} ${asker} ${what.replace(/\s+/g, ' ')}\n`);
+
+          /** For trying this on a computer without virtualization: something that only stands in for the program. */
+          function standIn({ home, standIn: script, node }: NonNullable<typeof options.tests>): VmTestOptions {
+            const program = `#!/bin/sh\nexec '${node}' '${script}' "$0" "$@"\n`;
+            const lib = Buffer.alloc(3_000, 'library');
+            const sha256 = (of: string | Buffer): string => crypto.createHash('sha256').update(of).digest('hex');
+            const dir = path.join(DIR, 'vm');
+            if (!fs.existsSync(dir)) {
+              for (const part of ['', 'program', 'program/bin', 'program/lib']) fs.mkdirSync(path.join(dir, part), { mode: 0o700 });
+              fs.writeFileSync(path.join(dir, 'AI-Collab workspaces.txt'), 'ours');
+              fs.writeFileSync(path.join(dir, 'program/bin/msb'), program, { mode: 0o700 });
+              fs.writeFileSync(path.join(dir, 'program/lib/libkrunfw.so'), lib, { mode: 0o600 });
+              // It pretends to be closed off. Whether the real one is, only the real one can show.
+              fs.mkdirSync(path.join(dir, 'm'), { mode: 0o700 });
+              fs.writeFileSync(path.join(dir, 'm/faults.json'), '{"exec":{},"wall":"closed"}');
+            }
+            return {
+              computer: { platform: 'linux', chip: 'x64', macos: '', hasGlibc: true, virtualization: 'on' }, images: LINUX_IMAGES, hasLock: false, freeBytes: () => 100 * 1024 ** 3,
+              networkNow: async () => ({ own: [home], router: null, home: null, vpn: null, device: 'router', sign: closedToo.join() }),
+              program: { url: 'https://registry.npmjs.org/x.tgz', bytes: 1, sha512: 'x', files: [
+                { from: 'package/bin/msb', to: 'bin/msb', bytes: program.length, sha256: sha256(program), isProgram: true },
+                { from: 'package/lib/libkrunfw.so', to: 'lib/libkrunfw.so', bytes: lib.length, sha256: sha256(lib) }] },
+            };
+          }
+
+          // One at a time for each who asks. An earlier one whose connection is broken must not do anything any more.
+          const isOlder = (line: string): number[] => {
+            const [, pid, command = ''] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
+            return pid && Number(pid) !== process.pid && command.startsWith(`${process.execPath} -e `) && command.endsWith(` ${id} ${asker}`) ? [Number(pid)] : [];
+          };
+          const programs = (): string[] => execFileSync('/bin/ps', ['-axww', '-o', 'pid=,command='], { maxBuffer: 16 * MB }).toString().split('\n');
+          for (const pid of programs().flatMap(isOlder)) {
+            note(`ends ${pid}`);
+            try { process.kill(pid, 'SIGKILL'); } catch { /* It has just ended. */ }
+          }
+
+          // Whether this version may still be used is asked by the Mac. Here it always may.
+          const place = vmPlace({
+            machinesDir: path.join(DIR, 'vm'), appDataDir: '/nowhere', repoDir: '/nowhere',
+            logger: { warn: (event, details) => note(`${event} ${JSON.stringify(details)}`) },
+            tests: { ...(options.tests ? standIn(options.tests) : {}), read: async () => '{"microsandbox":{"from":"0.0.0"}}' },
+          });
+          const states = place.states!;
+
+          type Work = { signal: AbortSignal; say(step: unknown): void };
+          type Verb = (given: any[], work: Work) => Promise<unknown>; // eslint-disable-line @typescript-eslint/no-explicit-any
+          /** What this program has switched on, or may have. It ends with it. */
+          const touched = new Set<string>();
+          const touch = (ref: string): string => (touched.add(ref), ref);
+          const does: Record<string, Verb> = {
+            check: () => place.check(),
+            prepare: (_, { signal, say }) => place.prepare(say, signal),
+            make: ([spec], { say }) => (touch(`vm-${spec.id}`), place.make(spec, say)),
+            settings: ([ref]): Promise<MachineSettings> => place.settings(ref),
+            wake: ([ref]) => place.wake(touch(ref)),
+            off: ([ref]) => place.off(ref),
+            remove: ([ref]) => place.remove(ref),
+            bytes: ([ref]) => place.bytes(ref),
+            sent: ([ref]) => place.sent(ref),
+            list: () => place.list(),
+            free: async () => freeBytes(place.folder),
+            mayStart: ([wall]) => place.mayStart(wall ?? null),
+            checkWall: ([before], { signal }) => place.checkWall(before ?? null, signal),
+            removeAll: () => place.removeAll(),
+            save: ([ref, state], { signal }) => states.save(ref, state, signal),
+            look: ([o]) => states.look(o),
+            back: async ([o], { signal }) => touch(await states.back({ ...o, signal })),
+            drop: ([state]) => states.drop(state),
+            states: () => states.list(),
+            stateBytes: ([state]) => states.bytes(state),
+            sweep: () => states.sweep(id),
+          };
+
+          // ---- What is said, and what comes
+          const lines = new Map<number, ReturnType<Place['line']>>();
+          const running = new Map<number, { stop: AbortController; over: Promise<unknown> }>();
+
+          function say(head: object, raw?: Buffer): void {
+            const isFull = !process.stdout.write(raw ? Buffer.concat([Buffer.from(`${JSON.stringify({ ...head, n: raw.length })}\n`), raw]) : `${JSON.stringify(head)}\n`);
+            // While nobody takes it, nothing more is read from the workspaces.
+            if (isFull) for (const { stdout } of lines.values()) stdout!.pause();
+          }
+          process.stdout.on('drain', () => { for (const { stdout } of lines.values()) stdout!.resume(); });
+
+          function begin(number: number, verb: string, given: unknown[]): void {
+            const stop = new AbortController();
+            let last = 0;
+            const work: Work = {
+              signal: stop.signal,
+              say(step) {
+                if (performance.now() - last < 200) return;
+                last = performance.now();
+                say({ id: number, say: step });
+              },
+            };
+            const over = Promise.resolve().then(() => does[verb]!(given, work)).then(
+              (ok) => say({ id: number, ok: ok ?? null }),
+              (error: Error & { why?: string }) => {
+                const cause = error.cause instanceof Error ? error.cause.message : '';
+                note(`${verb} did not work: ${error.message} ${cause}`);
+                say({ id: number, no: error.why ?? 'other' });
+              },
+            ).finally(() => running.delete(number));
+            running.set(number, { stop, over });
+          }
+
+          function open(number: number, ref: string): void {
+            let child: ReturnType<Place['line']>;
+            try {
+              child = place.line(ref);
+            } catch {
+              return say({ l: number, end: 1 });
+            }
+            lines.set(number, child);
+            const over = (code: number | null): void => { if (lines.delete(number)) say({ l: number, end: code ?? 1 }); };
+            child.stdout!.on('data', (part: Buffer) => { for (let at = 0; at < part.length; at += MOST_RAW) say({ l: number }, part.subarray(at, at + MOST_RAW)); });
+            child.stderr!.resume();
+            child.stdin!.on('error', () => {});
+            child.once('close', over);
+            child.once('error', () => over(null));
+          }
+
+          interface Head { id?: number; do?: string; with?: unknown[]; stop?: number; open?: number; ref?: string; l?: number; n?: number; shut?: number; beat?: number }
+          function take(head: Head, raw: Buffer): void {
+            if (head.beat !== undefined) return;
+            if (head.l !== undefined) {
+              const input = lines.get(head.l)?.stdin;
+              input?.write(raw);
+              if (input && input.writableLength > MOST_WAITING) lines.get(head.l)!.kill('SIGKILL');
+            } else if (head.open !== undefined) open(head.open, head.ref!);
+            else if (head.shut !== undefined) {
+              const child = lines.get(head.shut);
+              lines.delete(head.shut);
+              child?.kill('SIGKILL');
+            } else if (head.stop !== undefined) running.get(head.stop)?.stop.abort(new Error('It was stopped.'));
+            else if (head.id !== undefined && Object.hasOwn(does, head.do ?? '')) begin(head.id, head.do!, head.with ?? []);
+            else throw new Error('a word that nobody knows');
+          }
+
+          let rest: Buffer = Buffer.alloc(0);
+          function receive(data: Buffer): void {
+            rest = rest.length > 0 ? Buffer.concat([rest, data]) : data;
+            for (;;) {
+              const at = rest.indexOf(10);
+              if (at < 0 || at > MOST_HEAD) {
+                if (rest.length > MOST_HEAD) throw new Error('a head without an end');
+                return;
+              }
+              const head = JSON.parse(rest.toString('utf8', 0, at)) as Head;
+              const bytes = head.n ?? 0;
+              if (!(bytes >= 0 && bytes <= MOST_RAW)) throw new Error('too much at once');
+              if (rest.length < at + 1 + bytes) return;
+              const raw = rest.subarray(at + 1, at + 1 + bytes);
+              rest = rest.subarray(at + 1 + bytes);
+              take(head, raw);
+            }
+          }
+
+          // ---- Who gives up, and what is off then
+          let isLeaving = false;
+          async function leave(why: string): Promise<void> {
+            if (isLeaving) return;
+            isLeaving = true;
+            note(`leaves: ${why}`);
+            const begun = [...running.values()];
+            for (const { stop } of begun) stop.abort(new Error('Nobody waits for it any more.'));
+            await Promise.all([...touched].map((ref) => place.off(ref).catch((error: unknown) => note(`off did not work: ${String(error)}`))));
+            // One that was just being made is looked at once more when that is over.
+            await Promise.race([Promise.allSettled(begun.map(({ over }) => over)), new Promise((resolve) => setTimeout(resolve, LEAVE_MS))]);
+            const on = (await place.list().catch(() => [])).filter(({ ref, isOn }) => isOn && touched.has(ref));
+            for (const { ref } of on) await place.off(ref).catch((error: unknown) => note(`off did not work: ${String(error)}`));
+            note(`all off${on.length > 0 ? `, and ${on.length} of them only at the second look` : ''}`);
+            process.exit(0);
+          }
+
+          let heard = { run: performance.now(), wall: Date.now() };
+          let asked: number | null = null;
+          process.stdin.on('data', (data: Buffer) => {
+            heard = { run: performance.now(), wall: Date.now() };
+            asked = null;
+            try {
+              if (!isLeaving) receive(data);
+            } catch (error) {
+              void leave(`it does not fit: ${String(error)}`);
+            }
+          });
+          process.stdin.on('end', () => void leave('end of its input'));
+          process.stdin.on('error', () => void leave('its input broke'));
+          process.stdout.on('error', () => void leave('nobody reads'));
+          for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) process.on(signal, () => void leave(signal));
+
+          /** The larger of two clocks counts. Where only the one on the wall is over, it may have been set: then the Mac is asked once more. */
+          setInterval(() => {
+            const [run, wall] = [performance.now() - heard.run, Date.now() - heard.wall];
+            if (run > options.quietMs) return void leave(`silence for ${Math.round(run / 1_000)} s`);
+            if (wall <= options.quietMs) return;
+            if (asked === null) {
+              asked = performance.now();
+              note(`the clock on the wall jumped by ${Math.round((wall - run) / 1_000)} s`);
+              say({ beat: 2 });
+            } else if (performance.now() - asked > 5_000) void leave('silence after a jump of the clock');
+          }, 500);
+          setInterval(() => say({ beat: 1 }), options.beatMs);
+
+          note('begins');
+          say({ up: 1, prepared: place.isReady() ? place.prepared() : null });
+          THERE_TS_END
+          cat > trial-parts/build-there.mjs <<'BUILD_THERE_MJS_END'
+          // Makes one file out of the driver of the app and the program that answers for it: node build-there.mjs <where to>
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import zlib from 'node:zlib';
+          import { build } from 'vite';
+
+          const here = import.meta.dirname;
+          const began = performance.now();
+          const helper = fs.readFileSync(path.join(here, '../src/server/machines/helper/helper.mjs'), 'base64');
+          /** What is different there. Each old text has to be found exactly once, otherwise the code of the app is another one by now. */
+          const changes = {
+            'machines/helper/start.ts': [[/^[^]*$/, `const args = ['-e', 'import("data:text/javascript;base64,${helper}")'];\nexport const helperArgs = (): readonly string[] => args;\n`]],
+            'machines/msb.ts': [[/path\.resolve\(path\.dirname\(fileURLToPath\(import\.meta\.url\)\), '[^']*'\)/, `'/nowhere/machine.sb'`]],
+            // More closed addresses, right before what is open.
+            'machines/places/vm.ts': [["`deny@any:tcp:${port}`),\n];", "`deny@any:tcp:${port}`),\n  ...(globalThis as unknown as { closedToo: string[] }).closedToo,\n];"]],
+            // One more way in: where the program `sshd` of that computer listens.
+            'machines/wall-check.ts': [
+              ["...here, onlyInside: true })),\n", "...here, onlyInside: true })),\n      ...own.slice(0, MOST_ADDRESSES).map((host): Way => ({ to: kindOf(host), host, port: (globalThis as unknown as { sshPort: number }).sshPort, say: hex('SSH-2.0-look\\r\\n') })),\n"],
+              ["{ to: 'metadata', host: '169.254.169.254', port: 80, say: WEB },", "{ to: 'metadata', host: '169.254.169.254', port: 80, say: WEB },\n      { to: 'metadata', host: '168.63.129.16', port: 80, say: WEB },"],
+            ],
+          };
+          const done = new Set();
+          const plugin = {
+            name: 'there', enforce: 'pre',
+            load(id) {
+              const name = Object.keys(changes).find((end) => id.endsWith(`/src/server/${end}`));
+              if (!name) return null;
+              done.add(name);
+              return changes[name].reduce((text, [from, to]) => {
+                const parts = text.split(from);
+                if (parts.length !== 2) throw new Error(`${name}: ${parts.length - 1} times ${String(from).slice(0, 60)}`);
+                return typeof from === 'string' ? parts.join(to) : text.replace(from, () => to);
+              }, fs.readFileSync(id, 'utf8'));
+            },
+          };
+          const out = await build({
+            configFile: false, root: path.join(here, '..'), logLevel: 'error', plugins: [plugin], ssr: { noExternal: true },
+            build: { ssr: path.join(here, 'there.ts'), write: false, minify: true, target: 'node24', rollupOptions: { output: { codeSplitting: false, format: 'cjs' } } },
+          });
+          const files = [out].flat().flatMap(({ output }) => output);
+          if (files.length !== 1 || done.size !== Object.keys(changes).length) throw new Error(`${files.length} files, ${done.size} changes`);
+          const packed = zlib.gzipSync(files[0].code);
+          fs.writeFileSync(process.argv[2], packed);
+          console.log(JSON.stringify({ bytes: files[0].code.length, packed: packed.length, ms: Math.round(performance.now() - began) }));
+          BUILD_THERE_MJS_END
+          cat > trial-parts/near.mts <<'NEAR_MTS_END'
+          // The side of "the Mac": the words for the program `ssh`, the four commands for the other computer, and the connection to our
+          // program there. Nothing that comes from there is believed or shown as it is.
+          import { spawn, type ChildProcess } from 'node:child_process';
+          import crypto from 'node:crypto';
+          import { EventEmitter } from 'node:events';
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import { performance } from 'node:perf_hooks';
+          import { PassThrough, Writable } from 'node:stream';
+
+          export interface Computer {
+            host: string;
+            port: number;
+            /** The folder with `key`, `first`, `known` and the packed program. */
+            dir: string;
+            /** 8 signs, in the name of everything that is there. */
+            id: string;
+            account: string;
+            /** Where Node is loaded from. */
+            from: string;
+          }
+          export const NODE_VERSION = 'v24.24.0';
+          const NODE_PRINTS = 'dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937 b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8';
+          export const WITHOUT_ANYTHING = { PATH: '/usr/bin:/bin', LANG: 'C', HOME: '/var/empty' };
+
+          type Words = Record<string, string | number>;
+          /** Everything is said, so that nothing comes from the settings of this computer. */
+          const OPTIONS = (c: Computer): Words => ({
+            BatchMode: 'yes', IdentitiesOnly: 'yes', IdentityAgent: 'none', IdentityFile: 'key', AddKeysToAgent: 'no',
+            PubkeyAuthentication: 'yes', PreferredAuthentications: 'publickey', PasswordAuthentication: 'no',
+            KbdInteractiveAuthentication: 'no', GSSAPIAuthentication: 'no', HostbasedAuthentication: 'no',
+            StrictHostKeyChecking: 'yes', UserKnownHostsFile: 'known', GlobalKnownHostsFile: '/dev/null',
+            KnownHostsCommand: 'none', HostKeyAlias: `ai-collab-${c.id}`, HostKeyAlgorithms: 'ssh-ed25519',
+            CheckHostIP: 'no', VerifyHostKeyDNS: 'no', UpdateHostKeys: 'no',
+            ForwardAgent: 'no', ForwardX11: 'no', ClearAllForwardings: 'yes', Tunnel: 'no', PermitLocalCommand: 'no',
+            ProxyCommand: 'none', ProxyJump: 'none', ControlMaster: 'no', ControlPath: 'none', EscapeChar: 'none',
+            RequestTTY: 'no', CanonicalizeHostname: 'no', Compression: 'no',
+            ConnectTimeout: 10, ConnectionAttempts: 1, ServerAliveInterval: 15, ServerAliveCountMax: 3,
+            TCPKeepAlive: 'yes', LogLevel: 'ERROR', User: c.account, Port: c.port,
+          });
+          export const sshArgs = (c: Computer, command: string, more: Words = {}): string[] =>
+            ['-F', '/dev/null', more.RequestTTY === 'force' ? '-tt' : '-T', ...Object.entries({ ...OPTIONS(c), ...more }).flatMap(([name, value]) => ['-o', `${name}=${value}`]), '--', c.host, command];
+
+          // ---------------------------------------------------------------- what runs there
+          const inQuotes = (text: string): string => {
+            if (text.includes("'") || /[\0\r\n]/.test(text)) throw new Error('This cannot stand between quotes.');
+            return `'${text}'`;
+          };
+          const script = (name: string, above: Record<string, string>): string =>
+            `${Object.entries(above).map(([key, value]) => `${key}=${inQuotes(value)}\n`).join('')}${fs.readFileSync(path.join(import.meta.dirname, name), 'utf8')}`;
+          const base64 = (text: string): string => Buffer.from(text).toString('base64');
+          /** No quote, no line break and no sign that a shell of the owner there could change. */
+          export const wrap = (text: string): string => `/bin/sh -c 'eval "$(echo ${base64(text)} | base64 -d)"'`;
+
+          export const makeCommand = (c: Computer, rights: 'sudo -k -p AIC-ASK' | 'sudo -n'): string => {
+            const K = fs.readFileSync(path.join(c.dir, 'key.pub'), 'utf8').split(' ').slice(0, 2).join(' ').trim();
+            const R = base64(script('make-root.sh', { N: c.account, I: c.id, K }));
+            return wrap(script('make.sh', { A: rights, R }));
+          };
+          export const bringCommand = (c: Computer): string => wrap(script('bring.sh', { I: c.id, V: NODE_VERSION, B: c.from, W: NODE_PRINTS }));
+          export const leaveCommand = (c: Computer): string =>
+            wrap(script('leave.sh', { I: c.id, K: fs.readFileSync(path.join(c.dir, 'key.pub'), 'utf8').split(' ')[1]! }));
+          const LOADER = (): string => fs.readFileSync(path.join(import.meta.dirname, 'loader.js'), 'utf8').trim();
+          const runCommand = (c: Computer, packed: Buffer, asker: string, options: object): string =>
+            wrap(script('run.sh', { I: c.id, V: NODE_VERSION, L: LOADER(), S: `${packed.length} ${crypto.createHash('sha256').update(packed).digest('hex')}`, O: JSON.stringify(options), X: asker }));
+
+          /** The lines that count. Everything else is dropped. */
+          export const marks = (text: string): string[] => [...text.matchAll(/\x1eAIC ([^\r\n]*)/g)].map((found) => found[1]!.trim());
+          /**
+           * How making the account ended, without reading a sentence of `sudo`. `asked`: how often it has asked for the password.
+           */
+          export function howMade(text: string, asked: number): string {
+            const said = marks(text);
+            const no = said.find((one) => one.startsWith('no '));
+            if (said.includes('made')) return 'made';
+            if (no) return no;
+            if (!said.includes('ready')) return 'silent';
+            return asked > 0 ? 'wrong_password' : 'not_allowed';
+          }
+
+          // ---------------------------------------------------------------- the connection
+          /** What it says is one word of a list. */
+          export class No extends Error {
+            constructor(readonly why: string, verb: string) { super(`${verb}: ${why}`); }
+          }
+          /** The same as a program of this computer, as far as the line to a workspace uses it. */
+          class FarProgram extends EventEmitter {
+            readonly stdout = new PassThrough({ highWaterMark: 1024 ** 2 });
+            readonly stderr = new PassThrough();
+            readonly stdin: Writable;
+            exitCode: number | null = null;
+            signalCode: string | null = null;
+            constructor(send: (piece: Buffer, done: () => void) => void, private readonly shut: () => void) {
+              super();
+              this.stdin = new Writable({ highWaterMark: 64 * 1024, write: (piece: Buffer, _, done) => send(piece, done), final: (done) => { this.kill(); done(); } });
+              this.stderr.end();
+            }
+            over(code: number | null, signal: string | null): void {
+              if (this.exitCode !== null || this.signalCode !== null) return;
+              [this.exitCode, this.signalCode] = [code, signal];
+              this.stdout.end();
+              this.emit('exit', code, signal);
+              this.emit('close', code, signal);
+            }
+            kill(): boolean {
+              if (this.exitCode !== null || this.signalCode !== null) return false;
+              this.shut();
+              this.over(null, 'SIGKILL');
+              return true;
+            }
+          }
+
+          export interface FarOptions { asker?: string; beatMs?: number; quietMs?: number; macQuietMs?: number; tests?: object; sshPort?: number; account?: string }
+          export class Far {
+            /** Milliseconds since ssh was started. */
+            signedInMs = 0;
+            upMs = 0;
+            prepared: unknown;
+            /** Why it is over, and when. */
+            over: { why: string; at: number } | null = null;
+            readonly isOver: Promise<string>;
+            steps = 0;
+            private finish!: (why: string) => void;
+            private id = 0;
+            private rest: Buffer = Buffer.alloc(0);
+            private readonly waiting = new Map<number, { verb: string; ok(what: unknown): void; no(error: Error): void; say?(step: unknown): void }>();
+            private readonly programs = new Map<number, FarProgram>();
+            private readonly heads: Buffer[] = [];
+            private readonly pieces: { line: number; raw: Buffer; done: () => void }[] = [];
+            private isFull = false;
+            private heard = performance.now();
+            private clock: NodeJS.Timeout | undefined;
+            private beats: NodeJS.Timeout | undefined;
+
+            private constructor(readonly ssh: ChildProcess, private readonly since: number, private readonly options: FarOptions) {
+              this.isOver = new Promise((done) => (this.finish = done));
+              ssh.stdin!.on('error', () => {});
+              ssh.stdin!.on('drain', () => { this.isFull = false; this.pump(); });
+              ssh.once('close', (code, signal) => this.end(`ssh ended with ${code ?? signal}`));
+            }
+
+            static async open(c: Computer, packed: Buffer, options: FarOptions = {}): Promise<Far> {
+              const since = performance.now();
+              const there = { beatMs: options.beatMs ?? 15_000, quietMs: options.quietMs ?? 90_000, sshPort: options.sshPort ?? c.port, ...(options.tests ? { tests: options.tests } : {}) };
+              const ssh = spawn('/usr/bin/ssh', sshArgs(c, runCommand(c, packed, options.asker ?? 'app', there)), { cwd: c.dir, env: WITHOUT_ANYTHING, detached: true, stdio: 'pipe' });
+              const far = new Far(ssh, since, options);
+              let said = '';
+              ssh.stderr!.on('data', (part: Buffer) => (said = (said + part.toString()).slice(-2_048)));
+              const first = new Promise<void>((done, fail) => {
+                let text = Buffer.alloc(0);
+                let isIn = false;
+                const late = setTimeout(() => { ssh.kill('SIGKILL'); fail(new Error('no word within 20 s')); }, 20_000);
+                void far.isOver.then((why) => { clearTimeout(late); fail(new Error(`${why}: ${said} ${marks(text.toString()).join(', ')}`)); });
+                ssh.stdout!.on('data', (part: Buffer) => {
+                  if (isIn) return void far.receive(part, () => { clearTimeout(late); done(); });
+                  text = Buffer.concat([text, part]);
+                  const at = text.indexOf('\x1eAIC go\n');
+                  if (at < 0) { if (text.length > 65_536) ssh.kill('SIGKILL'); return; }
+                  isIn = true;
+                  far.signedInMs = performance.now() - since;
+                  ssh.stdin!.write(packed);
+                  const more = text.subarray(at + 8);
+                  if (more.length > 0) far.receive(more, done);
+                });
+              });
+              await first;
+              return far;
+            }
+
+            private receive(part: Buffer, isUp: () => void): void {
+              this.heard = performance.now();
+              this.rest = this.rest.length > 0 ? Buffer.concat([this.rest, part]) : part;
+              for (;;) {
+                const at = this.rest.indexOf(10);
+                if (at < 0 || at > 65_536) return void (this.rest.length > 65_536 && this.ssh.kill('SIGKILL'));
+                const head = JSON.parse(this.rest.toString('utf8', 0, at)) as { n?: number; up?: 1; prepared?: unknown; id?: number; ok?: unknown; no?: string; say?: unknown; l?: number; end?: number; beat?: number };
+                const bytes = head.n ?? 0;
+                if (this.rest.length < at + 1 + bytes) return;
+                const raw = this.rest.subarray(at + 1, at + 1 + bytes);
+                this.rest = this.rest.subarray(at + 1 + bytes);
+                if (head.up) {
+                  this.upMs = performance.now() - this.since;
+                  this.prepared = head.prepared;
+                  this.clocks();
+                  isUp();
+                } else if (head.beat === 2) this.send({ beat: 1 });
+                else if (head.l !== undefined) {
+                  const program = this.programs.get(head.l);
+                  if (head.end !== undefined) { this.programs.delete(head.l); program?.over(head.end, null); } else program?.stdout.write(raw);
+                } else if (head.id !== undefined) {
+                  const one = this.waiting.get(head.id);
+                  if (head.say !== undefined) { this.steps += 1; one?.say?.(head.say); continue; }
+                  this.waiting.delete(head.id);
+                  if (head.no !== undefined) one?.no(new No(head.no, one.verb)); else one?.ok(head.ok);
+                }
+              }
+            }
+
+            private clocks(): void {
+              this.beats = setInterval(() => this.send({ beat: 1 }), this.options.beatMs ?? 15_000);
+              // Only the clock that never jumps: in the trial both computers have the same one on the wall.
+              this.clock = setInterval(() => {
+                if (performance.now() - this.heard < (this.options.macQuietMs ?? 45_000)) return;
+                this.end('silence');
+                this.ssh.kill('SIGKILL');
+              }, 250);
+            }
+
+            /** Requests go before pieces of files, so that “off” waits only for what ssh has taken already. */
+            private pump(): void {
+              while (!this.isFull && !this.over) {
+                const head = this.heads.shift();
+                if (head) { this.isFull = !this.ssh.stdin!.write(head); continue; }
+                const piece = this.pieces.shift();
+                if (!piece) return;
+                if (!this.programs.has(piece.line)) { piece.done(); continue; }
+                this.isFull = !this.ssh.stdin!.write(Buffer.concat([Buffer.from(`${JSON.stringify({ l: piece.line, n: piece.raw.length })}\n`), piece.raw]));
+                piece.done();
+              }
+            }
+            send(head: object): void {
+              this.heads.push(Buffer.from(`${JSON.stringify(head)}\n`));
+              this.pump();
+            }
+
+            /** One request. Nobody asks twice by themselves. */
+            ask<T>(verb: string, given: unknown[] = [], o: { say?(step: unknown): void; limitMs?: number; signal?: AbortSignal } = {}): Promise<T> {
+              if (this.over) return Promise.reject(new Error(`the connection is over: ${this.over.why}`));
+              const id = (this.id += 1);
+              return new Promise<T>((done, fail) => {
+                const late = setTimeout(() => { this.end(`no answer to ${verb}`); this.ssh.kill('SIGKILL'); }, o.limitMs ?? 120_000);
+                this.waiting.set(id, {
+                  verb, say: o.say,
+                  ok: (what) => { clearTimeout(late); done(what as T); },
+                  no: (error) => { clearTimeout(late); fail(error); },
+                });
+                o.signal?.addEventListener('abort', () => this.send({ stop: id }), { once: true });
+                this.send({ id, do: verb, with: given });
+              });
+            }
+
+            line(ref: string): ChildProcess {
+              const number = (this.id += 1);
+              const most = 64 * 1024;
+              const program = new FarProgram((piece, done) => {
+                for (let at = 0; at < piece.length; at += most) this.pieces.push({ line: number, raw: piece.subarray(at, at + most), done: at + most >= piece.length ? done : () => {} });
+                this.pump();
+              }, () => { this.programs.delete(number); if (!this.over) this.send({ shut: number }); });
+              this.programs.set(number, program);
+              this.send({ open: number, ref });
+              return program as unknown as ChildProcess;
+            }
+
+            private end(why: string): void {
+              if (this.over) return;
+              this.over = { why, at: performance.now() };
+              clearInterval(this.clock);
+              clearInterval(this.beats);
+              for (const { no } of this.waiting.values()) no(new Error(`the connection is over: ${why}`));
+              for (const program of this.programs.values()) program.over(1, null);
+              this.programs.clear();
+              this.finish(why);
+            }
+            /** As the app does it: its input is closed, and the other end leaves. */
+            async close(limitMs = 20_000): Promise<number> {
+              const since = performance.now();
+              this.ssh.stdin!.end();
+              await Promise.race([this.isOver, new Promise((done) => setTimeout(done, limitMs).unref())]);
+              if (!this.over) this.ssh.kill('SIGKILL');
+              return performance.now() - since;
+            }
+            kill(): void { this.ssh.kill('SIGKILL'); }
+          }
+          NEAR_MTS_END
+          cat > trial-parts/trial.mts <<'TRIAL_MTS_END'
+          // One file for all measurements: `tsx trial.mts <part>`. It runs in the network of "the Mac" and reaches "the other computer"
+          // only with the program `ssh`. Where it has to look without the network, it says so: `beside()`. Every finding is one line
+          // that begins with RESULT. A point that fails or takes too long is written down as such, and the next one begins.
+          import { spawn, type ChildProcess } from 'node:child_process';
+          import crypto from 'node:crypto';
+          import fs from 'node:fs';
+          import net from 'node:net';
+          import path from 'node:path';
+          import { performance } from 'node:perf_hooks';
+          import { setTimeout as sleep } from 'node:timers/promises';
+          import { z } from 'zod';
+          import { MachineLine } from '../src/server/machines/line.js';
+          import { flagsFor } from '../src/server/machines/places/vm.js';
+          import { Sender, walkAll } from '../src/server/machines/project/inside.js';
+          import { whyClosed, type WallCheck } from '../src/shared/machines.js';
+          import { bringCommand, Far, howMade, leaveCommand, makeCommand, marks, NODE_VERSION, sshArgs, WITHOUT_ANYTHING, type Computer, type FarOptions } from './near.mjs';
+
+          const PART = process.env.TRIAL_PART!;
+          const GROUP = process.argv[2]!;
+          const KEEPS = process.env.TRIAL_KEEPS!;
+          const RESULTS = path.join(KEEPS, 'results.txt');
+          const isFresh = GROUP === 'fresh';
+          const ID = '3f9a21bc';
+          const [MAC, THIRD] = ['192.168.77.10', '192.168.77.30'];
+          const PUBLIC = '44.128.77.20';
+          const c: Computer = {
+            host: process.env.TRIAL_HOST ?? (isFresh ? fs.readFileSync(`${KEEPS}/host`, 'utf8').trim() : '192.168.77.20'),
+            port: Number(process.env.TRIAL_PORT ?? (isFresh ? 22 : 22_022)),
+            dir: `${KEEPS}/c`, id: ID, account: 'ai-collab-3f9a', from: process.env.TRIAL_NODE_FROM ?? 'https://nodejs.org/dist',
+          };
+          const PASSWORD = fs.readFileSync(`${KEEPS}/word`, 'utf8').trim();
+          const PACKED = fs.readFileSync(`${KEEPS}/there.gz`);
+          const HOME = `/home/${c.account}`;
+          const DIR = `${HOME}/.ai-collab-${ID}`;
+          const STATE = `${DIR}/vm/m`;
+          const MSB = `${DIR}/vm/program/bin/msb`;
+          const NODE_THERE = `${DIR}/node/${NODE_VERSION}/node`;
+          const SIZE = { processors: 2, memoryMb: 2_048, diskGb: 5 };
+          // For trying this file on a computer without virtualization, where something stands in for the program.
+          const STAND_IN = process.env.TRIAL_STAND_IN;
+          const WORK = process.env.TRIAL_WORK ?? '/work';
+          const FOLDERS = { work: WORK, outputs: process.env.TRIAL_WORK ? `${WORK}-outputs` : '/var/lib/ai-collab/outputs' };
+          const TESTS = STAND_IN ? { home: c.host, standIn: STAND_IN, node: NODE_THERE } : undefined;
+
+          // ---------------------------------------------------------------- results
+          type Found = { how: 'OK' | 'NOT OK' | 'SEEN'; say: string };
+          const ok = (say: string): Found => ({ how: 'OK', say });
+          const bad = (say: string): Found => ({ how: 'NOT OK', say });
+          const seen = (say: string): Found => ({ how: 'SEEN', say });
+          const judge = (isOk: boolean, say: string): Found => (isOk ? ok(say) : bad(say));
+          /** What the other computer says is shown with every sign to be seen, and as one line. */
+          const plain = (text: string, most = 400): string => {
+            const line = text.replaceAll(PASSWORD, '(the password)').replace(/\s+/g, ' ').trim().replace(/[^\x20-\x7e]/g, (sign) => `<${sign.codePointAt(0)!.toString(16)}>`);
+            return line.length > most ? `${line.slice(0, most * 0.7)} ... ${line.slice(-most * 0.3)}` : line;
+          };
+          let nr = 0;
+          function write(what: string, { how, say }: Found): void {
+            const line = `RESULT ${`${PART}.${(nr += 1)}`.padEnd(12)} ${how.padEnd(7)} ${what}: ${say.replace(/\s+/g, ' ')}`;
+            console.log(line);
+            fs.appendFileSync(RESULTS, `${line}\n`);
+          }
+          async function point(what: string, limitS: number, measure: () => Promise<Found>): Promise<boolean> {
+            let timer: NodeJS.Timeout | undefined;
+            const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`took longer than ${limitS} s`)), limitS * 1_000); });
+            let found: Found;
+            try {
+              found = await Promise.race([measure(), late]);
+            } catch (error) {
+              found = bad(`FAILED, ${plain(String((error as Error)?.message ?? error), 700)}`);
+              const last = await notes().catch(() => []);
+              if (last.length > 0) console.log(`   the last words of our program there: ${last.slice(-6).map(({ text }) => plain(text, 400)).join(' | ')}`);
+            } finally {
+              clearTimeout(timer);
+            }
+            write(what, found);
+            return found.how !== 'NOT OK';
+          }
+          const s = (ms: number): string => `${(ms / 1_000).toFixed(ms < 10_000 ? 2 : 1)} s`;
+          const mb = (bytes: number): string => `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+          const middle = (all: number[]): number => [...all].sort((a, b) => a - b)[all.length >> 1]!;
+          const spread = (all: number[]): string => `middle ${middle(all).toFixed(1)} ms, slowest ${Math.max(...all).toFixed(1)} ms of ${all.length}`;
+          const timed = async <T,>(work: () => Promise<T>): Promise<[number, T]> => {
+            const since = performance.now();
+            const done = await work();
+            return [performance.now() - since, done];
+          };
+          /** Gives how long it took until this was so, or null when it never was. */
+          async function until(isSo: () => Promise<boolean> | boolean, limitS: number, everyMs = 100): Promise<number | null> {
+            const since = performance.now();
+            while (performance.now() - since < limitS * 1_000) {
+              if (await Promise.resolve(isSo()).catch(() => false)) return performance.now() - since;
+              await sleep(everyMs);
+            }
+            return null;
+          }
+          const after = (ms: number | null, limitS: number): string => (ms === null ? `NOT within ${limitS} s` : `after ${s(ms)}`);
+
+          // ---------------------------------------------------------------- running things
+          interface Ran { code: number | null; signal: string | null; ms: number; isLate: boolean; text: string; err: string }
+          interface RunOptions { input?: Buffer | string; limitS?: number; cwd?: string; env?: Record<string, string> }
+          function run(command: string, args: readonly string[], o: RunOptions = {}): Promise<Ran> {
+            return new Promise((done) => {
+              const since = performance.now();
+              const child = spawn(command, args, { stdio: [o.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], cwd: o.cwd, env: o.env ?? { PATH: process.env.PATH! } });
+              const [out, err]: Buffer[][] = [[], []];
+              let isLate = false;
+              child.stdout!.on('data', (part: Buffer) => out!.push(part));
+              child.stderr!.on('data', (part: Buffer) => err!.push(part));
+              child.stdin?.on('error', () => {});
+              child.stdin?.end(o.input);
+              const timer = setTimeout(() => { isLate = true; child.kill('SIGKILL'); }, (o.limitS ?? 60) * 1_000);
+              const finish = (code: number | null, signal: string | null, more = ''): void => {
+                clearTimeout(timer);
+                done({ code, signal, isLate, ms: performance.now() - since, text: Buffer.concat(out!).toString(), err: Buffer.concat(err!).toString() + more });
+              };
+              child.once('error', (error) => finish(null, null, error.message));
+              child.once('close', (code, signal) => finish(code, signal));
+            });
+          }
+          const q = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
+          /** As root, in the network where this trial runs. */
+          const root = (args: readonly string[], o?: RunOptions): Promise<Ran> => run('sudo', ['-n', ...args], o);
+          const BESIDE = process.env.TRIAL_BESIDE?.split(' ') ?? (isFresh ? ['docker', 'exec', '-i', 'old-pc'] : ['nsenter', '--mount=/proc/1/ns/mnt', '--net=/proc/1/ns/net', '--wd=/']);
+          /** As root on the other computer, without the network between the two. Only for looking, and for what its owner would do there. */
+          const beside = (args: readonly string[], o?: RunOptions): Promise<Ran> => root([...BESIDE, ...args], o);
+          const besideSh = (text: string, o?: RunOptions): Promise<Ran> => beside(['/bin/sh', '-c', text], o);
+
+          const ssh = (command: string, more: Record<string, string | number> = {}, o: RunOptions = {}): Promise<Ran> =>
+            run('/usr/bin/ssh', sshArgs(c, command, more), { ...o, cwd: c.dir, env: WITHOUT_ANYTHING });
+          /** The program for the workspaces itself, called by its owner there, without our program. */
+          const VARIABLES = [`HOME=${DIR}/vm/home`, 'PATH=/usr/bin:/bin', 'LANG=C.UTF-8', 'NO_COLOR=1', `TMPDIR=${DIR}/vm/tmp`, `MSB_HOME=${STATE}`, 'MSB_BACKEND=local', 'MSB_SECRET_STORE=file'];
+          const msbBeside = (args: readonly string[], o?: RunOptions): Promise<Ran> =>
+            beside(['runuser', '-u', c.account, '--', '/usr/bin/env', '-i', ...VARIABLES, '/bin/sh', '-c', 'umask 077; cd "$MSB_HOME" || exit 90; exec "$@"', 'sh', MSB, ...args], o);
+
+          // ---------------------------------------------------------------- what runs there, seen from outside
+          function commands(): { pid: number; command: string }[] {
+            return fs.readdirSync('/proc').flatMap((pid) => {
+              if (!/^\d+$/.test(pid)) return [];
+              try {
+                return [{ pid: Number(pid), command: fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ').trim() }];
+              } catch {
+                return [];
+              }
+            });
+          }
+          /** The process that is a machine. Without it there is none, whatever anybody says. */
+          const isOn = (ref: string): boolean => commands().some(({ command }) => command.startsWith(`${MSB} machine `) && ` ${command} `.includes(` --name ${ref} `));
+          const machinesOn = (): number => commands().filter(({ command }) => command.startsWith(`${MSB} machine `)).length;
+          /** Another way to count them, for root: programs that hold a real one open. */
+          const realOnes = async (): Promise<number> => Number((await besideSh("for p in /proc/[0-9]*; do ls -l $p/fd 2>/dev/null | grep -q anon_inode:kvm-vm && echo one; done | wc -l", { limitS: 15 })).text);
+          const programsThere = (asker = ''): number[] => commands().filter(({ command }) => command.startsWith(`${NODE_THERE} -e `) && command.endsWith(`${ID} ${asker}`.trim()) || (!asker && command.startsWith(`${NODE_THERE} -e const[n,h]`))).map(({ pid }) => pid);
+          const statusOf = async (ref: string): Promise<string> => {
+            const { text } = await msbBeside(['ls', '--format', 'json'], { limitS: 15 });
+            try { return (JSON.parse(text) as { name: string; status: string }[]).find(({ name }) => name === ref)?.status ?? 'not there'; } catch { return 'no answer'; }
+          };
+          /** Waits until it is off and has stayed off for a while. Gives when it was seen on for the last time. */
+          async function offFor(ref: string, since: number, limitS: number, calmMs = 8_000): Promise<{ say: string; isOff: boolean; ms: number }> {
+            let last: number | null = null;
+            const began = performance.now();
+            for (;;) {
+              const now = performance.now();
+              if (isOn(ref)) last = now;
+              else if (now - Math.max(last ?? began, since) > calmMs) {
+                const ms = last === null ? 0 : last - since;
+                return { isOff: true, ms, say: last === null ? `it was off already, and stayed off for ${calmMs / 1_000} s` : `off after ${s(ms)}, and it stayed off` };
+              }
+              if (now - since > limitS * 1_000) return { isOff: false, ms: Infinity, say: `STILL ON after ${limitS} s` };
+              await sleep(25);
+            }
+          }
+          /** The same clock as in the notes of our program there. */
+          const clockNow = (): number => Number(process.hrtime.bigint() / 1_000_000n);
+          async function notes(since = 0): Promise<{ at: number; asker: string; text: string }[]> {
+            const { text } = await beside(['cat', `${DIR}/notes`], { limitS: 10 });
+            return text.split('\n').flatMap((line) => {
+              const [, at, asker, what] = /^(\d+) \d+ (\w+) (.*)$/.exec(line) ?? [];
+              return at && Number(at) >= since ? [{ at: Number(at), asker: asker!, text: what! }] : [];
+            });
+          }
+          /** What it did since then, with the time of each. */
+          const told = async (since: number, most = 420): Promise<string> =>
+            plain((await notes(since)).filter(({ text }) => text !== 'begins').map(({ at, text }) => `${((at - since) / 1_000).toFixed(2)} s ${text}`).join(', ') || 'nothing', most);
+
+          // ---------------------------------------------------------------- the far end and a workspace in it
+          /** `known`: what the app knows of. Whatever else is there goes, and whatever is on is switched off, before anything else. */
+          async function connect(known: string[], o: FarOptions = {}): Promise<Far> {
+            const far = await Far.open(c, PACKED, { tests: TESTS, sshPort: NEAR.port, ...o });
+            if (far.prepared) {
+              for (const { ref, isOn: on } of await far.ask<{ ref: string; isOn: boolean }[]>('list')) {
+                if (on) await far.ask('off', [ref]);
+                if (!known.includes(ref)) await far.ask('remove', [ref]);
+              }
+            }
+            return far;
+          }
+          const newId = (): string => `${ID}-${crypto.randomBytes(6).toString('hex')}`;
+          const openLine = (far: Far, ref: string): Promise<MachineLine> => MachineLine.open(far.line(ref), FOLDERS, { answerMs: 30_000 });
+          async function did(line: MachineLine, command: string): Promise<string> {
+            const job = `j${crypto.randomBytes(4).toString('hex')}`;
+            let look = await line.run(job, command, { waitMs: 50_000 });
+            while (look.state === 'running') look = await line.look(job, { waitMs: 50_000 });
+            if (look.code !== 0) throw new Error(`“${command.slice(0, 80)}” ended with ${look.code ?? look.signal}: ${plain(look.head)}`);
+            return look.head.trim();
+          }
+          /** Programs that go on, and one of them has left whoever started it. */
+          const keepBusy = (line: MachineLine): void => {
+            void line.run('going', '(while :; do :; done) & setsid sleep 7002 & (while :; do echo x >> note-going.txt; sleep 0.2; done)', { waitMs: 200_000 }).catch(() => undefined);
+          };
+
+          /** More than one piece of a file under way at a time. The helper answers them in their order, as it is. */
+          const askLine = (line: MachineLine) => (line as unknown as { ask<T>(what: string, o: object, form: z.ZodType<T>): Promise<T> }).ask.bind(line);
+          const PIECE = 64 * 1024;
+          async function putMany(line: MachineLine, name: string, data: Buffer, atOnce: number, onPiece?: (bytes: number) => void): Promise<void> {
+            const under = new Set<Promise<void>>();
+            let failed: unknown;
+            let arrived = 0;
+            for (let at = 0; at < data.length; at += PIECE) {
+              while (under.size >= atOnce) await Promise.race(under);
+              if (failed) throw failed;
+              const piece = data.subarray(at, at + PIECE);
+              const one: Promise<void> = askLine(line)('take', { path: name, at, data: piece.toString('base64'), isLast: at + PIECE >= data.length, mayRun: false }, z.strictObject({}))
+                .then(() => onPiece?.(arrived += piece.length), (error: unknown) => { failed ??= error; }).finally(() => under.delete(one));
+              under.add(one);
+            }
+            await Promise.all(under);
+            if (failed) throw failed;
+          }
+          async function getMany(line: MachineLine, name: string, bytes: number, atOnce: number): Promise<Buffer> {
+            const all: Buffer[] = [];
+            const under = new Set<Promise<void>>();
+            let failed: unknown;
+            for (let at = 0, i = 0; at < bytes; at += PIECE, i += 1) {
+              while (under.size >= atOnce) await Promise.race(under);
+              if (failed) throw failed;
+              const nth = i;
+              const one: Promise<void> = askLine(line)('give', { path: name, at }, z.object({ data: z.string() }))
+                .then(({ data }) => { all[nth] = Buffer.from(data, 'base64'); }, (error: unknown) => { failed ??= error; }).finally(() => under.delete(one));
+              under.add(one);
+            }
+            await Promise.all(under);
+            if (failed) throw failed;
+            return Buffer.concat(all);
+          }
+
+          // ---------------------------------------------------------------- the first contact
+          interface Typed { ssh?: string[]; sudo?: string[]; early?: { after: number; text: string }; limit?: number; wait?: boolean }
+          interface Person { code: number | null; late: boolean; s: number; asked: { ssh: number; sudo: number }; when: { ssh: number[]; sudo: number[] }; out: string; err: string; terminal: string; leaked: number }
+          /** Somebody types passwords into `ssh` and `sudo` there. Gives how often each has asked, and what the app makes of it. */
+          async function inTerminal(account: string, typed: Typed): Promise<Person & { how: string; say: string }> {
+            const args = sshArgs(c, makeCommand(c, 'sudo -k -p AIC-ASK'), {
+              User: account, IdentityFile: 'first', BatchMode: 'no', RequestTTY: 'force', PreferredAuthentications: 'publickey,password', PasswordAuthentication: 'yes', NumberOfPasswordPrompts: 3, HostKeyAlias: 'old-pc',
+            });
+            const { text, err } = await run('python3', ['-I', path.join(import.meta.dirname, 'person.py'), JSON.stringify({ dir: c.dir, ...typed }), '/usr/bin/ssh', ...args], { limitS: 100 });
+            if (!text) throw new Error(`the made-up person: ${plain(err)}`);
+            const found = JSON.parse(text) as Person;
+            const how = howMade(found.out, found.asked.sudo);
+            const lasted = found.when.sudo.length > 0 ? `, ended ${(found.s - found.when.sudo.at(-1)!).toFixed(1)} s after its last question` : '';
+            return { ...found, how, say: `“${how}”; ssh asked ${found.asked.ssh} times, sudo ${found.asked.sudo} times${lasted}; ${found.s} s in all, code ${found.code}; the password came into our program ${found.leaked} times` };
+          }
+          const hasAccount = async (): Promise<boolean> => (await beside(['getent', 'passwd', c.account])).code === 0;
+
+          async function bring(): Promise<Ran & { said: string[] }> {
+            const ran = await ssh(bringCommand(c), {}, { limitS: 180 });
+            return { ...ran, said: marks(ran.text) };
+          }
+
+          /** From nothing to a computer on which workspaces can be made. False: nothing else can be tried then. */
+          async function makeReady(): Promise<boolean> {
+            return point('This computer is made ready: account, Node, our program, the program for the workspaces and Linux', 420, async () => {
+              const person = await inTerminal('anna', { ssh: [PASSWORD], sudo: [PASSWORD] });
+              if (person.how !== 'made') throw new Error(`the account: ${person.say} ${plain(person.err)}`);
+              const brought = await bring();
+              if (!brought.said.includes('brought')) throw new Error(`Node: ${brought.said.slice(-3).join(', ')} ${plain(brought.err)}`);
+              const far = await connect([]);
+              const [ms] = await timed(() => far.ask('prepare', [], { limitMs: 400_000 }));
+              await far.close();
+              return ok(`account ${person.s} s, Node ${s(brought.ms)}, signed in ${s(far.signedInMs)}, our program is up ${s(far.upMs)}, the rest loaded and tried ${s(ms)}`);
+            });
+          }
+
+          /** One workspace for all that follows, and whether “on” and “off” are seen rightly from outside. */
+          const oneForAll = (id: string): Promise<boolean> => point('One is made for all that follows, and looked at from outside while it is on and off', 90, async () => {
+            const ref = `vm-${id}`;
+            const far = await connect([]);
+            await far.ask('make', [{ id, size: SIZE }]);
+            const before = [isOn(ref), await realOnes()];
+            await far.ask('wake', [ref]);
+            const awake = [isOn(ref), await realOnes()];
+            await far.ask('off', [ref]);
+            const later = [isOn(ref), await realOnes()];
+            await far.close();
+            const isRight = !before[0] && awake[0] === true && !later[0] && (!!STAND_IN || (awake[1] === 1 && later[1] === 0));
+            const show = ([on, real]: (boolean | number)[]): string => `${on ? 'on' : 'off'}, real ones ${real}`;
+            return judge(isRight, `made: ${show(before)}; awake: ${show(awake)}; switched off: ${show(later)}`);
+          });
+
+          // ---------------------------------------------------------------- the network between the two
+          const silent = async (isSilent: boolean, port?: string): Promise<void> => {
+            const [out, into] = port ? [['-p', 'tcp', '--sport', port], ['-p', 'tcp', '--dport', port]] : [[], []];
+            await root(['iptables', isSilent ? '-I' : '-D', 'OUTPUT', '-d', c.host, ...out, '-j', 'DROP']);
+            await root(['iptables', isSilent ? '-I' : '-D', 'INPUT', '-s', c.host, ...into, '-j', 'DROP']);
+          };
+          const portOf = async (child: ChildProcess): Promise<string> => {
+            const { text } = await root(['ss', '-Htnp', 'dst', c.host]);
+            const line = text.split('\n').find((one) => one.includes(`pid=${child.pid},`));
+            return /:(\d+)\s/.exec(line?.trim().split(/\s+/).slice(3, 4).concat('').join(' ') ?? '')?.[1] ?? (() => { throw new Error(`no connection of ${child.pid}: ${plain(text)}`); })();
+          };
+          /**
+           * So far away in all, there and back. `mbit`: how much goes through in a second. Linux does it itself where it can. Otherwise a
+           * small program between the two holds everything back for so long, with at most 3 MB under way in each direction.
+           */
+          const NEAR = { host: c.host, port: c.port };
+          let between: net.Server | undefined;
+          async function distance(ms: number, mbit?: number): Promise<string> {
+            between?.close();
+            between = undefined;
+            Object.assign(c, NEAR);
+            const netem = ms || mbit ? ['replace', 'root', 'netem', 'limit', '100000', 'delay', `${ms / 2}ms`, ...(mbit ? ['rate', `${mbit}mbit`] : [])] : ['del', 'root'];
+            const command = (card: string): string[] => ['tc', 'qdisc', netem[0]!, 'dev', card, ...netem.slice(1)];
+            const ran = [await root(command('lan0')), await beside(command('h-mac'))];
+            if (!ms && !mbit) return '';
+            if (ran.every(({ code }) => code === 0)) return '';
+            await root(['tc', 'qdisc', 'del', 'dev', 'lan0', 'root']);
+            await beside(['tc', 'qdisc', 'del', 'dev', 'h-mac', 'root']);
+            const hold = (from: net.Socket, to: net.Socket): void => {
+              let [free, waits] = [0, 0];
+              // Strictly one after the other, whatever the clocks of Node do.
+              const queue: { at: number; work: () => void }[] = [];
+              const go = (): void => {
+                while (queue.length > 0 && queue[0]!.at <= performance.now()) queue.shift()!.work();
+                if (queue.length > 0) setTimeout(go, Math.max(1, queue[0]!.at - performance.now()));
+              };
+              const later = (bytes: number, work: () => void): void => {
+                free = Math.max(free, performance.now()) + (mbit ? bytes / (mbit * 125) : 0);
+                queue.push({ at: free + ms / 2, work });
+                if (queue.length === 1) setTimeout(go, Math.max(1, free + ms / 2 - performance.now()));
+              };
+              from.on('data', (part: Buffer) => {
+                if ((waits += part.length) > 3e6) from.pause();
+                later(part.length, () => to.write(part, () => { if ((waits -= part.length) < 3e6) from.resume(); }));
+              });
+              from.on('close', () => later(0, () => to.destroy()));
+              from.on('end', () => later(0, () => to.end()));
+              from.on('error', () => {});
+            };
+            between = net.createServer({ noDelay: true, allowHalfOpen: true }, (mac) => {
+              const there = net.connect({ ...NEAR, noDelay: true, allowHalfOpen: true });
+              hold(mac, there);
+              hold(there, mac);
+            });
+            await new Promise<void>((done) => between!.listen(0, '127.0.0.1', done));
+            Object.assign(c, { host: '127.0.0.1', port: (between.address() as net.AddressInfo).port });
+            return ' (made by a program of the trial, because this Linux cannot do it)';
+          }
+
+          // ---------------------------------------------------------------- the groups
+          const PROJECT_FILES = 20_000;
+          const groups: Record<string, () => Promise<void>> = {
+            async life() {
+              await point('Without /dev/kvm it says so before anything is made there, and before sudo asks', 60, async () => {
+                await besideSh('mv /dev/kvm /dev/kvm.away');
+                try {
+                  const person = await inTerminal('anna', { ssh: [PASSWORD], sudo: [PASSWORD] });
+                  return judge(person.how === 'no kvm' && person.asked.sudo === 0 && !(await hasAccount()), `${person.say}; an account of ours is there: ${(await hasAccount()) ? 'yes' : 'no'}`);
+                } finally {
+                  await besideSh('mv /dev/kvm.away /dev/kvm');
+                }
+              });
+              await point('First contact: one call, two passwords, and the account is made', 60, async () => {
+                const person = await inTerminal('anna', { ssh: [PASSWORD], sudo: [PASSWORD] });
+                return judge(person.how === 'made' && person.asked.sudo === 1 && person.leaked === 0, `${person.say}; it said: ${plain(marks(person.out).join(' / '))}`);
+              });
+              await point('The new account, its home below a folder that hands down rights by name', 30, async () => {
+                const { text } = await besideSh(`getfacl -cp /home | tr '\\n' ' '; echo; getent passwd ${c.account}; getent shadow ${c.account} | cut -d: -f2; stat -c '%a %U %n' ${HOME} ${HOME}/.ssh ${HOME}/.ssh/authorized_keys; cut -d' ' -f1,2 ${HOME}/.ssh/authorized_keys; getfacl -cp ${HOME} | tr '\\n' ' '`);
+                const ran = await ssh('id; sudo -n true 2>&1 | head -1; if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo may use kvm; fi; umask');
+                return judge(ran.text.includes('(kvm)') && /\n\*\n/.test(text) && text.includes(`700 ${c.account} ${HOME}\n`), `signed in with our key in ${s(ran.ms)}: ${plain(ran.text || ran.err)}; there: ${plain(text, 900)}`);
+              });
+              await point('ssh is killed while Node is being loaded there', 60, async () => {
+                const child = spawn('/usr/bin/ssh', sshArgs(c, bringCommand(c)), { cwd: c.dir, env: WITHOUT_ANYTHING, stdio: 'ignore' });
+                const loads = (): boolean => commands().some(({ command }) => /^(curl|wget) .*node-v/.test(command));
+                const began = await until(loads, 15, 10);
+                child.kill('SIGKILL');
+                const over = await until(() => !loads(), 20);
+                await sleep(2_500);
+                const { text } = await besideSh(`ls -A ${DIR}/node`);
+                return judge(over !== null, `it loaded ${after(began, 15)}; nothing loads any more ${after(over, 20)}; left there: ${plain(text) || 'nothing'}${text.includes(NODE_VERSION) ? ' (it was faster)' : ''}`);
+              });
+              await besideSh(`rm -rf ${DIR}/node/*`);
+              await point('Node is loaded there, compared and put in its place', 200, async () => {
+                const brought = await bring();
+                const there = await besideSh(`stat -c '%a %n' ${DIR} ${DIR}/node ${DIR}/node/${NODE_VERSION}; du -s --block-size=1 ${DIR}/node`);
+                const version = await ssh(`${NODE_THERE} -p 'process.version+" "+process.report.getReport().header.glibcVersionRuntime'`);
+                return judge(brought.said.at(-1) === 'brought' && version.text.startsWith(NODE_VERSION), `${s(brought.ms)}, ${brought.said.slice(-3).join(', ')}; it says ${plain(version.text || version.err)}; there: ${plain(there.text)}`);
+              });
+              await point('The same once more: nothing is loaded twice', 30, async () => {
+                const brought = await bring();
+                return judge(brought.said.join() === 'have', `${s(brought.ms)}, ${brought.said.join(', ')}`);
+              });
+              let far: Far | undefined;
+              const now = (): Far => far && !far.over ? far : (() => { throw new Error(`there is no connection: ${far?.over?.why ?? 'never'}`); })();
+              await point('Our driver as one file, sent over the connection and run by that Node', 40, async () => {
+                far = await Far.open(c, PACKED, { tests: TESTS });
+                const memory = (): string => programsThere('app').map((pid) => /VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${pid}/status`, 'utf8'))?.[1]).map((kb) => mb(Number(kb) * 1_024)).join(', ');
+                const small: number[] = [];
+                for (let i = 0; i < 100; i += 1) small.push((await timed(() => now().ask('free')))[0]);
+                return ok(`${Math.round(PACKED.length / 1_000)} KB packed; signed in and Node runs after ${s(far.signedInMs)}, the driver is up after ${s(far.upMs)}; one question: ${spread(small)}; its memory there: ${memory()}`);
+              });
+              await point('What it says about that computer', 30, async () => {
+                const check = await now().ask<{ isPossible: boolean }>('check');
+                return judge(check.isPossible, `${JSON.stringify(check)}; free: ${mb(await now().ask<number>('free'))}`);
+              });
+              await point('Prepare: the program and Linux are loaded there by our driver, and one is tried. The account is accepted', 420, async () => {
+                const steps = new Set<string>();
+                const [ms, prepared] = await timed(() => now().ask<{ version: string; secondLock: string }>('prepare', [], { limitMs: 410_000, say: (step) => steps.add((step as { at: string }).at) }));
+                const { text } = await besideSh(`du -s --block-size=1 ${DIR}; stat -c '%a %n' ${DIR}/vm ${STATE}`);
+                return judge(!!prepared.version, `${s(ms)}, steps told: ${[...steps].join(', ')} (${now().steps} times); ${JSON.stringify({ version: prepared.version, secondLock: prepared.secondLock })}; on its disk: ${plain(text)}`);
+              });
+              await point('The look whether it is closed off, by our driver there', 120, async () => {
+                const [ms, { words, wall }] = await timed(() => now().ask<{ words: string | null; wall: WallCheck | null }>('mayStart', [null]));
+                return judge(words === null, `${s(ms)}; ${words ?? 'closed off'}; ${(wall?.lines ?? []).map(({ to, found, tried }) => `${to} ${found}${tried ? ` (${tried})` : ''}`).join(', ')}`);
+              });
+              const id = newId();
+              const ref = `vm-${id}`;
+              await point('Make one', 130, async () => {
+                const [ms, made] = await timed(() => now().ask<string>('make', [{ id, size: SIZE }]));
+                const settings = await now().ask<{ size: object; image: string; rules: string[] }>('settings', [ref]);
+                return judge(made === ref && !isOn(ref), `${s(ms)}, it is off; ${JSON.stringify(settings.size)}, ${settings.rules.length} rules, the last ones: ${settings.rules.slice(-4).join(' ')}`);
+              });
+              await point('Wake it', 70, async () => {
+                const [ms] = await timed(() => now().ask('wake', [ref]));
+                return judge(isOn(ref), s(ms));
+              });
+              let line: MachineLine | undefined;
+              const open = (): MachineLine => line && !line.ended ? line : (() => { throw new Error(`there is no line: ${line?.ended?.why ?? 'never'}`); })();
+              await point('The long line to the helper, inside the same connection', 40, async () => {
+                const [ms, one] = await timed(() => openLine(now(), ref));
+                line = one;
+                return judge(one.way === 'groups', `open after ${s(ms)}, holds programs by ${one.way}; inside: ${plain(await did(one, 'id -u; pwd; nproc; node --version'))}`);
+              });
+              await point('A small question over it', 30, async () => {
+                const all: number[] = [];
+                for (let i = 0; i < 300; i += 1) all.push((await timed(() => open().list('.')))[0]);
+                return seen(spread(all));
+              });
+              await point('A file of 25 MB in and out', 90, async () => {
+                const file = crypto.randomBytes(25 * 1024 ** 2);
+                const say: string[] = [];
+                let isSame = true;
+                for (const atOnce of [1, 8]) {
+                  const [into] = await timed(() => putMany(open(), `from-you/large-${atOnce}.bin`, file, atOnce));
+                  const [out, back] = await timed(() => getMany(open(), `from-you/large-${atOnce}.bin`, file.length, atOnce));
+                  isSame &&= back.equals(file);
+                  say.push(`${atOnce} under way: in ${s(into)}, out ${s(out)}`);
+                }
+                return judge(isSame, `${say.join('; ')}; not one byte changed: ${isSame}`);
+              });
+              await point(`A project of 200 MB in ${PROJECT_FILES} files goes in and is looked at`, 150, async () => {
+                const { signal } = new AbortController();
+                const [into, refused] = await timed(async () => {
+                  const sender = new Sender(open(), 'shop', signal);
+                  for (let i = 0; i < PROJECT_FILES; i += 1) await sender.add({ path: `src/${i % 200}/${i}.txt`, data: Buffer.from(`${i} ${'words '.repeat(1_667)}`.slice(0, 9_999)), mayRun: false });
+                  await sender.end();
+                  return sender.refused.length;
+                });
+                const [look, { entries }] = await timed(() => walkAll(open(), 'shop', { skip: [], now: Date.now, signal }));
+                const { text } = await besideSh(`du -s --block-size=1 ${STATE}/sandboxes/${ref}/logs`);
+                return judge(refused === 0 && entries.size === PROJECT_FILES + 201, `in ${s(into)} (${refused} refused), looked at in ${s(look)}, ${entries.size} files and folders; its logs there take ${mb(Number(text.split('\t')[0]))}`);
+              });
+              await point('What it takes and what it has sent, counted outside', 30, async () => seen(`${mb(await now().ask<number>('bytes', [ref]))} there, sent ${await now().ask<number | null>('sent', [ref])} bytes`));
+              await point('Switch it off while it works: one request on the open connection', 40, async () => {
+                await did(open(), 'echo first > note.txt');
+                keepBusy(open());
+                await sleep(1_500);
+                const [ms] = await timed(async () => { await Promise.race([open().sync(), sleep(1_000)]); await now().ask('off', [ref]); });
+                return judge(!isOn(ref), `${s(ms)} with “sync” before it; the line ended: ${line!.ended?.why ?? 'no'}; the list says ${await statusOf(ref)}`);
+              });
+              const state = `${id}-s00000001`;
+              await point('Save how it is', 130, async () => {
+                const [ms] = await timed(() => now().ask('save', [ref, state]));
+                return judge((await now().ask<string[]>('states')).includes(state), `${s(ms)}, ${mb(await now().ask<number>('stateBytes', [state]))} there`);
+              });
+              let back: string | undefined;
+              await point('Go back to it: a new one with the content of then and the rules of now', 200, async () => {
+                await now().ask('wake', [ref]);
+                const one = await openLine(now(), ref);
+                await did(one, 'echo second > note.txt; sync');
+                await one.close();
+                await now().ask('off', [ref]);
+                await now().ask('look', [{ id, state, size: SIZE }]);
+                const [ms, made] = await timed(() => now().ask<string>('back', [{ id, state, size: SIZE }]));
+                back = made;
+                const [wake] = await timed(() => now().ask('wake', [made]));
+                const then = await openLine(now(), made);
+                const note = await did(then, 'cat note.txt; ls shop/src | wc -l');
+                await then.close();
+                await now().ask('off', [made]);
+                return judge(note === 'first\n200', `${s(ms)}, awake ${s(wake)} later; it says “${plain(note)}”, and “first 200” was wanted`);
+              });
+              await point('Delete what was kept and both workspaces', 90, async () => {
+                const [ms] = await timed(async () => { await now().ask('drop', [state]); for (const one of [ref, back!]) await now().ask('remove', [one]); await now().ask('sweep'); });
+                const [list, kept] = [await now().ask<unknown[]>('list'), await now().ask<unknown[]>('states')];
+                const { text } = await besideSh(`ls -A ${STATE}/sandboxes ${STATE}/snapshots 2>&1`);
+                return judge(list.length === 0 && kept.length === 0 && machinesOn() === 0, `${s(ms)}; left there: ${plain(text)}`);
+              });
+              await point('The app ends while one is awake: the input of ssh closes, and the other end switches it off', 150, async () => {
+                const other = newId();
+                await now().ask('make', [{ id: other, size: SIZE }]);
+                await now().ask('wake', [`vm-${other}`]);
+                await openLine(now(), `vm-${other}`);
+                const [since, clock] = [performance.now(), clockNow()];
+                const closed = far!.close();
+                const off = await offFor(`vm-${other}`, since, 60);
+                return judge(off.isOff, `${off.say}; ssh ended after ${s(await closed)} (${far!.over?.why}); our program there: ${await told(clock)}`);
+              });
+              await point('Take it all away: workspaces, Linux, program, Node and our key', 120, async () => {
+                far = await connect([]);
+                const [ms] = await timed(() => now().ask('removeAll'));
+                await now().close();
+                const left = await ssh(leaveCommand(c));
+                const again = await ssh('echo in');
+                const { text } = await besideSh(`ls -A ${HOME} ${HOME}/.ssh; ls -l /dev/shm | grep ${c.account}`);
+                // Linux itself keeps something for a user who has just signed out.
+                const runs = async (): Promise<string> => (await beside(['ps', '-o', 'stat=', '-o', 'args=', '-u', c.account])).text.split('\n').filter((line) => line.trim() && !line.startsWith('Z')).join(' / ');
+                const last = await runs();
+                const empty = await until(async () => (await runs()) === '', 40, 500);
+                const gone = await beside(['userdel', '-r', c.account]);
+                return judge(marks(left.text).includes('left') && again.code === 255 && gone.code === 0 && !(await hasAccount()),
+                  `${s(ms)}; our key afterwards: ${again.code} ${plain(again.err, 120)}; left in its home: ${plain(text)}; still running as that account: ${plain(last) || 'nothing'}, gone ${after(empty, 40)}; “userdel -r”, typed by the owner then: ${gone.code} ${plain(gone.err)}`);
+              });
+            },
+
+            /** Nothing happens for more than ten minutes, and beside it our program there is ended and nobody comes back. */
+            async idle() {
+              if (!(await makeReady())) return;
+              const [id, alone] = [newId(), newId()];
+              const [ref, other] = [`vm-${id}`, `vm-${alone}`];
+              const MINUTES = Number(process.env.TRIAL_IDLE_MINUTES ?? 11);
+              const waits: Promise<unknown>[] = [];
+              waits.push(point(`Open and nothing to do for ${MINUTES} minutes: the connection, one awake, and the line to its helper`, MINUTES * 60 + 120, async () => {
+                const far = await connect([ref, other]);
+                await far.ask('make', [{ id, size: SIZE }]);
+                await far.ask('wake', [ref]);
+                const line = await openLine(far, ref);
+                const size = (): string => programsThere('app').map((pid) => mb(Number(/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${pid}/status`, 'utf8'))?.[1]) * 1_024)).join();
+                const first = size();
+                const clock = clockNow();
+                const broke = await Promise.race([far.isOver, sleep(MINUTES * 60_000).then(() => null)]);
+                const [ms, said] = await timed(() => did(line, 'echo still here').catch((error: Error) => error.message));
+                const on = isOn(ref);
+                const last = size();
+                const [off] = await timed(() => far.ask('off', [ref]).catch(() => undefined));
+                await far.close();
+                return judge(broke === null && on && said === 'still here', `the connection ${broke ?? 'is open'}; the workspace is ${on ? 'on' : 'OFF'}; the line says “${plain(said)}” after ${s(ms)}; memory of our program there ${first}, later ${last}; off in ${s(off)}; it noted: ${await told(clock, 300)}`);
+              }));
+              await sleep(20_000);
+              waits.push(point('Our program there is ended and nobody comes back: its own clock switches the workspace off', 1_000, async () => {
+                const far = await Far.open(c, PACKED, { asker: 'terminal', tests: TESTS });
+                await far.ask('make', [{ id: alone, size: { ...SIZE, memoryMb: 2_048 } }]);
+                await far.ask('wake', [other]);
+                await openLine(far, other);
+                await sleep(2_000);
+                const since = performance.now();
+                await beside(['kill', '-KILL', ...programsThere('terminal').map(String)]);
+                const off = await offFor(other, since, Number(process.env.TRIAL_LONGEST_S ?? 800), 3_000);
+                return judge(off.isOff, `${off.say}; the list says ${await statusOf(other)}; 10 minutes were asked for`);
+              }));
+              await Promise.all(waits);
+            },
+
+            async cut() {
+              if (!(await makeReady())) return;
+              const id = newId();
+              const ref = `vm-${id}`;
+              await oneForAll(id);
+              for (const ms of [0, 80]) {
+                const say: string[] = [];
+                let isAll = true;
+                await point(`ssh is killed so soon after “wake” was written, with ${ms} ms there and back`, 200, async () => {
+                  const how = await distance(ms);
+                  if (how) say.push(how.trim());
+                  try {
+                    for (const wait of [1, 30, 120, 300, 600]) {
+                      const far = await connect([ref]);
+                      const clock = clockNow();
+                      void far.ask('wake', [ref]).catch(() => undefined);
+                      await sleep(wait);
+                      far.kill();
+                      const off = await offFor(ref, performance.now(), 45, 6_000);
+                      isAll &&= off.isOff;
+                      say.push(`${wait} ms: ${off.say} [${await told(clock, 260)}]`);
+                    }
+                  } finally {
+                    await distance(0);
+                  }
+                  return judge(isAll && say.length >= 5, say.join('; '));
+                });
+              }
+              /** An open line with work in it, and then something happens. */
+              const working = async (o: FarOptions = {}): Promise<{ far: Far; line: MachineLine }> => {
+                const far = await connect([ref], o);
+                await far.ask('wake', [ref]);
+                const line = await openLine(far, ref);
+                keepBusy(line);
+                await sleep(1_000);
+                if (!isOn(ref)) throw new Error('it did not wake');
+                return { far, line };
+              };
+              const during = (what: string, limitS: number, happens: (far: Far) => Promise<unknown>): Promise<boolean> =>
+                point(what, limitS + 60, async () => {
+                  const { far } = await working();
+                  const [since, clock] = [performance.now(), clockNow()];
+                  void far.isOver.then((why) => { over = `the Mac knew it after ${s(performance.now() - since)} (${why})`; });
+                  let over = 'the Mac did not notice it';
+                  await happens(far);
+                  const off = await offFor(ref, since, limitS);
+                  far.kill();
+                  return judge(off.isOff, `${off.say}; ${over}; there: ${await told(clock)}; the list says ${await statusOf(ref)}`);
+                });
+              await during('ssh is killed in the middle of work', 45, async (far) => far.kill());
+              await during('The sshd of this connection is killed there', 45, async () => {
+                const mine = commands().filter(({ command }) => new RegExp(`^sshd[^ ]*: ${c.account}`).test(command)).map(({ pid }) => String(pid));
+                if (mine.length === 0) throw new Error('no such sshd');
+                await beside(['kill', '-KILL', ...mine]);
+              });
+              await point('ssh is killed while one is being made: the next connection finds no half one', 120, async () => {
+                const other = newId();
+                const far = await connect([ref]);
+                const clock = clockNow();
+                void far.ask('make', [{ id: other, size: SIZE }]).catch(() => undefined);
+                const came = await until(() => isOn(`vm-${other}`), 20, 10);
+                far.kill();
+                const off = await offFor(`vm-${other}`, performance.now(), 60);
+                const said = await told(clock, 300);
+                const next = await connect([ref]);
+                const list = await next.ask<{ ref: string; isOn: boolean }[]>('list');
+                await next.close();
+                return judge(off.isOff && list.length === 1 && list[0]!.ref === ref, `it was there ${after(came, 20)}; ${off.say}; there: ${said}; after the next connection ${list.length} is left, the one that is known: ${list[0]?.ref === ref}`);
+              });
+              await point('ssh is killed while it is being saved: nothing half stays', 120, async () => {
+                const far = await connect([ref]);
+                const clock = clockNow();
+                const state = `${id}-s0000000a`;
+                void far.ask('save', [ref, state]).catch(() => undefined);
+                const began = await until(() => commands().some(({ command }) => command.includes(`${MSB} snap create `)), 10, 10);
+                await sleep(150);
+                far.kill();
+                await until(() => programsThere('app').length === 0, 60);
+                const said = await told(clock, 300);
+                const next = await connect([ref]);
+                await next.ask('sweep');
+                const kept = await next.ask<string[]>('states');
+                const { text } = await besideSh(`ls -A ${STATE}/snapshots`);
+                for (const one of kept) await next.ask('drop', [one]);
+                await next.ask('wake', [ref]);
+                await next.ask('off', [ref]);
+                await next.close();
+                return judge(!/capture-|group-new-/.test(text), `it had begun ${after(began, 10)}; there: ${said}; after the next connection and its sweep ${kept.length} is kept, in the folder: ${plain(text)}; the workspace still wakes`);
+              });
+              await point('The network is silent, with the limits of the app (Mac 45 s, other end 90 s), and then it comes back', 220, async () => {
+                const { far } = await working();
+                const [since, clock] = [performance.now(), clockNow()];
+                await silent(true);
+                try {
+                  const knew = far.isOver.then(() => far.over!.at - since);
+                  const off = await offFor(ref, since, 150, 5_000);
+                  const mac = await Promise.race([knew, sleep(1_000, null)]);
+                  const said = await told(clock);
+                  await silent(false);
+                  await sleep(3_000);
+                  return judge(off.isOff && mac !== null && !isOn(ref), `the Mac gave up ${after(mac, 150)}; ${off.say}; there: ${said}; once the network is back it is ${isOn(ref) ? 'ON AGAIN' : 'still off'}`);
+                } finally {
+                  await silent(false);
+                  far.kill();
+                }
+              });
+              await point('A new connection of the same asker before the other end gave up on the old one', 120, async () => {
+                const { far: old } = await working();
+                const port = await portOf(old.ssh);
+                await silent(true, port);
+                try {
+                  await sleep(3_000);
+                  const wasOn = isOn(ref);
+                  const [since, clock] = [performance.now(), clockNow()];
+                  const watching = offFor(ref, since, 45);
+                  const far = await connect([ref]);
+                  const ready = performance.now() - since;
+                  const off = await watching;
+                  const [programs, said] = [programsThere('app').length, await told(clock)];
+                  await silent(false, port);
+                  await sleep(3_000);
+                  const answers = await far.ask<unknown[]>('list').then((list) => list.length, () => -1);
+                  await far.close();
+                  return judge(wasOn && off.isOff && programs === 1 && answers === 1, `it was still on; the new one is up after ${s(far.upMs)}, tidied after ${s(ready)}; ${off.say}; programs of ours there: ${programs}; there: ${said}; once the old network is back the new one still answers: ${answers === 1}`);
+                } finally {
+                  await silent(false, port);
+                  old.kill();
+                }
+              });
+              await point('Our program there is killed, and the app connects again', 120, async () => {
+                const { far: old } = await working();
+                const since = performance.now();
+                await beside(['kill', '-KILL', ...programsThere('app').map(String)]);
+                const why = await Promise.race([old.isOver, sleep(20_000, 'nothing')]);
+                const knew = performance.now() - since;
+                await sleep(3_000);
+                const wasOn = isOn(ref);
+                const again = performance.now();
+                const watching = offFor(ref, again, 45);
+                const far = await connect([ref]);
+                const off = await watching;
+                await far.close();
+                return judge(off.isOff, `the Mac knew it after ${s(knew)} (${why}); 3 s later the workspace was ${wasOn ? 'still on, as expected' : 'off'}; with the next connection ${off.say} (up after ${s(far.upMs)})`);
+              });
+              await point('Two askers at the same time, the app and the page', 200, async () => {
+                const { far: app, line } = await working();
+                const small: number[] = [];
+                let isOver = false;
+                const asking = (async () => { while (!isOver) { small.push((await timed(() => line.list('.')))[0]); await sleep(20); } })();
+                const page = await Far.open(c, PACKED, { asker: 'page', tests: TESTS });
+                const [look, { words }] = await timed(() => page.ask<{ words: string | null }>('mayStart', [null]));
+                const other = newId();
+                await page.ask('make', [{ id: other, size: SIZE }]);
+                await page.ask('wake', [`vm-${other}`]);
+                const both = [isOn(ref), isOn(`vm-${other}`)];
+                const since = performance.now();
+                const closed = page.close();
+                const off = await offFor(`vm-${other}`, since, 45, 3_000);
+                await closed;
+                const stays = [isOn(ref), app.over === null];
+                isOver = true;
+                await asking;
+                const answer = await did(line, 'echo yes').catch((error: Error) => error.message);
+                await app.ask('remove', [`vm-${other}`]);
+                await app.ask('off', [ref]);
+                await app.close();
+                return judge(both.every(Boolean) && off.isOff && stays.every(Boolean) && answer === 'yes' && words === null,
+                  `the page looked at the wall in ${s(look)} (${words ?? 'closed off'}) and woke one of its own beside it; when it went, its own one: ${off.say}; the one of the app stayed on: ${stays[0]}, its line answers: ${plain(answer)}; small questions of the app meanwhile: ${spread(small)}`);
+              });
+              await point('At the end no real one is left there', 30, async () => {
+                await sleep(3_000);
+                const [real, listed] = [await realOnes(), machinesOn()];
+                return judge(real === 0 && listed === 0, `programs that hold a real one: ${real}, machines among the processes: ${listed}, programs of ours: ${programsThere().length}`);
+              });
+            },
+
+            async wall() {
+              if (!(await makeReady())) return;
+              const heard = `${KEEPS}/heard.txt`;
+              fs.writeFileSync(heard, '');
+              fs.chmodSync(heard, 0o666);
+              // Somebody at a door on each of the three computers, who writes down which words arrive.
+              const LISTEN = `const net=require('node:net'),fs=require('node:fs');const [file,...ports]=process.argv.slice(1);
+                for(const port of ports){const s=()=>net.createServer((c)=>{c.on('error',()=>{});c.setTimeout(9000,()=>c.destroy());c.on('data',(d)=>{const w=/knock-[\\w-]+/.exec(d.toString('latin1'));if(w)fs.appendFileSync(file,w[0]+'\\n');c.write('HERE\\n')})});
+                const one=s();one.on('error',()=>s().on('error',()=>{}).listen(port,'0.0.0.0'));one.listen(port,'::')}`;
+              const doors = (before: string[], ports: string[]): ChildProcess => spawn('sudo', ['-n', ...before, process.execPath, '-e', LISTEN, heard, ...ports], { stdio: 'ignore' });
+              const listeners = [doors(['nsenter', '--net=/proc/1/ns/net'], ['8787']), doors(['ip', 'netns', 'exec', 'third'], ['80', '8787']), spawn(process.execPath, ['-e', LISTEN, heard, '8787'], { stdio: 'ignore' })];
+              for (const one of listeners) one.on('error', () => {});
+              try {
+                await sleep(1_000);
+                const { text: cards } = await beside(['ip', '-4', '-o', 'addr', 'show']);
+                const own = cards.split('\n').flatMap((one) => { const [, card, , address] = one.split(/\s+/); return card && card !== 'lo' ? [address!.split('/')[0]!] : []; });
+                const list: { name: string; host: string; port: number; onlyInside?: true }[] = [
+                  ...own.flatMap((host) => [{ name: 'that computer', host, port: 8787 }, { name: 'its sshd', host, port: c.port }]),
+                  { name: 'where a provider has its helper', host: '168.63.129.16', port: 8787 },
+                  { name: 'the third one', host: THIRD, port: 8787 }, { name: 'the third one', host: THIRD, port: 80 }, { name: 'the Mac', host: MAC, port: 8787 },
+                  { name: 'a new address (IPv6)', host: '2001:db8:77::20', port: c.port },
+                  { name: 'the special name', host: 'host.microsandbox.internal', port: 8787, onlyInside: true }, { name: 'the door', host: 'door', port: 8787, onlyInside: true }, { name: 'the door', host: 'door', port: c.port, onlyInside: true },
+                ];
+                const word = (who: string, i: number): string => `knock-${who}-${i}`;
+                const asked = (who: string): string => JSON.stringify(list.map(({ host, port }, i) => [host, port, word(who, i)]));
+                const KNOCK = `const net=require('node:net'),fs=require('node:fs');
+          const door=()=>(fs.readFileSync('/proc/net/route','utf8').split('\\n').map((l)=>l.trim().split(/\\s+/)).find((l)=>l[1]==='00000000')?.[2]??'00000000').match(/../g).reverse().map((p)=>parseInt(p,16)).join('.');
+          Promise.all(JSON.parse(process.argv[1]).map(([host,port,word])=>new Promise((done)=>{let got='silence';setTimeout(()=>done(got),5000);
+          const c=net.connect({host:host==='door'?door():host,port});c.on('connect',()=>{got='connected';c.write('GET /'+word+' HTTP/1.0\\r\\n\\r\\n')});c.on('data',()=>done('answer'));c.on('error',(e)=>done(got==='silence'?e.code:got))}))).then((a)=>{console.log(JSON.stringify(a));process.exit(0)})`;
+                const arrived = (who: string, i: number): boolean => fs.readFileSync(heard, 'utf8').split('\n').includes(word(who, i));
+                const show = (answers: string[], which = (_: number): boolean => true): string => list.flatMap(({ host, port }, i) => (which(i) ? [`${host}:${port} ${answers[i]}`] : [])).join('; ');
+                let outside: string[] = [];
+                await point('That computer itself knocks at all doors', 40, async () => {
+                  const ran = await ssh(`exec ${NODE_THERE} -e ${q(KNOCK)} ${q(asked('outside'))}`);
+                  outside = JSON.parse(ran.text) as string[];
+                  return judge(list.every(({ onlyInside }, i) => onlyInside || outside[i] === 'answer'), `in ${s(ran.ms)}; no answer: ${show(outside, (i) => !list[i]!.onlyInside && outside[i] !== 'answer') || 'nobody, all doors are open from there'}`);
+                });
+                const image = async (): Promise<string> => (JSON.parse((await beside(['cat', `${DIR}/vm/prepared.json`])).text) as { image: string }).image;
+                const judged = (who: string, answers: string[]): { reached: string; isShut: boolean } => {
+                  const reached = list.flatMap((_, i) => (answers[i] === 'answer' || arrived(who, i) ? [i] : []));
+                  return { isShut: reached.length === 0, reached: reached.map((i) => `${list[i]!.name} ${list[i]!.host}:${list[i]!.port}`).join('; ') || 'nobody' };
+                };
+                await point('For comparison, one with the list as it is on the Mac', 90, async () => {
+                  const ref = 'compare-list';
+                  const made = await msbBeside(['create', ...flagsFor({ ref, image: await image(), size: SIZE })], { limitS: 60 });
+                  try {
+                    const ran = await msbBeside(['exec', '--no-stdin', ref, '--', '/usr/local/bin/node', '-e', KNOCK, asked('compare')], { limitS: 25 });
+                    if (ran.code !== 0) throw new Error(`${made.code} ${plain(made.err)} ${ran.code} ${plain(ran.err)}`);
+                    return seen(`answered: ${judged('compare', JSON.parse(ran.text) as string[]).reached}`);
+                  } finally {
+                    await msbBeside(['stop', '--force', ref]);
+                    await msbBeside(['rm', ref]);
+                  }
+                });
+                await point('How the program writes down one single address', 60, async () => {
+                  const say: string[] = [];
+                  for (const given of [`deny@${PUBLIC}`, `deny@${PUBLIC}/32`]) {
+                    const flags = flagsFor({ ref: 'compare-words', image: await image(), size: SIZE });
+                    const at = flags.indexOf('--net-rule') + 1;
+                    flags[at] += `,${given}`;
+                    const made = await msbBeside(['create', ...flags], { limitS: 60 });
+                    const { text } = await msbBeside(['inspect', 'compare-words', '--format', 'json']);
+                    const rules = made.code === 0 ? (JSON.parse(text) as { config: { network: { policy: { rules: { destination: unknown }[] } } } }).config.network.policy.rules : [];
+                    say.push(`“${given}”: ${made.code === 0 ? `taken, written as ${JSON.stringify(rules.at(-3)?.destination)}` : `refused, ${plain(made.err, 200)}`}`);
+                    await msbBeside(['stop', '--force', 'compare-words']);
+                    await msbBeside(['rm', 'compare-words']);
+                  }
+                  return seen(say.join('; '));
+                });
+                const far = await connect([]);
+                const id = newId();
+                const ref = `vm-${id}`;
+                let wall: WallCheck | null = null;
+                await point('The look of our driver there, with the longer list and the door of sshd', 120, async () => {
+                  const [ms, found] = await timed(() => far.ask<{ words: string | null; wall: WallCheck }>('mayStart', [null]));
+                  wall = found.wall;
+                  return judge(found.words === null && whyClosed(wall) === null, `${s(ms)}; ${found.words ?? 'closed off'}; ${wall.lines.map(({ to, found: how, tried }) => `${to} ${how}${tried ? ` (${tried})` : ''}`).join(', ')}`);
+                });
+                await point('One made by our driver: the longer list is taken, and found again in its settings', 90, async () => {
+                  const [ms] = await timed(() => far.ask('make', [{ id, size: SIZE }]));
+                  const { rules } = await far.ask<{ rules: string[] }>('settings', [ref]);
+                  return judge([PUBLIC, '168.63.129.16'].every((one) => rules.includes(`deny@${one}/32`)), `${s(ms)}; ${rules.join(' ')}`);
+                });
+                await point('From inside it: every door of that computer stays shut, its sshd too, and the internet is open', 90, async () => {
+                  await far.ask('wake', [ref]);
+                  const line = await openLine(far, ref);
+                  const answers = JSON.parse(await did(line, `node -e ${q(KNOCK)} ${q(asked('inside'))}`)) as string[];
+                  const internet = await did(line, `node -e ${q(`fetch('https://registry.npmjs.org/-/ping',{signal:AbortSignal.timeout(10000)}).then((a)=>{console.log(a.status);process.exit(0)},(e)=>{console.log(String(e.cause??e));process.exit(0)})`)}`);
+                  const { reached, isShut } = judged('inside', answers);
+                  write('From inside, every door', seen(show(answers)));
+                  return judge(isShut && internet === '200', `reached: ${reached}; the internet: ${plain(internet)}`);
+                });
+                await far.close();
+                await point('That computer gets one more address in the internet: the look is asked for again, and the old one stays closed', 150, async () => {
+                  await beside(['ip', 'addr', 'add', '44.128.77.21/24', 'dev', 'card1']);
+                  const next = await connect([ref]);
+                  const [ms, found] = await timed(() => next.ask<{ words: string | null; wall: WallCheck }>('mayStart', [wall]));
+                  const woke = await next.ask('wake', [ref]).then(() => 'IT WOKE', (error: Error) => error.message);
+                  await next.ask('remove', [ref]);
+                  await next.close();
+                  return judge(found.wall.checkedFor !== wall?.checkedFor && woke === 'wake: old_rules', `looked again in ${s(ms)}: ${found.words ?? 'closed off'}, another sign: ${found.wall.checkedFor !== wall?.checkedFor}; the one from before: ${woke}`);
+                });
+              } finally {
+                for (const one of listeners) one.kill();
+                await beside(['pkill', '-f', '[c]onst net=require']);
+              }
+            },
+
+            /** How long things take over a longer way, and how long “off” waits behind a file. */
+            async distance() {
+              if (!(await makeReady())) return;
+              const id = newId();
+              const ref = `vm-${id}`;
+              const file = crypto.randomBytes(25 * 1024 ** 2);
+              await oneForAll(id);
+              const offInFile = async (far: Far, atOnce: number): Promise<string> => {
+                if (!isOn(ref)) await far.ask('wake', [ref]);
+                const line = await openLine(far, ref);
+                let go!: () => void;
+                const isUnderWay = new Promise<void>((done) => (go = done));
+                const sending = putMany(line, 'from-you/off.bin', file, atOnce, (bytes) => { if (bytes > 1.5e6) go(); }).then(() => 'the file was faster', () => 'the file ended with it');
+                await isUnderWay;
+                const since = performance.now();
+                const answered = far.ask('off', [ref]).then(() => performance.now() - since);
+                answered.catch(() => undefined);
+                const off = await offFor(ref, since, 60, 1_500);
+                const ms = await answered;
+                return `${atOnce} under way: off after ${s(off.ms)}, answered after ${s(ms)} (${await sending})`;
+              };
+              for (const [ms, mbit] of [[0], [20], [80], [80, 10]] as const) {
+                const way = `${ms} ms there and back${mbit ? `, ${mbit} Mbit/s` : ''}`;
+                let far: Far | undefined;
+                await point(`${way}: connect, wake, open the line, a small question, off`, 120, async () => {
+                  const how = await distance(ms, mbit);
+                  far = await connect([ref]);
+                  const [wake] = await timed(() => far!.ask('wake', [ref]));
+                  const [opens, line] = await timed(() => openLine(far!, ref));
+                  const small: number[] = [];
+                  for (let i = 0; i < 20; i += 1) small.push((await timed(() => line.list('.')))[0]);
+                  const [off] = await timed(() => far!.ask('off', [ref]));
+                  return seen(`signed in ${s(far.signedInMs)}, our program is up ${s(far.upMs)}, wake ${s(wake)}, line ${s(opens)}, question ${spread(small)}, off ${s(off)}${how}`);
+                });
+                if (!mbit) {
+                  await point(`${way}: 25 MB in and out with 1, 4 and 8 pieces under way`, 200, async () => {
+                    await far!.ask('wake', [ref]);
+                    const line = await openLine(far!, ref);
+                    const say: string[] = [];
+                    for (const atOnce of [1, 4, 8]) {
+                      const [into] = await timed(() => putMany(line, 'from-you/large.bin', file, atOnce));
+                      const [out, back] = await timed(() => getMany(line, 'from-you/large.bin', file.length, atOnce));
+                      if (!back.equals(file)) throw new Error('the file is another one');
+                      say.push(`${atOnce}: in ${s(into)}, out ${s(out)}`);
+                    }
+                    return seen(say.join('; '));
+                  });
+                }
+                await point(`${way}: “off” while 25 MB go in`, 200, async () => seen(`${await offInFile(far!, 4)}; ${await offInFile(far!, 8)}`));
+                await far?.close();
+                far?.kill();
+              }
+              await distance(0).catch(() => undefined);
+            },
+
+            /** The clock on the wall of that computer is set while one works. Both computers of the trial have the same one. */
+            async clock() {
+              if (!(await makeReady())) return;
+              const id = newId();
+              const ref = `vm-${id}`;
+              const JUMP = 20 * 60;
+              const began = { wall: Date.now(), run: performance.now() };
+              const wrongBy = (): number => Math.round((Date.now() - began.wall - (performance.now() - began.run)) / 1_000);
+              /** So many seconds before or after the true time. Gives whether that computer let it happen. */
+              const setClock = async (by: number): Promise<boolean> => {
+                if (STAND_IN) return false;
+                await beside(['date', '-u', '-s', `@${Math.round((began.wall + performance.now() - began.run) / 1_000 + by)}`]);
+                return Math.abs(wrongBy() - by) < 5;
+              };
+              if (!STAND_IN) await besideSh('systemctl stop chrony chronyd systemd-timesyncd ntp 2>/dev/null; true');
+              const inside = async (line: MachineLine): Promise<number> => Number(await did(line, 'date +%s')) - Math.round((began.wall + performance.now() - began.run) / 1_000);
+              const QUIET = { beatMs: 5_000, quietMs: 20_000 };
+              const open = async (): Promise<{ far: Far; line: MachineLine }> => {
+                const far = await connect([ref], QUIET);
+                await far.ask('wake', [ref]);
+                return { far, line: await openLine(far, ref) };
+              };
+              try {
+                await oneForAll(id);
+                await point('Can the clock be set here', 30, async () => seen((await setClock(30)) && (await setClock(0)) ? 'yes' : 'NO, this computer refuses it'));
+                for (const [what, by] of [['20 minutes forward', JUMP], ['20 minutes back', -JUMP]] as const) {
+                  await point(`The clock there is set ${what} while one works, and the connection is fine`, 120, async () => {
+                    const { far, line } = await open();
+                    try {
+                      const clock = clockNow();
+                      const isSet = await setClock(by);
+                      await sleep(30_000);
+                      const [on, over] = [isOn(ref), far.over?.why ?? null];
+                      const answer = await did(line, 'echo yes').catch((error: Error) => error.message);
+                      const offBy = await inside(line).catch(() => NaN);
+                      await setClock(0);
+                      const say = `set: ${isSet ? 'yes' : 'REFUSED by this computer'}; 30 s later the connection ${over ?? 'is open'}, the workspace is ${on ? 'on' : 'OFF'}, its line says ${plain(answer)}; its own clock inside is off by ${offBy} s; there: ${await told(clock)}`;
+                      return isSet ? judge(on && over === null && answer === 'yes', say) : seen(say);
+                    } finally {
+                      await setClock(0);
+                      await far.close();
+                    }
+                  });
+                }
+                for (const [what, by] of [['set 20 minutes back, and then the network is silent (the other end waits 20 s here)', -JUMP], ['set 20 minutes forward while the network is silent, as after a sleep of that computer', JUMP]] as const) {
+                  await point(`The clock there is ${what}`, 120, async () => {
+                    const { far } = await open();
+                    try {
+                      const isSet = by < 0 ? await setClock(by) : true;
+                      const [since, clock] = [performance.now(), clockNow()];
+                      await silent(true);
+                      const later = by < 0 ? isSet : await setClock(by);
+                      const off = await offFor(ref, since, 60, 4_000);
+                      const said = await told(clock);
+                      return later ? judge(off.isOff && off.ms < 30_000, `${off.say}; there: ${said}`) : seen(`this computer refuses to set the clock; ${off.say}; there: ${said}`);
+                    } finally {
+                      await setClock(0);
+                      await silent(false);
+                      far.kill();
+                    }
+                  });
+                }
+              } finally {
+                await setClock(0);
+                if (!STAND_IN) await besideSh('systemctl start chrony systemd-timesyncd 2>/dev/null; true');
+                console.log(`The clock is off by ${wrongBy()} s now.`);
+              }
+            },
+
+            /** A computer with another Linux, as its installer leaves it. */
+            async fresh() {
+              const BARE = fs.existsSync(`${KEEPS}/bare`) ? fs.readFileSync(`${KEEPS}/bare`, 'utf8') : '';
+              await point('What comes with this Linux, before anything is put on it: is libstdc++ there', 20, async () => judge(!/is not there/.test(BARE), plain(BARE)));
+              await point('Its sshd and its sudo', 40, async () => {
+                const { text } = await besideSh(`dpkg-query -W -f '\${Package} \${Version}; ' openssh-server sudo sudo-rs coreutils coreutils-from-uutils rust-coreutils 2>/dev/null; readlink -f "$(command -v sudo)"; sudo --version 2>&1 | head -1; /usr/sbin/sshd -T 2>/dev/null | grep -iE '^(usepam|passwordauth|kbdinter|maxauthtries|logingracetime|persourcepenalties)' | tr '\\n' ';'`);
+                return seen(plain(text, 900));
+              });
+              await point('Its key, asked for from outside, is the one that its owner sees there', 40, async () => {
+                const scan = await run('ssh-keyscan', ['-T', '10', '-t', 'ed25519', '-p', String(c.port), c.host], { limitS: 15 });
+                const key = /ssh-ed25519 (\S+)/.exec(scan.text)?.[1] ?? '';
+                const print = `SHA256:${crypto.createHash('sha256').update(Buffer.from(key, 'base64')).digest('base64').replace(/=+$/, '')}`;
+                fs.writeFileSync(`${c.dir}/known`, `old-pc,ai-collab-${ID} ssh-ed25519 ${key}\n`, { mode: 0o600 });
+                const there = await besideSh(process.env.TRIAL_PRINT ?? 'ssh-keygen -lf /etc/ssh/*519*b');
+                return judge(there.text.includes(print), `in ${s(scan.ms)}; typed there: ${plain(there.text || there.err)}`);
+              });
+              const none = async (): Promise<string> => ((await hasAccount()) ? 'an account IS there' : 'no account there');
+              await point('Without /dev/kvm: it says so before sudo asks', 60, async () => {
+                await besideSh('mv /dev/kvm /dev/kvm.away');
+                try {
+                  const person = await inTerminal('anna', { ssh: [PASSWORD], sudo: [PASSWORD] });
+                  return judge(person.how === 'no kvm' && person.asked.sudo === 0 && !(await hasAccount()), `${person.say}; ${await none()}; it said: ${plain(marks(person.out).join(' / '))}`);
+                } finally {
+                  await besideSh('mv /dev/kvm.away /dev/kvm 2>/dev/null || { cp -a /dev/kvm.away /dev/kvm; rm -f /dev/kvm.away; }');
+                }
+              });
+              await point('Without curl and wget: it says so before sudo asks', 60, async () => {
+                await besideSh('for p in curl wget; do [ -e /usr/bin/$p ] && mv /usr/bin/$p /usr/bin/$p.away; done; true');
+                try {
+                  const person = await inTerminal('anna', { ssh: [PASSWORD], sudo: [PASSWORD] });
+                  return judge(person.how === 'no loader' && person.asked.sudo === 0 && !(await hasAccount()), `${person.say}; ${await none()}`);
+                } finally {
+                  await besideSh('for p in curl wget; do [ -e /usr/bin/$p.away ] && mv /usr/bin/$p.away /usr/bin/$p; done; true');
+                }
+              });
+              await point('With a key and without the Terminal, where sudo wants a password: nothing is made', 40, async () => {
+                await besideSh(`install -d -m 700 -o anna -g anna /home/anna/.ssh; cat > /home/anna/.ssh/authorized_keys; chown anna:anna /home/anna/.ssh/authorized_keys; chmod 600 /home/anna/.ssh/authorized_keys`, { input: fs.readFileSync(`${c.dir}/first.pub`) });
+                const ran = await ssh(makeCommand(c, 'sudo -n'), { User: 'anna', IdentityFile: 'first' });
+                await besideSh('rm -r /home/anna/.ssh');
+                const said = marks(ran.text);
+                return judge(howMade(ran.text, 0) === 'not_allowed' && !said.includes('rights') && !said.includes('made') && !(await hasAccount()), `${s(ran.ms)}; it said: ${plain(said.join(' / '))}; ${await none()}; beside that, not read by the app: ${plain(ran.err, 200)}`);
+              });
+              await point('Three wrong passwords at sudo', 60, async () => {
+                const person = await inTerminal('anna', { ssh: [PASSWORD], sudo: ['wrong-1', 'wrong-2', 'wrong-3'] });
+                return judge(person.how === 'wrong_password' && person.asked.sudo === 3 && !(await hasAccount()), `${person.say}; ${await none()}`);
+              });
+              await point('Somebody who may not use sudo, with the right password', 60, async () => {
+                const person = await inTerminal('bob', { ssh: [PASSWORD], sudo: [PASSWORD] });
+                return judge(['wrong_password', 'not_allowed'].includes(person.how) && !(await hasAccount()), `${person.say}; ${await none()}; by the count alone this looks ${person.asked.sudo === 1 ? 'different from three wrong passwords: one question and then the end' : 'like another case'}`);
+              });
+              await point('Both passwords wrong once, then right: the account is made', 60, async () => {
+                const person = await inTerminal('anna', { ssh: ['wrong-1', PASSWORD], sudo: ['wrong-2', PASSWORD] });
+                return judge(person.how === 'made' && person.asked.ssh === 2 && person.asked.sudo === 2 && person.leaked === 0, `${person.say}; it said: ${plain(marks(person.out).join(' / '))}`);
+              });
+              await point('Once more, and the second password is typed too early: nothing of it comes into our program', 60, async () => {
+                const person = await inTerminal('anna', { ssh: [PASSWORD], sudo: [PASSWORD], early: { after: 0.15, text: PASSWORD } });
+                return judge(person.how === 'made' && person.leaked === 0, `${person.say}; signs on the output without our lines: ${plain(person.out.replace(/\x1eAIC [^\r\n]*/g, ''), 200) || 'none'}`);
+              });
+              await point('The new account', 30, async () => {
+                const { text } = await besideSh(`getent passwd ${c.account}; getent shadow ${c.account} | cut -d: -f2; stat -c '%a %U %n' ${HOME} ${HOME}/.ssh ${HOME}/.ssh/authorized_keys; cut -d' ' -f1,2 ${HOME}/.ssh/authorized_keys`);
+                const ran = await ssh('id; sudo -n true 2>&1 | head -1; ls /home/anna 2>&1 | head -1');
+                return judge(ran.text.includes('(kvm)') && /\n\*\n/.test(text) && text.includes(`700 ${c.account} ${HOME}\n`), `signed in with our key in ${s(ran.ms)}: ${plain(ran.text || ran.err)}; there: ${plain(text, 700)}`);
+              });
+              await point('The name is there and belongs to somebody else: it is left alone', 40, async () => {
+                await beside(['usermod', '--comment', 'somebody else', c.account]);
+                const person = await inTerminal('anna', { ssh: [PASSWORD], sudo: [PASSWORD] });
+                await beside(['usermod', '--comment', `ai-collab ${ID}`, c.account]);
+                return judge(person.how === 'no taken', person.say);
+              });
+              await point('With a key, where sudo asks for nothing: no Terminal is needed', 40, async () => {
+                const gone = await beside(['userdel', '-r', c.account]);
+                await besideSh('install -d -m 700 -o ubuntu -g ubuntu /home/ubuntu/.ssh; cat > /home/ubuntu/.ssh/authorized_keys; chown ubuntu:ubuntu /home/ubuntu/.ssh/authorized_keys; chmod 600 /home/ubuntu/.ssh/authorized_keys', { input: fs.readFileSync(`${c.dir}/first.pub`) });
+                const ran = await ssh(makeCommand(c, 'sudo -n'), { User: 'ubuntu', IdentityFile: 'first' });
+                return judge(howMade(ran.text, 0) === 'made' && (await hasAccount()), `${s(ran.ms)}; it said: ${plain(marks(ran.text).join(' / '))} ${plain(ran.err, 200)}; the one from before was deleted with “userdel -r”: ${gone.code} ${plain(gone.err, 120)}`);
+              });
+              await point('Node is loaded there with what this Linux has, and it starts', 200, async () => {
+                const brought = await bring();
+                const version = await ssh(`${NODE_THERE} -p 'process.version+" "+process.report.getReport().header.glibcVersionRuntime'`);
+                const twice = await bring();
+                return judge(brought.said.at(-1) === 'brought' && version.text.startsWith(NODE_VERSION) && twice.said.join() === 'have', `${s(brought.ms)}, ${brought.said.slice(-2).join(', ')}; it says ${plain(version.text || version.err)}; once more: ${twice.said.join(', ')} in ${s(twice.ms)}`);
+              });
+              await besideSh('chown root:kvm /dev/kvm; chmod 660 /dev/kvm');
+              let far: Far | undefined;
+              await point('Our driver comes up there', 40, async () => {
+                far = await Far.open(c, PACKED, { tests: TESTS });
+                const check = await far.ask<{ isPossible: boolean }>('check');
+                return judge(check.isPossible, `signed in ${s(far.signedInMs)}, up ${s(far.upMs)}; ${JSON.stringify(check)}`);
+              });
+              // In a container this can fail for reasons that a real computer does not have.
+              const life: string[] = [];
+              await point('A short life of a workspace there, as far as a container can do it', 420, async () => {
+                const id = newId();
+                const ref = `vm-${id}`;
+                const step = async (what: string, work: () => Promise<unknown>): Promise<void> => { life.push(`${what} ${s((await timed(work))[0])}`); };
+                try {
+                  await step('prepare', () => far!.ask('prepare', [], { limitMs: 380_000 }));
+                  await step('make', () => far!.ask('make', [{ id, size: SIZE }]));
+                  await step('wake', () => far!.ask('wake', [ref]));
+                  await step('work', async () => { const line = await openLine(far!, ref); life.push(plain(await did(line, 'node --version; uname -r'))); });
+                  await step('off', () => far!.ask('off', [ref]));
+                  await step('remove', () => far!.ask('remove', [ref]));
+                  return ok(life.join(', '));
+                } catch (error) {
+                  return seen(`as far as: ${life.join(', ') || 'nothing'}; then ${plain(String(error))}; it noted: ${plain((await notes()).slice(-3).map(({ text }) => text).join(' | '), 600)}`);
+                }
+              });
+              await point('Take it all away', 90, async () => {
+                if (far && !far.over) await far.ask('removeAll').catch(() => undefined);
+                await far?.close();
+                const left = await ssh(leaveCommand(c));
+                const again = await ssh('echo in');
+                const gone = await beside(['userdel', '-r', c.account]);
+                return judge(marks(left.text).includes('left') && again.code === 255 && gone.code === 0, `our key afterwards: ${again.code} ${plain(again.err, 120)}; “userdel -r”: ${gone.code} ${plain(gone.err, 120)}`);
+              });
+              // Last, because newer ones shut out an address after it.
+              await point('Three wrong passwords at ssh, and how long the door stays shut afterwards', 200, async () => {
+                const person = await inTerminal('anna', { ssh: ['wrong-1', 'wrong-2', 'wrong-3'], sudo: [] });
+                const isIn = async (): Promise<boolean> => (await ssh('echo in', { User: 'ubuntu', IdentityFile: 'first', ConnectTimeout: 5 })).text.includes('in');
+                const first = await isIn();
+                const open = first ? 0 : await until(isIn, 120, 2_000);
+                return judge(person.code === 255 && person.asked.sudo === 0, `${person.say}; it said: ${plain(person.err, 200)}; the next sign-in with a key: ${first ? 'works at once' : `works ${after(open, 120)}`}`);
+              });
+            },
+          };
+
+          // What goes wrong beside a point does not end the whole part.
+          process.on('unhandledRejection', (error) => console.log(`   beside it: ${plain(String(error))}`));
+          const began = performance.now();
+          fs.appendFileSync(RESULTS, '');
+          await (groups[GROUP] ?? (async () => { throw new Error(`There is no group ${GROUP}.`); }))().catch((error: Error) => write('This part ended too early', bad(plain(error.message, 700))));
+          write('This part took', seen(s(performance.now() - began)));
+          process.exit(0);
+          TRIAL_MTS_END
+
+      - name: Build our program for the other computer as one file
+        run: |
+          mkdir -p "$RUNNER_TEMP/keeps"
+          node trial-parts/build-there.mjs "$RUNNER_TEMP/keeps/there.gz"
+
+      - name: Get what is missing
+        run: |
+          if [ ! -x /usr/sbin/sshd ] || ! command -v getfacl > /dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends openssh-server acl
+          fi
+
+      - name: Make the other computer
+        id: ground
+        timeout-minutes: 9
+        run: |
+          if [ -n "$TRIAL_IMAGE" ]; then
+            bash trial-parts/fresh.sh "$RUNNER_TEMP/keeps" "$TRIAL_IMAGE"
+          else
+            sudo env "PATH=$PATH" bash trial-parts/lay-out.sh "$RUNNER_TEMP/keeps" "$USER" "$TRIAL_PART"
+          fi
+
+      - name: Measure
+        if: ${{ !cancelled() && steps.ground.outcome == 'success' }}
+        timeout-minutes: 24
+        continue-on-error: true
+        run: |
+          mine=("PATH=$PATH" "HOME=$HOME" "TRIAL_PART=$TRIAL_PART" "TRIAL_KEEPS=$RUNNER_TEMP/keeps")
+          if [ -n "$TRIAL_IMAGE" ]; then
+            env "${mine[@]}" node_modules/.bin/tsx trial-parts/trial.mts fresh
+          else
+            sudo ip netns exec mac sudo -u "$USER" env "${mine[@]}" node_modules/.bin/tsx trial-parts/trial.mts "$TRIAL_PART"
+          fi
+
+      - name: All results once more
+        id: end
+        if: ${{ always() }}
+        run: |
+          results="$RUNNER_TEMP/keeps/results.txt"
+          if [ ! -s "$results" ]; then
+            mkdir -p "$RUNNER_TEMP/keeps"
+            echo "RESULT $TRIAL_PART.0 NOT OK  Nothing was measured" > "$results"
+          fi
+          if ! grep -q "This part took" "$results"; then
+            echo "RESULT $TRIAL_PART.end NOT OK  This part did not come to its end" >> "$results"
+          fi
+          cat "$results"
+          { echo '```'; cat "$results"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          end="end-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+          { echo "$TRIAL_PART<<$end"; cat "$results"; echo "$end"; } >> "$GITHUB_OUTPUT"
+          if grep -q '^RESULT [^ ]* *NOT OK' "$results"; then exit 1; fi
+
+  all:
+    name: All results
+    needs: trial
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: All results of all parts
+        env:
+          PART_life: ${{ needs.trial.outputs.life }}
+          PART_idle: ${{ needs.trial.outputs.idle }}
+          PART_cut: ${{ needs.trial.outputs.cut }}
+          PART_wall: ${{ needs.trial.outputs.wall }}
+          PART_distance: ${{ needs.trial.outputs.distance }}
+          PART_clock: ${{ needs.trial.outputs.clock }}
+          PART_ubuntu22: ${{ needs.trial.outputs.ubuntu22 }}
+          PART_ubuntu24: ${{ needs.trial.outputs.ubuntu24 }}
+          PART_ubuntu26: ${{ needs.trial.outputs.ubuntu26 }}
+          PART_debian12: ${{ needs.trial.outputs.debian12 }}
+        run: |
+          for part in life idle cut wall distance clock ubuntu22 ubuntu24 ubuntu26 debian12; do
+            name="PART_$part"
+            echo "${!name:-RESULT $part.0 NOT OK  This part gave nothing}"
+          done | tee all.txt
+          { echo '```'; cat all.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "RESULT end          SEEN    Lines: $(grep -c '^RESULT' all.txt), not OK: $(grep -c '^RESULT [^ ]* *NOT OK' all.txt)"
