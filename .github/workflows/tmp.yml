@@ -1,0 +1,51 @@
+name: Look
+on:
+  push:
+    branches: ["claude/**"]
+permissions:
+  contents: read
+jobs:
+  look:
+    name: Hidden button, ${{ matrix.rule }} rule, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, rule: new }
+          - { os: macos-15, rule: new }
+          - { os: macos-latest, rule: old }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.16.0"
+          cache: "npm"
+      - run: npm ci
+      - if: matrix.rule == 'old'
+        run: |
+          cat > /tmp/old.py <<'PYTHON'
+          p='src/web/styles/machines.css'; s=open(p).read()
+          a='.feed-container[data-asks-back] .live-updates-pill {'; assert s.count(a)==1
+          open(p,'w').write(s.replace(a,'.feed-container:has(.way-back) .live-updates-pill {'))
+          p='tests/e2e/workspace-project-ways.spec.ts'; s=open(p).read()
+          i=s.index("test('the button to what is new gives way while a yes"); j=s.index("\n});\n",i)+5
+          t=s[i:j]; k=t.rindex("  await expect(next).toBeVisible();")
+          t=t[:k]+"""  let isShown = true;
+            await expect(next).toBeVisible({ timeout: 3000 }).catch(() => { isShown = false; });
+            const now = () => page.evaluate(() => `top ${document.querySelector('.feed-container')!.scrollTop}, boxes ${document.querySelectorAll('.way-back').length}, pills ${[...document.querySelectorAll('.live-updates-pill')].map((one) => getComputedStyle(one).display)}`);
+            console.log(`LOOK ${isShown ? 'shown' : 'NOT SHOWN'} ${await now()}`);
+            await page.evaluate(() => document.querySelector('.feed-container')!.classList.add('zz'));
+            console.log(`LOOK after another class: ${await now()}`);
+            expect(isShown).toBe(true);"""+t[k+len("  await expect(next).toBeVisible();"):]
+          open(p,'w').write(s[:i]+t+s[j:])
+          PYTHON
+          python3 /tmp/old.py
+      - run: npm run build
+        if: ${{ !cancelled() }}
+      - run: npx playwright install webkit
+        if: ${{ !cancelled() }}
+      - run: npx playwright test --project "iPhone 15 (WebKit)" --retries 1
+        env:
+          PLAYWRIGHT_WEBKIT: "1"
