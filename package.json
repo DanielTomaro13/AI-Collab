@@ -62,7 +62,7 @@
     "@hono/node-server": "^2.2.0",
     "dompurify": "^3.2.5",
     "hono": "^5.0.6",
-    "marked": "^18.4.4",
+    "marked": "^18.4.5",
     "pdfjs-dist": "6.5.438",
     "qrcode": "^1.5.4",
     "react": "^19.1.0",
