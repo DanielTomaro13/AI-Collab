@@ -93,6 +93,9 @@ export async function readForCopy(folder: string, name: string): Promise<Read> {
   return 'why' in text ? text : { data, mode, isText: true };
 }
 
+/** False also when nobody can say, for example because its disk is not there. */
+export const isMissing = async (folder: string, name: string): Promise<boolean> => (await readRealBytes(folder, name, { mostBytes: 0 })).found === 'nothing';
+
 /** Of what the owner can let in, as much as there is room for. The others stay out for good. */
 function chooseMedia({ media, out }: MacFolder): void {
   let bytes = 0;

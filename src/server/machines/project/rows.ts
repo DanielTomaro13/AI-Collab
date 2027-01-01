@@ -262,14 +262,16 @@ export class ProjectRows {
   }
 
   /**
-   * Rows of other times go. What an undo on the card goes back to stays as well. `there`: what the workspace can go back to.
-   * `unseen`: answers after which somebody would look once more then.
+   * Rows of other times go. What an undo on the card goes back to stays as well, and that something was undone. `there`: what the
+   * workspace can go back to. `unseen`: answers after which somebody would look once more then.
    */
   keepOnly(threadId: string, nrs: readonly number[], there: readonly VersionThere[], unseen: readonly UnseenAnswer[]): void {
     this.db.run(
       `DELETE FROM machine_project_versions WHERE thread_id = ? AND seen_at < 0
-         AND (path, digest) NOT IN (SELECT value ->> 'path', value ->> 'digest' FROM json_each(?)) AND NOT ${IS_BY}`,
-      threadId, JSON.stringify(there), JSON.stringify(unseen),
+         AND (path, digest) NOT IN (SELECT value ->> 'path', value ->> 'digest' FROM json_each(?)) AND NOT ${IS_BY}
+         AND (path, digest) NOT IN (SELECT f.path, f.inside_digest FROM changed_files f JOIN change_sets s ON s.id = f.set_id
+           WHERE s.thread_id = ? AND s.status = 'undone' AND f.inside_digest IS NOT NULL)`,
+      threadId, JSON.stringify(there), JSON.stringify(unseen), threadId,
     );
     this.db.run(
       `DELETE FROM machine_project_files WHERE thread_id = ? AND to_nr IS NOT NULL
@@ -312,6 +314,11 @@ export class ProjectRows {
 
   setFate(threadId: string, path: string, digest: string, fate: Fate): void {
     this.db.run('UPDATE machine_project_versions SET fate = ? WHERE thread_id = ? AND path = ? AND digest = ?', fate, threadId, path, digest);
+  }
+
+  /** Whether the owner does not want this version, by now. One that was replaced by another is something new when it is written again. */
+  isUnwanted(threadId: string, path: string, digest: string): boolean {
+    return this.db.get("SELECT 1 AS one FROM machine_project_versions WHERE thread_id = ? AND path = ? AND digest = ? AND fate = 'no' AND seen_at >= 0", threadId, path, digest) !== undefined;
   }
 
   /** It is on the card now, unless the owner has decided about it meanwhile. */

@@ -34,6 +34,7 @@ export function WorkspaceFiles({ id, path, overview, online, act, onOpenFiles, o
   /** The page that is on screen. Null: only why it cannot be seen. */
   const readPage = useRef<string | null>(null);
   const page = `${id} ${path}`;
+  const wasOnline = useRef(online);
 
   const look = useCallback(async (from = 0) => {
     const asked = (newest.current += 1);
@@ -53,8 +54,10 @@ export function WorkspaceFiles({ id, path, overview, online, act, onOpenFiles, o
   const row = overview?.machines.find((one) => one.id === id);
   const state = row?.state === 'waking' ? 'waking' : row && isOn(row.state) ? 'awake' : 'asleep';
   useEffect(() => {
+    const isBack = online && !wasOnline.current;
+    wasOnline.current = online;
     // Before a question it goes off and on again for a moment. What somebody reads stays there meanwhile.
-    if (readPage.current === page && state !== 'asleep') setIsLoading(false);
+    if (readPage.current === page && state !== 'asleep' && !isBack) setIsLoading(false);
     else if (online) void look();
     return () => {
       newest.current += 1;

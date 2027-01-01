@@ -365,13 +365,13 @@ export class ChangeStore {
     if (!project) return;
     const nr = Number(project.nr) + 1;
     let isMoved = false;
-    for (const { path, mode, baseDigest, insideDigest } of this.infos(set.id)) {
+    for (const { path, mode, by, baseDigest, insideDigest } of this.infos(set.id)) {
       const isInside = baseDigest !== null && insideDigest !== null;
       const texts = isInside ? null : this.file(set.id, path)!;
       const [base, inside] = texts ? [digestOfText(texts.before), digestOfText(texts.after)] : [baseDigest!, insideDigest!];
       if (how === 'applied') this.othersAreOver(set.threadId, path);
       // One that is not in there now can be there again when the workspace goes back once more.
-      const isKnown = (how === 'thrown_away' || (how === 'undone' && !isInside)) && this.unwanted(set.threadId, path, inside);
+      const isKnown = how !== 'applied' && this.unwanted(set.threadId, path, inside);
       if (how === 'thrown_away' || project.state !== 'in' || (!isInside && !isKnown)) continue;
       if (this.baseOf(set.threadId, path) !== (how === 'undone' ? inside : base)) continue;
       const digest = how === 'undone' ? base : inside;
@@ -388,7 +388,8 @@ export class ChangeStore {
         );
       }
       isMoved = true;
-      if (how === 'undone') this.unwanted(set.threadId, path, inside);
+      // It went in with the project, so nobody has found it there as a change. From now on it is one.
+      if (how === 'undone' && !isKnown) this.saveUnwanted(set.threadId, path, inside, by);
     }
     if (isMoved) this.db.run('UPDATE machine_projects SET nr = ? WHERE thread_id = ?', nr, set.threadId);
   }
@@ -396,6 +397,14 @@ export class ChangeStore {
   /** False: no such version was ever found in the workspace. */
   private unwanted(threadId: string, path: string, digest: string): boolean {
     return Number(this.db.run("UPDATE machine_project_versions SET fate = 'no' WHERE thread_id = ? AND path = ? AND digest = ?", threadId, path, digest).changes) > 0;
+  }
+
+  private saveUnwanted(threadId: string, path: string, digest: string, by: StoredFileInfo['by']): void {
+    const text = digest === '' ? undefined : placeOf(this.db, threadId, path, digest);
+    this.db.run(
+      `INSERT INTO machine_project_versions (thread_id, path, digest, by_json, fate, bytes, at, seen_at) VALUES (?, ?, ?, ?, 'no', ?, ?, 0)`,
+      threadId, path, digest, JSON.stringify(by), text?.bytes ?? 0, text?.at ?? null,
+    );
   }
 
   /**

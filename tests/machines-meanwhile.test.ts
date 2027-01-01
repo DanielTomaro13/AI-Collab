@@ -132,6 +132,19 @@ describe('deleted on the Mac while a question gets it ready', { timeout: 60_000 
   });
 });
 
+describe('deleted while an answer works there', { timeout: 60_000 }, () => {
+  it('nobody says that the files are still there', async () => {
+    const talk = await Talk.in(await bootMachines());
+    const { t } = talk;
+    await talk.ask(note('one'));
+    const { id } = await t.start(talk.threadId, 'parallel', { selectedAgents: ['claude'], content: run('printf two > note.txt; sleep 30') });
+    await until(() => talk.noted() === 'two');
+    expect((await t.api<object>(`/api/machines/${talk.id}`, 'DELETE')).status).toBe(200);
+    await t.finish(id);
+    expect(t.messages(id).findLast(({ role }) => role === 'assistant')).toMatchObject({ status: 'error', errorDetail: GONE_WORDS });
+  });
+});
+
 describe('the words say who has it', { timeout: 60_000 }, () => {
   it('when the owner wakes one and a question comes for another one', async () => {
     const at = moments();

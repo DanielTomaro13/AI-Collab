@@ -431,4 +431,33 @@ describe('a version of a file that is there again', () => {
     t.project.keep(t.threadId, []);
     expect(kept()).toEqual([{ fate: 'offered', isOver: 0 }]);
   });
+
+  it('stays undone, also when what nobody needs has been tidied away', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((shop) => write(shop, { 'README.md': 'by grok\n' }), { agent: 'grok' });
+    const { id } = await t.apply();
+    const then = save(t);
+    await t.changes.undo(id);
+    await t.answer((shop) => write(shop, { 'README.md': 'by claude\n' }));
+    await t.answer(() => {});
+    t.project.keep(t.threadId, [then.mark!]);
+    await goBack(t, then);
+    t.changes.discard(t.card()!.id);
+    await t.find();
+    expect(t.names()).toEqual([]);
+  });
+
+  it('stays undone when that was done while the workspace was as it was before', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((shop) => write(shop, { 'src/price.ts': 'dear\n' }));
+    const before = save(t);
+    await t.answer((shop) => write(shop, { 'README.md': 'two\n' }));
+    const then = save(t);
+    const { id } = await t.apply('README.md');
+    await goBack(t, before);
+    await t.changes.undo(id);
+    await goBack(t, then);
+    await t.find();
+    expect(t.names()).toEqual(['src/price.ts']);
+  });
 });

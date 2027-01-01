@@ -9,7 +9,7 @@ import type { Repository } from '../../db/repo.js';
 import { Refused } from '../line.js';
 import { asManyAsFit, byPath, compare, firstNames, groupsOf, isInPart, isTooMuch, type Compared, type Found } from './compare.js';
 import { pausing, quoted, shell, walkAll } from './inside.js';
-import { readForCopy } from './look-at-mac.js';
+import { isMissing, readForCopy } from './look-at-mac.js';
 import { baseDirOf, digestOf, PackWriter, withPack } from './pack.js';
 import type { BaseFile, ProjectRow, Stays, StoredLook, Version } from './rows.js';
 import type { TriedOf, WalkEntry } from './types.js';
@@ -154,7 +154,7 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
   const nothing = [...new Set([...waiting, ...versioned])].filter(compared.isNothing);
   const same = [...compared.same, ...fetched.same, ...nothing];
   // One of those that were fetched can be a version that the owner did not want, whatever the workspace said.
-  const offered: (Fetched & { by: By })[] = [];
+  let offered: (Fetched & { by: By })[] = [];
   for (const file of fetched.files) {
     if (fateOf(file.path, file.digest) === 'no') notTaken.push(file);
     else offered.push({ ...file, by: namesFor(file.path, file.digest) });
@@ -168,6 +168,9 @@ export async function lookInside(deps: LookDeps, there: There, o: { row: Project
   const files: BroughtFile[] = [];
   rows.transaction(() => {
     if (!isAsBefore()) return;
+    // Thrown away while they were fetched
+    for (const file of offered) if (rows.isUnwanted(threadId, file.path, file.digest)) notTaken.push(file);
+    offered = offered.filter((file) => !notTaken.includes(file));
     const version = (file: Found & { by: By }, fate: Version['fate'], at: number | null): void => {
       rows.onlyVersion(threadId, file.path, file.digest);
       rows.saveVersion(threadId, { path: file.path, digest: file.digest, by: file.by, fate, bytes: file.bytes, at, seenAt });
@@ -250,7 +253,9 @@ async function isOlder(
   const mine = before?.digest ?? '';
   if (!rows.wasApplied(threadId, path, mine, digest)) return false;
   const real = await readForCopy(folder, path);
-  return !('data' in real) || digestOf(real.data) !== mine;
+  if ('data' in real) return digestOf(real.data) !== mine;
+  // When neither side has the file any more, one that is made there is new.
+  return mine !== '' || !(await isMissing(folder, path));
 }
 
 /** So many are kept by name, with whose work they are. */

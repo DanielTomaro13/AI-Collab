@@ -739,7 +739,7 @@ export class Holder {
   /** With everything in it. `isFresh`: the conversation keeps its place and gets an empty one with its next question. */
   async remove(machineId: string, o: { isFresh?: boolean } = {}): Promise<void> {
     const { place, store, states } = this.deps;
-    const stopped = this.stop(machineId);
+    const stopped = this.stop(machineId, notThere());
     await this.inRow(async () => {
       const record = store.get(machineId);
       if (!record) return;

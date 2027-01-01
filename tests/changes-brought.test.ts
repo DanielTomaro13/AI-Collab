@@ -489,7 +489,8 @@ describe('a decision of the owner', () => {
       await c.service.undo(id);
       // A version that is not in there now can be there again later. That the owner does not want it counts all the same.
       const [project, files, versions] = before;
-      expect(all()).toEqual([project, files, versions!.map((version) => ({ ...(version as object), ...(_.endsWith('known') ? { fate: 'no' } : {}) }))]);
+      const isOfAnother = ['the project was taken out', 'another folder is in it'].includes(_);
+      expect(all()).toEqual([project, files, versions!.map((version) => ({ ...(version as object), ...(isOfAnother ? {} : { fate: 'no' }) }))]);
     }
   });
 
@@ -498,7 +499,7 @@ describe('a decision of the owner', () => {
     const id = await apply();
     c.db.run('DELETE FROM machine_project_files WHERE to_nr IS NOT NULL');
     await c.service.undo(id);
-    expect([folder()['price.js'], number(), base()['price.js'], fates()]).toEqual(['tax=1\n', 2, sha('tax=2\n'), { 'price.js': 'offered' }]);
+    expect([folder()['price.js'], number(), base()['price.js'], fates()]).toEqual(['tax=1\n', 2, sha('tax=2\n'), { 'price.js': 'no' }]);
   });
 
   it('is written down together with the files, or not at all', async () => {

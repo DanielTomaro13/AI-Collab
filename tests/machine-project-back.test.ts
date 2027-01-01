@@ -409,6 +409,73 @@ describe('what the owner did not take', () => {
   });
 });
 
+describe('a file that both sides do not have any more', () => {
+  /** An AI made it, and the owner applied that. */
+  const made = async () => {
+    const t = shopGround(SHOP);
+    await t.answer((shop) => write(shop, { 'new.ts': 'new\n' }));
+    await t.apply();
+    return t;
+  };
+
+  it('is suggested when it is made once more after its deletion was applied, and stays there', async () => {
+    const t = await made();
+    await t.answer((shop) => fs.rmSync(path.join(shop, 'new.ts')));
+    await t.apply();
+    await t.answer((shop) => write(shop, { 'new.ts': 'new\n' }));
+    expect(t.names()).toEqual(['new.ts']);
+    write(t.mac, { 'README.md': 'By the owner\n' });
+    await t.project.change(t.threadId, { bring: true, over: [] });
+    await t.answer(() => {});
+    expect(read(t.inside())).toMatchObject({ 'new.ts': 'new\n', 'README.md': 'By the owner\n' });
+  });
+
+  it('is suggested when it is made once more after the owner deleted it', async () => {
+    const t = await made();
+    fs.rmSync(path.join(t.mac, 'new.ts'));
+    await t.project.change(t.threadId, { bring: true, over: [] });
+    await t.answer(() => {});
+    expect(read(t.inside())).toEqual(SHOP);
+    await t.answer((shop) => write(shop, { 'new.ts': 'new\n' }));
+    expect(t.names()).toEqual(['new.ts']);
+  });
+});
+
+describe('a no', () => {
+  it('counts for what was applied before the project was put in once more', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((shop) => write(shop, { 'new.ts': 'by grok\n' }), { agent: 'grok' });
+    const { id } = await t.apply();
+    await t.project.takeOut(t.threadId);
+    await t.project.choose(t.threadId, { project: t.shop.id, media: false, suggests: true });
+    await t.answer(() => {});
+    await t.changes.undo(id);
+    await t.answer(() => {});
+    expect(read(t.inside())['new.ts']).toBe('by grok\n');
+    expect(t.names()).toEqual([]);
+    // And it comes under the name of the one who made it when the owner wants it after all.
+    await t.project.change(t.threadId, { again: true });
+    await t.find();
+    expect(t.file('new.ts')?.by.map(({ agent }) => agent)).toEqual(['grok']);
+  });
+
+  it('counts when it is said while the app fetches what the next answer has written', async () => {
+    const t = shopGround(SHOP);
+    await t.answer((shop) => write(shop, { 'src/cart.ts': 'two\n' }));
+    let isSaid = false;
+    t.lies.pieces = (real) => (...given) => {
+      if (!isSaid && given[0]!.endsWith('.ts')) {
+        isSaid = true;
+        t.changes.discard(t.card()!.id);
+      }
+      return real.pieces(...given);
+    };
+    await t.answer((shop) => write(shop, { 'src/price.ts': 'dear\n' }));
+    expect(isSaid).toBe(true);
+    expect(t.names()).toEqual(['src/price.ts']);
+  });
+});
+
 describe('more than one look can hold', () => {
   it('lets the owner choose a part, and goes on with the rest', async () => {
     const t = shopGround(SHOP);
