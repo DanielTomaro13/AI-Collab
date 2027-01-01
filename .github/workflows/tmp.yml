@@ -1,0 +1,63 @@
+name: Look
+on:
+  push:
+    branches: ["claude/**"]
+permissions:
+  contents: read
+jobs:
+  look:
+    name: Scrolling in Safari's engine
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.16.0"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run build
+        if: ${{ !cancelled() }}
+      - run: npx playwright install webkit
+        if: ${{ !cancelled() }}
+      - run: |
+          cat > /tmp/look.py <<'PYTHON'
+          p='tests/e2e/workspace-project-ways.spec.ts'; s=open(p).read()
+          i=s.index("test('the button to what is new gives way while a yes"); j=s.index("\n});\n",i)+5
+          t=s[i:j]
+          t=t.replace("""  await page.setViewportSize({ width: 390, height: 560 });
+          ""","""  await page.addInitScript(() => {
+              const log: string[] = []; (window as any).seen = log;
+              const now = () => performance.now().toFixed(1);
+              const top = () => document.querySelector('.feed-container')?.scrollTop;
+              const Real = window.IntersectionObserver;
+              window.IntersectionObserver = class extends Real {
+                constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+                  super((entries, observer) => { log.push(`${now()} seen ${entries.map((e) => `${(e.target as HTMLElement).className.slice(0, 30)} ${e.isIntersecting} ${e.boundingClientRect.top.toFixed(0)} at ${e.time.toFixed(1)}`).join(' + ')} top ${top()}`); callback(entries, observer); }, options);
+                }
+                observe(el: Element) { log.push(`${now()} observe ${el.className}`); super.observe(el); }
+                disconnect() { log.push(`${now()} disconnect`); super.disconnect(); }
+              };
+              document.addEventListener('scroll', (e) => log.push(`${now()} scroll ${(e.target as HTMLElement).className ?? 'page'} ${top()}`), true);
+              const focus = HTMLElement.prototype.focus;
+              HTMLElement.prototype.focus = function (o) { log.push(`${now()} focus ${this.className} ${JSON.stringify(o)} top ${top()}`); focus.call(this, o); log.push(`${now()} focused top ${top()}`); };
+              const to = Element.prototype.scrollTo;
+              (Element.prototype as any).scrollTo = function (...a: any[]) { log.push(`${now()} scrollTo ${JSON.stringify(a)} from ${top()}`); (to as any).apply(this, a); log.push(`${now()} scrolled ${top()}`); };
+            });
+            await page.setViewportSize({ width: 390, height: 560 });
+          """,1)
+          k=t.rindex("  await expect(next).toBeVisible();")
+          t=t[:k]+"""  let isShown = true;
+            await expect(next).toBeVisible({ timeout: 3000 }).catch(() => { isShown = false; });
+            console.log(`LOOK ${isShown ? 'shown' : 'NOT SHOWN'} top ${await page.evaluate(() => document.querySelector('.feed-container')!.scrollTop)} pills ${await page.locator('.live-updates-pill').count()}\\n` + (await page.evaluate(() => (window as any).seen.slice(-34).join('\\n'))));
+            expect(isShown).toBe(true);"""+t[k+len("  await expect(next).toBeVisible();"):]
+          open(p,'w').write(s[:i]+t+s[j:])
+          PYTHON
+          python3 /tmp/look.py
+          npx playwright test --project "iPhone 15 (WebKit)" --retries 1
+        env:
+          PLAYWRIGHT_WEBKIT: "1"
